@@ -702,6 +702,14 @@ def repair_escalation(actions: Sequence[Action], failed: Sequence[Action]) -> Mi
     push the repair once planned "git pull" as a shell command), start an action of another kind that changes
     something (a pull, a reset), or turn on a switch such as "force" that the failed step had off. Holds for every
     action: the push is only the case that was seen."""
+    for index, action in enumerate(actions):
+        if bool(getattr(action.parameters, "elevated", False)):
+            # Administrator rights are asked for only in a plan the person approves as made, never in a repair.
+            return Mismatch(
+                "repair_escalation",
+                f"Step {index + 1} asks for administrator rights in a repair.",
+                step="ask the system for administrator rights",
+            )
     failed_kinds = {action.action_type for action in failed}
     if ActionType.CODE_GENERATE_AND_RUN in failed_kinds:
         # The same code job with the code written out, which its card shows: no reach beyond the failed step.

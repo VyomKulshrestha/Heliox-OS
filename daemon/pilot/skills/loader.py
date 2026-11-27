@@ -40,6 +40,9 @@ class SkillRegistry:
         self._search_dirs = [Path(p).expanduser().resolve() for p in dirs]
         self._skills: dict[str, Skill] = {}
         self._skill_sources: dict[str, str] = {}  # skill_id -> file path
+        # skill_id -> file path of a skill whose code the person has not approved: not imported (pilot.skills.approval)
+        self.pending: dict[str, str] = {}
+        self._pending_info: dict[str, dict[str, str]] = {}
         self.last_load_records: list[SkillLoadRecord] = []
 
     @property
@@ -68,15 +71,23 @@ class SkillRegistry:
 
     def load_all(self) -> list[SkillLoadRecord]:
         """Clear registry and load every discovered file. Returns per-file records."""
+        from pilot.skills import approval
+
+        approval.use_registry(self)
         self._skills.clear()
         self._skill_sources.clear()
+        self.pending.clear()
+        self._pending_info.clear()
         records: list[SkillLoadRecord] = []
 
         for d in self._search_dirs:
             d.mkdir(parents=True, exist_ok=True)
 
         for path in self.discover_files():
-            records.append(self._load_file(path))
+            if approval.is_approved(path):
+                records.append(self._load_file(path))
+            else:
+                records.append(self._hold(path))
 
         self.last_load_records = records
         ok = sum(1 for r in records if r.success)
@@ -91,6 +102,29 @@ class SkillRegistry:
     def reload(self) -> list[SkillLoadRecord]:
         """Reload all skills (re-reads files from disk)."""
         return self.load_all()
+
+    def _hold(self, path: Path) -> SkillLoadRecord:
+        """Note a skill file whose code is not approved without importing it: its ids and words are read from the
+        source text (string constants returned by ``skill_id``, ``name`` and ``description``)."""
+        spath = str(path.resolve())
+        found = _declared_skills(path)
+        for info in found:
+            self.pending[info["skill_id"]] = spath
+            self._pending_info[info["skill_id"]] = info
+        error = (
+            "waits for your approval: it runs after you approve its code on the card"
+            if found
+            else "waits for your approval, and its skill id could not be read without running it"
+        )
+        return SkillLoadRecord(path=spath, success=False, skill_ids=[i["skill_id"] for i in found], error=error)
+
+    def load_approved(self, path: Path | str) -> SkillLoadRecord:
+        """Import a skill file the person has just approved."""
+        record = self._load_file(Path(path))
+        for sid in record.skill_ids:
+            self.pending.pop(sid, None)
+            self._pending_info.pop(sid, None)
+        return record
 
     def _load_file(self, path: Path) -> SkillLoadRecord:
         path = path.resolve()
@@ -168,7 +202,7 @@ class SkillRegistry:
 
     def planner_prompt_block(self) -> str:
         """Append to planner system prompt so the LLM can emit ``skill_run`` actions."""
-        if not self._skills:
+        if not self._skills and not self._pending_info:
             return ""
         lines = [
             'Registered custom skills — use action_type "skill_run" with parameters:',
@@ -177,6 +211,10 @@ class SkillRegistry:
         ]
         for sid, sk in sorted(self._skills.items(), key=lambda x: x[0]):
             lines.append(f"  - {sid}: {sk.description}")
+        for sid, info in sorted(self._pending_info.items()):
+            lines.append(
+                f"  - {sid}: {info.get('description', '')} (new or changed: the person approves its code first)"
+            )
         return "\n".join(lines)
 
     async def run(self, skill_id: str, arguments: dict[str, Any], ctx: SkillContext) -> str:
@@ -189,3 +227,41 @@ class SkillRegistry:
         except Exception as e:
             logger.exception("Skill %s raised", skill_id)
             raise RuntimeError(f"Skill {skill_id!r} failed: {e}") from e
+
+
+def _declared_skills(path: Path) -> list[dict[str, str]]:
+    """The skills a file declares, read without running it: each class whose ``skill_id`` property returns a string
+    constant, with its ``name`` and ``description`` when those are constants too."""
+    import ast
+
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8", errors="replace"))
+    except (OSError, SyntaxError, ValueError):
+        return []
+    found: list[dict[str, str]] = []
+    for node in tree.body:
+        if not isinstance(node, ast.ClassDef):
+            continue
+        words: dict[str, str] = {}
+        for item in node.body:
+            if not isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            if item.name not in {"skill_id", "name", "description"}:
+                continue
+            for statement in item.body:
+                value = getattr(statement, "value", None)
+                if (
+                    isinstance(statement, ast.Return)
+                    and isinstance(value, ast.Constant)
+                    and isinstance(value.value, str)
+                ):
+                    words[item.name] = value.value
+        if words.get("skill_id", "").strip():
+            found.append(
+                {
+                    "skill_id": words["skill_id"].strip(),
+                    "name": words.get("name", ""),
+                    "description": words.get("description", ""),
+                }
+            )
+    return found

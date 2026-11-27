@@ -81,9 +81,14 @@ CODE_RUNNERS: dict[ActionType, CodeRunner] = {
     ),
     A.PACKAGE_INSTALL: CodeRunner("the package manager, whose install scripts run", ASKS, True),
     A.PACKAGE_UPDATE: CodeRunner("the package manager, whose install scripts run", ASKS, True),
-    A.SKILL_RUN: CodeRunner("a skill file installed in Heliox's skills folder, inside Heliox", INSTALLED, True),
+    # A skill runs inside Heliox's own process; one whose code changed since the person approved it asks again
+    # (pilot.skills.approval). A background job runs a skill only as a trigger's stored step.
+    A.SKILL_RUN: CodeRunner("a skill file in Heliox's skills folder, inside Heliox's own process", INSTALLED, False),
     A.PLUGIN_CALL: CodeRunner(
-        "an installed plugin: WASM in a runtime with no network, or Python in a child process", INSTALLED, True
+        "an installed plugin: WASM in a runtime with no network, or Python in a child process whose declared limits "
+        "are checked only inside that process",
+        ASKS_EVERY_TIME,
+        False,
     ),
     A.WASM_CALL: CodeRunner(
         "an installed WASM tool: no network, only the folders its manifest names, no processes", INSTALLED, True
@@ -192,10 +197,27 @@ def asks_every_time_reason(action: Any, *, type_lines: bool = True) -> str:
             "This runs the code shown here with your own access: it can read and change your files, start programs "
             "and use the network. Nothing on this computer isolates it."
         )
+    if elevated(action):
+        return (
+            "This asks the system for administrator rights (pkexec shows its own password prompt) and then runs the "
+            "command shown here with them: it can change anything on this computer."
+        )
     if kind in (A.SHELL_COMMAND, A.SHELL_SCRIPT, A.PTY_EXEC):
         return (
             "This runs the command shown here with your own access: it can read and change your files, start "
             "programs and use the network."
+        )
+    if kind == A.SKILL_RUN:
+        from pilot.skills.approval import skill_card_line
+
+        line = skill_card_line(action)
+        if line:
+            return line
+    if kind == A.PLUGIN_CALL:
+        tool = str(getattr(action.parameters, "tool", "") or action.target or "this plugin tool")
+        return (
+            f"This runs {tool}, a plugin's code, in a process of its own with your own access: the limits its plugin "
+            "declares are checked inside that process and do not stop every file, network or program it could reach."
         )
     if opens_a_command(action):
         name = str(getattr(action.parameters, "name", "") or action.target or "this program")
@@ -277,9 +299,43 @@ def counts_as(action: Any) -> frozenset[str]:
     return frozenset(names)
 
 
+def elevated(action: Any) -> bool:
+    """A shell command or script that asks for administrator rights."""
+    return action.action_type in (A.SHELL_COMMAND, A.SHELL_SCRIPT) and bool(
+        getattr(action.parameters, "elevated", False)
+    )
+
+
+# The sources that may run an elevated step: a request the person typed, carried by the agent that runs it.
+ELEVATION_SOURCES = frozenset({"interactive", "system_agent", "code_agent"})
+
+
+def elevation_platform() -> str:
+    from pilot.system.platform_detect import CURRENT_PLATFORM
+
+    return str(getattr(CURRENT_PLATFORM, "value", CURRENT_PLATFORM))
+
+
+def refused_for_source(action: Any, source: str) -> str:
+    """Why ``source`` may not run ``action``, or "": an elevated step runs only for a typed request. A spoken one, a
+    phone request, a background job and a trigger's stored step may not ask the system for administrator rights."""
+    if elevated(action) and source not in ELEVATION_SOURCES:
+        return (
+            f"{action.action_type.value} asks for administrator rights, which only a request you type may do "
+            f"(source '{source}')."
+        )
+    return ""
+
+
 def refused_everywhere(action: Any) -> str:
     """Why ``action`` is refused for every source, or "": code a model writes when the step runs, on a computer with
-    no isolated sandbox (nobody could read it before it runs)."""
+    no isolated sandbox (nobody could read it before it runs); an elevated step where Heliox has no elevation route
+    (only Linux's pkexec is one: elsewhere the command would run without the rights it asked for)."""
+    if elevated(action) and elevation_platform() != "linux":
+        return (
+            f"{action.action_type.value} asks for administrator rights, and Heliox can ask for them only on Linux "
+            "(pkexec): on this system the command would run without them. Run it yourself as an administrator."
+        )
     if action.action_type == A.CODE_GENERATE_AND_RUN and _code_unisolated():
         return (
             f"code_generate_and_run {UNSEEN_CODE}, and this computer has no isolated sandbox (a container runtime "

@@ -848,6 +848,9 @@ class SkillRunParams(BaseModel):
 
     skill_id: str = ""
     arguments: dict[str, Any] = Field(default_factory=dict)
+    # Set by Heliox when the approval card shows a new or changed skill's code: the sha256 of that code. The step
+    # runs that code only if the file still holds it (pilot.skills.approval). Never set by a plan.
+    code_sha256: str = ""
 
     @model_validator(mode="before")
     @classmethod

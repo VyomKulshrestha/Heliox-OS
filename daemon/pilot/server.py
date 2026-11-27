@@ -4435,6 +4435,10 @@ class PilotServer:
                 if last_plan_id:
                     payload["plan_id"] = last_plan_id
                 context = get_experience_context()
+                from pilot.system.pty_session import PtySessionManager
+
+                # The terminal sessions this task opened end with it.
+                PtySessionManager.close_task(context.task_id or context.plan_id or last_plan_id or "")
                 if not dry_run and self._undo_journal is not None:
                     undo_summary = await self._undo_journal.summary(context.task_id or last_plan_id or "")
                     if undo_summary is not None:
@@ -7548,6 +7552,9 @@ class PilotServer:
         def _dump_confirm_action(idx: int, a: Any) -> dict[str, Any]:
             if shown is not None:  # what the dialog shows instead of an action (a setting change)
                 return {**shown[idx], "index": idx}
+            from pilot.skills.approval import pin
+
+            pin(a)  # a new or changed skill runs only with the code this card shows
             payload = a.model_dump()
             payload["irreversible"] = a.is_irreversible
             payload["undo"] = self._undo_badge(a)
@@ -10936,7 +10943,14 @@ class PilotServer:
         """
         from dataclasses import asdict
 
+        from pilot.security.gateway import FIXED_DENIALS
+
         profiles = {name: asdict(profile) for name, profile in self.config.gateway.source_profiles.items()}
+        for name, profile in profiles.items():
+            # Denials fixed in Heliox for this source, enforced whatever the saved list says: shown as such.
+            fixed = sorted(FIXED_DENIALS.get(name, ()))
+            profile["fixed_deny_action_types"] = fixed
+            profile["deny_action_types"] = [item for item in profile["deny_action_types"] if item not in fixed]
         return {"status": "ok", "enabled": self.config.gateway.enabled, "profiles": profiles}
 
     async def _handle_gateway_policy_update(self, params: dict[str, Any], ws: ServerConnection) -> dict:
@@ -13485,6 +13499,10 @@ class PilotServer:
         )
         pending.required_indices = frozenset(required)
         self._pending_confirms[plan_id] = pending
+        from pilot.skills.approval import pin
+
+        for index in required:
+            pin(plan.actions[index])  # a new or changed skill runs only with the code this card shows
         try:
             await self._broadcast_notification(
                 "confirm_required",

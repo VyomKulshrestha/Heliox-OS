@@ -42,6 +42,7 @@ from pilot.security.run_rules import (
     counts_as,
     opens_a_command,
     refused_everywhere,
+    refused_for_source,
 )
 
 if TYPE_CHECKING:
@@ -671,7 +672,7 @@ def ceiling_reason(
     code written at run time with no isolated sandbox is refused for every source (``refused_everywhere``). Making a
     trigger is judged as making a trigger; its stored steps are judged one by one as their maker's own
     (AgentGateway.stored_step_reason), and its tier, the highest of its steps, decides only its approval card."""
-    everywhere = refused_everywhere(action)
+    everywhere = refused_everywhere(action) or refused_for_source(action, source.value)
     if everywhere:
         return everywhere
     if reaches_local_address(action):

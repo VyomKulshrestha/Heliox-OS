@@ -1995,9 +1995,14 @@ class Executor:
 
     async def _exec_pty_exec(self, action: Action) -> str:
         params: PtyExecParams = action.parameters  # type: ignore[assignment]
+        from pilot.security.child_env import current_task
+        from pilot.security.source_scope import CREATING
         from pilot.system.pty_session import PtySessionManager
 
-        session = PtySessionManager.get_session(params.session_id)
+        # The session belongs to this task and to the source of the request or job that runs it.
+        creating = CREATING.get()
+        source = creating[0].value if creating else InvocationSource.UNKNOWN.value
+        session = PtySessionManager.get_session(params.session_id, task=current_task(), source=source)
         output = await session.exec(params.command, timeout=params.timeout)
         if output.startswith("ERROR: command timed out"):
             raise TimeoutError(output.removeprefix("ERROR: ").capitalize())
@@ -2972,11 +2977,19 @@ class Executor:
     # ======================================================================
 
     async def _exec_skill_run(self, action: Action) -> str:
+        from pilot.skills import approval
         from pilot.skills.base import SkillContext
 
         p: SkillRunParams = action.parameters  # type: ignore[assignment]
         if self._skill_registry is None:
             raise RuntimeError(f"Skills are not available in this runtime, so {p.skill_id.strip()!r} did not run.")
+        # A new or changed skill runs only with the code its approved card showed; running it records the approval.
+        waiting, refused = approval.refusal(p.skill_id.strip(), p.code_sha256, STEP_APPROVED.get())
+        if refused:
+            raise RuntimeError(refused)
+        if waiting is not None:
+            approval.record_approval(waiting)
+            self._skill_registry.load_approved(waiting)
         ctx = SkillContext(pilot_config=self._config)
         return await self._skill_registry.run(p.skill_id.strip(), p.arguments, ctx)
 
