@@ -291,3 +291,22 @@ def test_the_computers_own_places_are_built_without_writing_anything() -> None:
     places, windows, home, _env = autorun_places._computer_places()
     assert places and windows == ON_WINDOWS and home
     assert any(place.what == autorun_places.HELIOX_LOADS for place in places)
+
+
+@pytest.mark.parametrize(
+    ("key", "asks"),
+    [
+        ("HKCU/Software/Microsoft/Windows/CurrentVersion/Run", True),
+        ("HKLM/SOFTWARE/Microsoft/Windows/CurrentVersion/RunOnce", True),
+        ("HKCU/Software/Microsoft/Command Processor", True),
+        ("HKCU:/Environment", True),
+        ("HKCU/Software/Classes/txtfile/shell/open/command", True),
+        ("HKCU/Software/Example/Settings", False),
+    ],
+)
+def test_a_registry_key_windows_runs_programs_from_asks_every_time(key: str, asks: bool) -> None:
+    from pilot.actions import RegistryParams
+
+    step = Action(action_type=ActionType.REGISTRY_WRITE, target=key, parameters=RegistryParams(key_path=key))
+    assert step.is_irreversible is asks
+    assert step.permission_tier == PermissionTier.SYSTEM_MODIFY  # a card either way

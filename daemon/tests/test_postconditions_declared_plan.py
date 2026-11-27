@@ -154,6 +154,8 @@ def test_a_declared_mismatch_stops_before_the_retry() -> None:
     # Without a declared check the step keeps today's path: a retry.
     assert not _postcondition_failure_requires_reconciliation([ActionResult(action=step, success=True)], verification)
     # A shell command asks every time and is never run again on its own: a failed check stops the run either way.
-    shell = Action(action_type=ActionType.SHELL_COMMAND, parameters=ShellCommandParams(command="make", args=["install"]))
+    shell = Action(
+        action_type=ActionType.SHELL_COMMAND, parameters=ShellCommandParams(command="make", args=["install"])
+    )
     assert shell.is_irreversible
     assert _postcondition_failure_requires_reconciliation([ActionResult(action=shell, success=True)], verification)

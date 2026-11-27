@@ -115,7 +115,9 @@ contract tests walk the action catalog against them.
   hooks and config, `~/.ssh`, browser extension folders, Python's user site-packages, Heliox's own program and config
   folders), by any file action and any spelling of the path, asks every time and its card says the system will run or
   load the file by itself later. So does writing a launcher file type (an executable, a batch file, a shortcut, a
-  script host file, a `.desktop` entry) anywhere, and setting a variable such as `PATH` or a persistent one.
+  script host file, a `.desktop` entry) anywhere, setting a variable such as `PATH` or a persistent one, and
+  writing a registry key Windows starts programs from (Run and RunOnce, Winlogon, the command processor's AutoRun,
+  a file type's open command, the environment).
 - **Background jobs.** The autonomous and self-healing sources may not run any of the above, may not write those
   places, and may not read the screen, the clipboard, environment variables or a process's command line. A trigger's
   stored steps, approved when the person made the trigger, run as stored. The live companion reads the focused field

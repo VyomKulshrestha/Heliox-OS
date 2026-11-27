@@ -105,6 +105,23 @@ SCRIPT_SUFFIXES = frozenset({".ps1", ".psm1", ".py", ".pyw", ".sh", ".bash", ".z
 # Programs that open a file with its default program: opening a script or a launcher file with one runs it.
 OPENERS = frozenset({"explorer", "open", "xdg-open", "start", "gio", "kde-open", "gnome-open"})
 
+# Registry keys Windows reads to start programs by itself (compared without case, as parts of the key path).
+AUTORUN_REGISTRY_KEYS = (
+    "/currentversion/run",  # Run, RunOnce, RunServices, RunOnceEx
+    "/currentversion/winlogon",
+    "/currentversion/image file execution options",
+    "/currentversion/explorer/shell folders",
+    "/currentversion/explorer/user shell folders",
+    "/currentversion/policies/explorer/run",
+    "/microsoft/command processor",  # AutoRun
+    "/microsoft/active setup/installed components",
+    "/currentcontrolset/services",
+    "/shell/open/command",  # what opening a file type runs
+    "hkcu/environment",
+    "hkey_current_user/environment",
+    "/control/session manager/environment",
+)
+
 # Variables that decide which program or library a later start loads.
 LOADER_VARIABLES = frozenset(
     {
@@ -188,6 +205,12 @@ def asks_every_time_reason(action: Any) -> str:
         )
     if kind == A.SCHEDULE_CREATE:
         return "The system will run this command by itself on its schedule, outside Heliox, until the task is removed."
+    if kind == A.REGISTRY_WRITE:
+        key = str(getattr(action.parameters, "key_path", "") or "")
+        folded = key.replace("\\", "/").replace(":", "").casefold()  # "HKCU:\Environment" too
+        if any(part in folded for part in AUTORUN_REGISTRY_KEYS):
+            return f"Windows reads {key} to decide what to run by itself, so this changes what starts without asking you."
+        return ""
     if kind == A.ENV_SET:
         name = str(getattr(action.parameters, "name", "") or "").strip()
         if name.upper() in LOADER_VARIABLES:
