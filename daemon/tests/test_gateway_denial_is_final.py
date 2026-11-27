@@ -39,10 +39,12 @@ LOOPBACK = "http://127.0.0.1:8797/busy"
 DELIBERATE = {("web_agent", "browser_execute_js")}
 
 
-def _variants(action_type: ActionType) -> list[Action]:
-    """The step at the tiers it can take: its plain form, a write method, an address on this computer."""
+def _variants(action_type: ActionType, startup: str = "") -> list[Action]:
+    """The step at the tiers it can take: its plain form, a write method, an address on this computer, and with
+    ``startup`` a file written into a place the system runs files from by itself."""
     found = []
-    for params in ({}, {"method": "POST"}, {"allow_private_network": True}, {"method": "DELETE"}):
+    into = [{"path": startup, "destination": startup, "output_path": startup}] if startup else []
+    for params in ({}, {"method": "POST"}, {"allow_private_network": True}, {"method": "DELETE"}, *into):
         try:
             parsed = Planner._parse_parameters(action_type, dict(params))
         except Exception:  # noqa: BLE001 - this action takes no such parameter
@@ -282,6 +284,11 @@ ABOVE_FAMILY = {
     ("desktop_agent", "dbus_call", "SYSTEM_MODIFY"),  # a desktop service call asks every time
     ("desktop_agent", "window_close", "DESTRUCTIVE"),
     ("vision_agent", "screenshot", "USER_WRITE"),
+    # A write into a place the system runs files from by itself asks every time (pilot.security.autorun_places).
+    ("vision_agent", "screenshot", "SYSTEM_MODIFY"),
+    ("file_agent", "file_write", "SYSTEM_MODIFY"),
+    ("file_agent", "file_copy", "SYSTEM_MODIFY"),
+    ("file_agent", "file_move", "SYSTEM_MODIFY"),
     ("network_agent", "download_file", "SYSTEM_MODIFY"),
 }
 
@@ -297,14 +304,30 @@ def _above_family(action: Action, source: InvocationSource) -> bool:
     return int(action.permission_tier) > ceiling
 
 
-def test_what_each_agent_may_run_above_its_family_ceiling_is_exactly_the_listed_steps() -> None:
+def test_what_each_agent_may_run_above_its_family_ceiling_is_exactly_the_listed_steps(tmp_path) -> None:
+    from pilot.security.autorun_places import places_for, use_places
+    from pilot.security.gateway import SPECIALIST_ACTION_CEILINGS
+
+    appdata = tmp_path / "home" / "AppData" / "Roaming"
+    folder = appdata / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup"
+    folder.mkdir(parents=True)
+    env = {"APPDATA": str(appdata), "LOCALAPPDATA": str(tmp_path / "home" / "AppData" / "Local"), "PATH": "",
+           "PROGRAMDATA": str(tmp_path / "ProgramData"), "WINDIR": str(tmp_path / "Windows")}  # fmt: skip
+    use_places(places_for("win32", str(tmp_path / "home"), env), windows=True, home=str(tmp_path / "home"), env=env)
+    try:
+        _the_listed_steps(str(folder / "run.cmd"))
+    finally:
+        use_places(None)
+
+
+def _the_listed_steps(startup: str) -> None:
     from pilot.security.gateway import SPECIALIST_ACTION_CEILINGS
 
     found = set()
     for agent in _agents().values():
         source = agent.get_invocation_source()
         for action_type in ActionType:
-            for action in _variants(action_type):
+            for action in _variants(action_type, startup):
                 if action.permission_tier == PermissionTier.ROOT_CRITICAL:
                     continue
                 above_family = _above_family(action, source)
@@ -320,7 +343,7 @@ def test_what_each_agent_may_run_above_its_family_ceiling_is_exactly_the_listed_
     for source, listed in SPECIALIST_ACTION_CEILINGS.items():
         for action_name, tier in listed.items():
             assert action_name in declared[source], (source, action_name)
-            highest = max(int(a.permission_tier) for a in _variants(ActionType(action_name)))
+            highest = max(int(a.permission_tier) for a in _variants(ActionType(action_name), startup))
             assert tier <= highest, (source, action_name)
 
 

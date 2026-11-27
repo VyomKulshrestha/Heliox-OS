@@ -628,8 +628,16 @@ SPECIALIST_ACTION_CEILINGS: dict[str, dict[str, int]] = {
         ActionType.DBUS_CALL.value: int(PermissionTier.SYSTEM_MODIFY),
         ActionType.WINDOW_CLOSE.value: int(PermissionTier.DESTRUCTIVE),
     },
-    # A screenshot saves a picture (USER_WRITE, "other").
-    "vision_agent": {ActionType.SCREENSHOT.value: int(PermissionTier.USER_WRITE)},
+    # A screenshot saves a picture (USER_WRITE, "other"); saved into a place the system runs files from by itself it
+    # asks every time (SYSTEM_MODIFY, pilot.security.autorun_places).
+    "vision_agent": {ActionType.SCREENSHOT.value: int(PermissionTier.SYSTEM_MODIFY)},
+    # A file written, copied or moved into a place the system runs files from by itself, or a launcher file written
+    # anywhere: asked every time (SYSTEM_MODIFY, pilot.security.run_rules).
+    "file_agent": {
+        ActionType.FILE_WRITE.value: int(PermissionTier.SYSTEM_MODIFY),
+        ActionType.FILE_COPY.value: int(PermissionTier.SYSTEM_MODIFY),
+        ActionType.FILE_MOVE.value: int(PermissionTier.SYSTEM_MODIFY),
+    },
     # A download the person approved: one to an address on this computer or their own network, or one beyond the
     # default size limit (both asked every time).
     "network_agent": {ActionType.DOWNLOAD_FILE.value: int(PermissionTier.SYSTEM_MODIFY)},
