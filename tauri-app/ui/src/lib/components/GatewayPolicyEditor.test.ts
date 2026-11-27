@@ -11,7 +11,12 @@ vi.mock("../api/daemon", async (importOriginal) => {
 
 afterEach(cleanup);
 
-type Profile = { max_tier: Record<string, number>; deny_action_types: string[]; allow_root: boolean };
+type Profile = {
+  max_tier: Record<string, number>;
+  deny_action_types: string[];
+  allow_root: boolean;
+  fixed_deny_action_types?: string[];
+};
 
 const autonomous: Profile = {
   max_tier: { shell: 1, browsing: 2, system_control: 1, other: 1 },
@@ -189,5 +194,26 @@ describe("gateway policy editing", () => {
     const handler = daemonMocks.onNotification.mock.calls[0][0];
     unmount();
     expect(daemonMocks.offNotification).toHaveBeenCalledWith(handler);
+  });
+
+  it("shows the denials Heliox fixes as fixed, apart from the saved ones, and never sends them", async () => {
+    serve({
+      autonomous: { ...autonomous, deny_action_types: ["power_shutdown"], fixed_deny_action_types: ["screen_ocr"] },
+    });
+
+    render(GatewayPolicyEditor);
+    const fixed = await screen.findByLabelText("Fixed denials for autonomous");
+    expect(fixed.textContent).toContain("screen_ocr");
+    expect(fixed.textContent).not.toContain("power_shutdown");
+    expect(screen.getByText(/No setting here lifts them/)).toBeTruthy();
+
+    await fireEvent.change(select("shell ceiling for autonomous"), { target: { value: "0" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(daemonMocks.call.mock.calls).toContainEqual([
+        "gateway_policy_update",
+        { profile: "autonomous", max_tier: { shell: 0 } },
+      ]),
+    );
   });
 });

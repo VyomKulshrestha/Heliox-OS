@@ -7,6 +7,8 @@
     max_tier: Record<string, number>;
     deny_action_types: string[];
     allow_root: boolean;
+    // Denied by Heliox itself for this source whatever is saved; shown, never editable (pilot/security/gateway.py).
+    fixed_deny_action_types?: string[];
   };
 
   const TIER_NAMES = ["READ_ONLY", "USER_WRITE", "SYSTEM_MODIFY", "DESTRUCTIVE", "ROOT_CRITICAL"];
@@ -59,6 +61,7 @@
       ...profile,
       max_tier: { ...maxTier, ...(profile.max_tier ?? {}) },
       deny_action_types: [...(profile.deny_action_types ?? [])],
+      fixed_deny_action_types: [...(profile.fixed_deny_action_types ?? [])],
     };
   }
 
@@ -227,6 +230,18 @@
               {/each}
             </div>
           {/if}
+          {#if (profile.fixed_deny_action_types ?? []).length > 0}
+            <div class="deny-list fixed" aria-label={`Fixed denials for ${name}`}>
+              <span class="deny-label">Fixed by Heliox:</span>
+              {#each profile.fixed_deny_action_types ?? [] as actionType}
+                <code class="deny-tag">{actionType}</code>
+              {/each}
+            </div>
+            <p class="fixed-note">
+              A job nobody started never runs these: they read the screen, the clipboard or secrets, or run commands
+              that nothing isolates. No setting here lifts them.
+            </p>
+          {/if}
         </div>
       {/each}
     </div>
@@ -355,6 +370,12 @@
   }
 
   .deny-label {
+    font-size: 11px;
+    color: var(--text-muted);
+  }
+
+  .fixed-note {
+    margin: 4px 0 0;
     font-size: 11px;
     color: var(--text-muted);
   }
