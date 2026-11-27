@@ -18,10 +18,39 @@
     },
     "deny_action_types": [
       "browser_execute_js",
-      "power_shutdown",
+      "clipboard_read",
+      "code_execute",
+      "dbus_call",
+      "env_get",
+      "env_list",
       "power_restart",
-      "registry_write"
+      "power_shutdown",
+      "process_info",
+      "pty_exec",
+      "registry_write",
+      "schedule_create",
+      "screen_accessibility_snapshot",
+      "screen_analyze",
+      "screen_detect_elements",
+      "screen_element_map",
+      "screen_find_text",
+      "screen_ocr",
+      "screenshot",
+      "shell_command",
+      "shell_script",
+      "ssh_command",
+      "ssh_script"
     ],
+    "allow_root": false
+  },
+  "trigger_steps": {
+    "max_tier": {
+      "shell": 3,
+      "browsing": 3,
+      "system_control": 3,
+      "other": 3
+    },
+    "deny_action_types": [],
     "allow_root": false
   },
   "web_agent": {
@@ -242,11 +271,30 @@
       "other": 2
     },
     "deny_action_types": [
-      "power_shutdown",
-      "power_restart",
+      "browser_execute_js",
+      "clipboard_read",
+      "code_execute",
+      "dbus_call",
+      "env_get",
+      "env_list",
       "power_logout",
+      "power_restart",
+      "power_shutdown",
+      "process_info",
+      "pty_exec",
       "registry_write",
-      "browser_execute_js"
+      "schedule_create",
+      "screen_accessibility_snapshot",
+      "screen_analyze",
+      "screen_detect_elements",
+      "screen_element_map",
+      "screen_find_text",
+      "screen_ocr",
+      "screenshot",
+      "shell_command",
+      "shell_script",
+      "ssh_command",
+      "ssh_script"
     ],
     "allow_root": false
   },
