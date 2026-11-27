@@ -185,7 +185,9 @@ async def test_pty_exec_timeout_fails(monkeypatch: pytest.MonkeyPatch) -> None:
             return f"ERROR: command timed out after {timeout}s"
 
     monkeypatch.setattr(
-        pty_session.PtySessionManager, "get_session", classmethod(lambda cls, _id="default": _Session())
+        pty_session.PtySessionManager,
+        "get_session",
+        classmethod(lambda cls, _id="default", *, task="", source="": _Session()),
     )
 
     result = await _run(ActionType.PTY_EXEC, "_exec_pty_exec", PtyExecParams(command="sleep 100", timeout=5))

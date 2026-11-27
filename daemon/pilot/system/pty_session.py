@@ -94,8 +94,10 @@ class PtySession:
     def _spawn(self) -> None:
         import ptyprocess  # type: ignore[import-untyped]
 
+        from pilot.security.child_env import child_environment
+
         env = {
-            **os.environ,
+            **child_environment(),
             "TERM": "dumb",  # no ANSI escape sequences
             "BASH_ENV": "/dev/null",  # no ENV file
             "VIRTUAL_ENV_DISABLE_PROMPT": "1",  # venv must not prepend to PS1
@@ -191,30 +193,78 @@ class PtySession:
         self._interrupt_event.set()
 
 
-class PtySessionManager:
-    """Singleton registry of named PTY sessions."""
+def supported() -> bool:
+    """PTY sessions need a POSIX terminal: macOS and Linux."""
+    return sys.platform != "win32"
 
-    _sessions: ClassVar[dict[str, PtySession]] = {}
+
+class PtySessionManager:
+    """Registry of PTY sessions, each owned by the task and the source that opened it.
+
+    A session is keyed by (task, source, name): a step reaches only sessions its own task and source opened. A step
+    that names a session another task or source opened is refused (``PtySessionRefused``), so a background job can
+    never write to or read from a session a person's request opened. A task's sessions close when the task ends
+    (``close_task``), and any session unused for ``IDLE_SECONDS`` closes the next time a session is asked for."""
+
+    IDLE_SECONDS: ClassVar[float] = 600.0
+    DEFAULT: ClassVar[str] = "default"
+    _sessions: ClassVar[dict[tuple[str, str, str], PtySession]] = {}
+    _last_used: ClassVar[dict[tuple[str, str, str], float]] = {}
 
     @classmethod
-    def get_session(cls, session_id: str = "default") -> PtySession:
-        if sys.platform == "win32":
+    def get_session(
+        cls,
+        session_id: str = "default",
+        *,
+        task: str = "",
+        source: str = "",
+        now: float | None = None,
+    ) -> PtySession:
+        if not supported():
             raise RuntimeError("PTY sessions are not supported on Windows; use SHELL_COMMAND instead")
-        if session_id not in cls._sessions or not cls._sessions[session_id].is_alive():
-            logger.info("Creating new PTY session: %s", session_id)
-            cls._sessions[session_id] = PtySession()
-        return cls._sessions[session_id]
+        name = (session_id or cls.DEFAULT).strip() or cls.DEFAULT
+        moment = time.monotonic() if now is None else now
+        cls.close_idle(moment)
+        key = (task, source, name)
+        if name != cls.DEFAULT and any(k[2] == name and k != key for k in cls._sessions):
+            raise PtySessionRefused(
+                f"The terminal session {name!r} belongs to another request, so this step may not use it."
+            )
+        if key not in cls._sessions or not cls._sessions[key].is_alive():
+            logger.info("Creating new PTY session: %s", name)
+            cls._sessions[key] = PtySession()
+        cls._last_used[key] = moment
+        return cls._sessions[key]
+
+    @classmethod
+    def close_task(cls, task: str) -> None:
+        """Close every session the task ``task`` opened (its work is over)."""
+        for key in [key for key in cls._sessions if key[0] == task]:
+            cls._close(key)
+
+    @classmethod
+    def close_idle(cls, now: float) -> None:
+        for key, used in list(cls._last_used.items()):
+            if now - used >= cls.IDLE_SECONDS:
+                cls._close(key)
+
+    @classmethod
+    def _close(cls, key: tuple[str, str, str]) -> None:
+        session = cls._sessions.pop(key, None)
+        cls._last_used.pop(key, None)
+        if session:
+            session.close()
+            logger.info("Closed PTY session: %s", key[2])
 
     @classmethod
     def interrupt_session(cls, session_id: str) -> bool:
         """Requests real mid-flight cancellation of whatever command is
-        currently running in the named session (see PtySession.interrupt).
+        currently running in the named sessions (see PtySession.interrupt).
         Returns False if no such session exists -- nothing to interrupt."""
-        session = cls._sessions.get(session_id)
-        if session is None:
-            return False
-        session.interrupt()
-        return True
+        found = [session for key, session in cls._sessions.items() if key[2] == session_id]
+        for session in found:
+            session.interrupt()
+        return bool(found)
 
     @classmethod
     def interrupt_all(cls) -> None:
@@ -227,14 +277,14 @@ class PtySessionManager:
 
     @classmethod
     def close_session(cls, session_id: str) -> None:
-        session = cls._sessions.pop(session_id, None)
-        if session:
-            session.close()
-            logger.info("Closed PTY session: %s", session_id)
+        for key in [key for key in cls._sessions if key[2] == session_id]:
+            cls._close(key)
 
     @classmethod
     def close_all(cls) -> None:
-        for session_id, session in list(cls._sessions.items()):
-            session.close()
-            logger.info("Closed PTY session: %s", session_id)
-        cls._sessions.clear()
+        for key in list(cls._sessions):
+            cls._close(key)
+
+
+class PtySessionRefused(PermissionError):
+    """A step named a terminal session another task or source opened."""
