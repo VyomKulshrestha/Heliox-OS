@@ -19,7 +19,7 @@
   "sources": {
     "action_registry": {
       "path": "daemon/pilot/actions.py",
-      "sha256": "33230c1a2d4425083f3c1a60abc6b910ebd134c5ef441bcc471d960b8197daf1"
+      "sha256": "87bb85fe6471cd94817cf80ff743b54cafc1ff9e8235e2bc5ccc4fef0c8b1fec"
     },
     "postcondition_verifier": {
       "path": "daemon/pilot/agents/verifier.py",
@@ -157,8 +157,8 @@
     "permission_tiers": {
       "destructive": 11,
       "read_only": 57,
-      "system_modify": 36,
-      "user_write": 58
+      "system_modify": 39,
+      "user_write": 55
     },
     "independent_postcondition_verifiers": 85,
     "declared_postcondition_verifiers": 15,
@@ -1421,9 +1421,9 @@
       "id": "dbus_call",
       "family": "desktop",
       "permission": {
-        "tier": 1,
-        "name": "user_write",
-        "approval_required": false,
+        "tier": 2,
+        "name": "system_modify",
+        "approval_required": true,
         "snapshot_required": false,
         "irreversible": false
       },
@@ -1539,9 +1539,9 @@
       "id": "pty_exec",
       "family": "code",
       "permission": {
-        "tier": 1,
-        "name": "user_write",
-        "approval_required": false,
+        "tier": 2,
+        "name": "system_modify",
+        "approval_required": true,
         "snapshot_required": false,
         "irreversible": false
       },
@@ -5149,9 +5149,9 @@
       "id": "code_generate_and_run",
       "family": "code",
       "permission": {
-        "tier": 1,
-        "name": "user_write",
-        "approval_required": false,
+        "tier": 2,
+        "name": "system_modify",
+        "approval_required": true,
         "snapshot_required": false,
         "irreversible": false
       },
