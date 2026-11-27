@@ -279,6 +279,7 @@ ABOVE_FAMILY = {
     ("integration_agent", "api_scrape", "SYSTEM_MODIFY"),
     ("integration_agent", "api_github", "SYSTEM_MODIFY"),
     ("desktop_agent", "gnome_setting_write", "SYSTEM_MODIFY"),
+    ("desktop_agent", "dbus_call", "SYSTEM_MODIFY"),  # a desktop service call asks every time
     ("desktop_agent", "window_close", "DESTRUCTIVE"),
     ("vision_agent", "screenshot", "USER_WRITE"),
     ("network_agent", "download_file", "SYSTEM_MODIFY"),

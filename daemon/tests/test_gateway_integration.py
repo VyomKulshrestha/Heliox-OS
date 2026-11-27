@@ -163,7 +163,7 @@ class TestCriticBypassFix:
     invoke an equivalent review for such plans."""
 
     @pytest.mark.asyncio
-    async def test_critic_invoked_for_autonomous_plan_that_trips_heuristic_risk(self, tmp_path):
+    async def test_critic_invoked_for_a_stored_trigger_plan_that_trips_heuristic_risk(self, tmp_path):
         config = PilotConfig()
         permissions = PermissionChecker(config)
 
@@ -183,8 +183,8 @@ class TestCriticBypassFix:
         gateway = AgentGateway(config, permissions, destructive_critic=critic)
         ex = _executor(tmp_path, gateway=gateway)
 
-        # SSH_COMMAND is SYSTEM_MODIFY tier (matches the autonomous profile's
-        # shell-family ceiling exactly, so it isn't denied outright) but is
+        # SSH_COMMAND is SYSTEM_MODIFY tier (matches the trigger_steps profile's
+        # shell-family ceiling exactly; a background job may not run it at all) but is
         # irreversible, which alone gives heuristic_risk == 0.3 --
         # HEURISTIC_RISK_THRESHOLD exactly, satisfying the ">=" trigger.
         plan = ActionPlan(
@@ -192,7 +192,7 @@ class TestCriticBypassFix:
             raw_input="run a command over ssh",
         )
 
-        await ex.execute(plan, invocation_source=InvocationSource.AUTONOMOUS)
+        await ex.execute(plan, invocation_source=InvocationSource.TRIGGER_STEPS)
         assert critic.calls == 1
 
     @pytest.mark.asyncio
