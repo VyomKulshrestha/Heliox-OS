@@ -273,7 +273,7 @@ def test_generated_code_is_refused_for_every_source_without_isolation_and_runs_i
 
 
 @pytest.mark.parametrize("make", [_shell, _code, lambda: _opens("powershell", "-Command", "x")])
-def test_a_background_job_never_runs_a_command_and_a_stored_step_does(make) -> None:
+def test_a_background_job_never_runs_a_command_and_the_stored_steps_source_does(make) -> None:
     _not_isolated()
     gateway = _gateway()
     action = make()

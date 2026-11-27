@@ -276,7 +276,7 @@ def test_the_card_says_the_system_runs_the_file_later(windows_home) -> None:
 # ── Who may do it ──
 
 
-def test_a_background_job_may_not_write_a_start_up_place_and_a_stored_step_may(windows_home) -> None:
+def test_a_background_job_may_not_write_a_start_up_place_and_the_stored_steps_source_may(windows_home) -> None:
     _home, startup, _env = windows_home
     gateway = AgentGateway(PilotConfig(), MagicMock())
     step = _write(str(startup / "a.txt"))

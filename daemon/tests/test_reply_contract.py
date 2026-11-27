@@ -1011,7 +1011,17 @@ def _every_ending() -> dict[str, str]:
     # The phrases are said as sentences of their own (pilot.agents.unconfirmed.speakable_message adds the stop).
     endings.update({f"phrase {key}": f"{value}." for key, value in SPOKEN_PHRASES.items()})
     endings.update({f"late {key.value}": value for key, value in LATE_MISMATCH_SENTENCES.items()})
-    for outcome in ("ran", "timeout", "fault", "waits", "unreadable", "unavailable", "job_done", "job_failed"):
+    for outcome in (
+        "ran",
+        "timeout",
+        "fault",
+        "waits",
+        "refused",
+        "unreadable",
+        "unavailable",
+        "job_done",
+        "job_failed",
+    ):
         endings[f"trigger {outcome}"] = trigger_fire_sentence(trigger, outcome, seconds=60)
     # Round twelve: what no action reads, a repair refused in code, and the replies to a pick from a list.
     from pilot.agents.read_catalog import CANNOT_READ
@@ -1051,6 +1061,22 @@ def _every_ending() -> dict[str, str]:
     read = Action(action_type=ActionType.FILE_READ, target="C:/w/a.txt", parameters=FileParams(path="C:/w/a.txt"))
     endings["no source"] = failure_sentence(read, "Gateway denied: file_read is denied for source 'unknown'.")[1]
     endings["local address refused"] = failure_sentence(get, str(OutboundRefused("127.0.0.1", "on this computer")))[1]
+    # Round fourteen: code a model writes with no container to run it in, and a stored step its maker could not run.
+    from pilot.actions import CodeExecParams
+    from pilot.security.run_rules import UNSEEN_CODE
+    from pilot.server import _stored_step_sentence
+
+    generated = Action(
+        action_type=ActionType.CODE_GENERATE_AND_RUN,
+        target="rename",
+        parameters=CodeExecParams(task_description="rename these files"),
+    )
+    endings["generated code refused"] = failure_sentence(
+        generated, f"Gateway denied: code_generate_and_run is refused for every source: it {UNSEEN_CODE}."
+    )[1]
+    endings["stored step refused"] = _stored_step_sentence(
+        ["Step 2 of the trigger (screenshot) may not be stored: screenshot is denied for source 'vision_agent'."]
+    )
     endings["redirect left an approved address"] = failure_sentence(
         get,
         "The address you approved on this computer or your own network sent me on to other.example, which you did "

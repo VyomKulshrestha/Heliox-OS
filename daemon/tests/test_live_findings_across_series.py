@@ -1229,3 +1229,359 @@ def test_sec_a_screenshot_runs_on_a_request_and_as_a_stored_step_but_never_in_a_
     assert gateway.preview_denials([shot], [vision], job)  # the vision agent, carrying a job's step
     assert gateway.preview_denials([shot], [InvocationSource.AUTONOMOUS], job)  # the executor path of a job
     assert gateway.preview_denials([shot], [InvocationSource.TRIGGER_STEPS]) == []  # a trigger's approved step
+
+
+# ── Round fourteen: code, commands, start-up places, stored steps and named local hosts where the series meet ───────
+
+
+@pytest.fixture
+def r14_home(tmp_path):
+    """A Windows-shaped profile in a temporary folder, used as this computer's start-up places."""
+    from pilot.security.autorun_places import places_for, use_places
+
+    home = tmp_path / "home"
+    appdata = home / "AppData" / "Roaming"
+    startup = appdata / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup"
+    startup.mkdir(parents=True)
+    env = {
+        "APPDATA": str(appdata),
+        "LOCALAPPDATA": str(home / "AppData" / "Local"),
+        "PROGRAMDATA": str(tmp_path / "ProgramData"),
+        "WINDIR": str(tmp_path / "Windows"),
+        "PATH": "",
+    }
+    use_places(places_for("win32", str(home), env), windows=True, home=str(home), env=env)
+    yield home, startup, env
+    use_places(None)
+
+
+def _r14_shell() -> Action:
+    from pilot.actions import ShellCommandParams
+
+    return Action(action_type=ActionType.SHELL_COMMAND, target="ls", parameters=ShellCommandParams(command="ls"))
+
+
+def _r14_startup_write(startup) -> Action:
+    path = str(startup / "run.cmd")
+    return Action(action_type=ActionType.FILE_WRITE, target=path, parameters=FileParams(path=path, content="x"))
+
+
+def _r14_local_fetch() -> Action:
+    url = "http://192.168.1.20/status"
+    return Action(
+        action_type=ActionType.API_REQUEST,
+        target=url,
+        parameters=ApiRequestParams(url=url, allow_private_network=True),
+    )
+
+
+def _r14_generated() -> Action:
+    from pilot.actions import CodeExecParams
+
+    return Action(
+        action_type=ActionType.CODE_GENERATE_AND_RUN,
+        target="rename",
+        parameters=CodeExecParams(task_description="write a script that renames these files and run it"),
+    )
+
+
+def _r14_trigger(*steps: Action) -> Action:
+    return Action(
+        action_type=ActionType.TRIGGER_CREATE,
+        target="t",
+        parameters=TriggerParams(
+            name="t",
+            action_command="do what the steps say",
+            trigger_type="file_modified",
+            condition={"path": "C:\\w\\a.txt"},
+            steps=list(steps),
+        ),
+    )
+
+
+def _r14_step(kind: str, startup) -> Action:
+    from pilot.actions import ClipboardParams, ScreenshotParams
+
+    makers = {
+        "shell": _r14_shell,
+        "startup write": lambda: _r14_startup_write(startup),
+        "local fetch": _r14_local_fetch,
+        "screenshot": lambda: Action(action_type=ActionType.SCREENSHOT, target="screen", parameters=ScreenshotParams()),
+        "clipboard read": lambda: Action(
+            action_type=ActionType.CLIPBOARD_READ, target="clipboard", parameters=ClipboardParams()
+        ),
+    }
+    return makers[kind]()
+
+
+@pytest.fixture
+async def r14_carriers():
+    """The orchestrator's own choice of specialist for a step, from the daemon's agents (fakes for their tools)."""
+    import inspect
+    from unittest.mock import MagicMock
+
+    from pilot.agents.agent_mesh import AgentMesh
+    from pilot.agents.orchestrator import AgentOrchestrator
+    from pilot.agents.registry import AgentRegistry
+    from pilot.config import PilotConfig
+
+    orchestrator = AgentOrchestrator(MagicMock(), agent_mesh=AgentMesh())
+    AgentRegistry.discover_agents()
+    offered = {
+        "executor": MagicMock(),
+        "background_manager": MagicMock(),
+        "model_router": MagicMock(),
+        "config": PilotConfig(),
+        "vault": MagicMock(),
+        "memory": MagicMock(),
+    }
+    for cls in AgentRegistry.get_all_agents().values():
+        parameters = inspect.signature(cls.__init__).parameters
+        orchestrator.register_agent(cls(**{k: v for k, v in offered.items() if k in parameters}))
+    yield lambda steps: orchestrator.invocation_sources(ActionPlan(actions=list(steps)))
+    await orchestrator.stop()
+
+
+def _r14_gateway():
+    from unittest.mock import MagicMock
+
+    from pilot.config import PilotConfig
+    from pilot.security.gateway import AgentGateway
+
+    return AgentGateway(PilotConfig(), MagicMock())
+
+
+@pytest.fixture
+def _no_container():
+    from pilot.system import sandbox_exec
+
+    sandbox_exec.forget_isolation()
+    sandbox_exec.record_isolation("restricted", sandbox_exec.SandboxConfig())
+    yield
+    sandbox_exec.forget_isolation()
+
+
+@pytest.mark.parametrize("kind", ["screenshot", "clipboard read", "shell", "startup write"])
+async def test_r14_a_trigger_a_background_job_makes_cannot_store_what_a_job_may_not_run(
+    r14_home, _no_container, r14_carriers, kind
+):
+    from pilot.security.gateway import InvocationSource
+    from pilot.security.source_scope import source_scope
+    from pilot.server import _approval_effect
+
+    _home, startup, _env = r14_home
+    gateway = _r14_gateway()
+    gateway.set_carrier_resolver(r14_carriers)
+    trigger = _r14_trigger(_r14_step(kind, startup))
+    outer = [InvocationSource.AUTOMATION_AGENT]
+    job = source_scope(None, InvocationSource.AUTONOMOUS)
+    typed = source_scope(None, InvocationSource.INTERACTIVE)
+    [(_index, reason)] = gateway.preview_denials([trigger], outer, job)
+    assert reason.startswith("Step 1 of the trigger")
+    assert gateway.preview_denials([trigger], outer, typed) == []
+    if kind in {"shell", "startup write"}:
+        assert "Each fire:" in _approval_effect(trigger)  # the card shows the always-asked reason for each fire
+
+
+def test_r14_a_stored_generated_code_step_is_refused_when_the_trigger_is_made_without_a_container(_no_container):
+    from pilot.security.gateway import InvocationSource
+    from pilot.security.source_scope import source_scope
+
+    gateway = _r14_gateway()
+    typed = source_scope(None, InvocationSource.INTERACTIVE)
+    assert gateway.preview_denials([_r14_trigger(_r14_generated())], [InvocationSource.AUTOMATION_AGENT], typed)
+
+
+@pytest.mark.parametrize("kind", ["shell", "startup write", "local fetch"])
+def test_r14_every_reader_of_asks_every_time_holds_for_each_kind(r14_home, _no_container, tmp_path, kind):
+    from types import SimpleNamespace
+
+    from pilot.agents.review_timing import ReviewTiming, review_timing
+    from pilot.config import PilotConfig
+    from pilot.conversation import quick, turns
+    from pilot.security.permissions import PermissionChecker
+
+    _home, startup, _env = r14_home
+    step = _r14_step(kind, startup)
+    assert step.asks_every_time and step.asks_every_time_reason
+    plan = ActionPlan(actions=[step])
+    assert plan.needs_confirmation_unconditional  # the card before it runs, whatever a tier's setting says
+    assert PermissionChecker(PilotConfig()).check_action(step).requires_confirmation
+    undo = SimpleNamespace(enabled=True, max_task_mb=50)
+    assert review_timing(plan, card_anyway=False, undo=undo, home=tmp_path) is not ReviewTiming.BESIDE
+    assert quick.admissible(step)[0] is False  # never the quick road
+    assert turns.must_wait_out_window([step]) is True  # the continuation window waits
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["shell", "startup write", "local fetch"])
+async def test_r14_a_trigger_whose_step_asks_every_time_is_not_stored_as_approved(
+    r14_home, tmp_path, monkeypatch, kind
+):
+    from pilot.system import triggers
+    from tests.test_failed_actions_are_failures import _executor
+
+    _home, startup, _env = r14_home
+    engine = triggers.TriggerEngine()
+    engine.attach_store(tmp_path / "triggers.json")
+    monkeypatch.setattr(triggers, "_engine", engine)
+    result = await _executor(ActionType.TRIGGER_CREATE, "_exec_trigger_create")._execute_single(
+        _r14_trigger(_r14_step(kind, startup)), snapshot_id=None
+    )
+    assert result.success, result.error
+    [made] = engine._triggers.values()
+    assert made.steps_approved is False  # made outside an approved card: each such step waits at a fire
+
+
+def test_r14_a_script_the_model_writes_runs_only_in_a_container_from_any_source() -> None:
+    from pilot.security.gateway import InvocationSource
+    from pilot.security.source_scope import job_scope, source_scope
+    from pilot.system import sandbox_exec
+
+    gateway = _r14_gateway()
+    sources = {
+        "typed": ([InvocationSource.CODE_AGENT], source_scope(None, InvocationSource.INTERACTIVE)),
+        "spoken": ([InvocationSource.CODE_AGENT], source_scope(None, InvocationSource.VOICE)),
+        "background": ([InvocationSource.CODE_AGENT], job_scope(None, InvocationSource.AUTONOMOUS, "trigger", None)),
+    }
+    try:
+        sandbox_exec.forget_isolation()
+        sandbox_exec.record_isolation("restricted", sandbox_exec.SandboxConfig())
+        for name, (carriers, scope) in sources.items():
+            assert gateway.preview_denials([_r14_generated()], carriers, scope), name  # no container: refused
+        sandbox_exec.record_isolation("docker", sandbox_exec.SandboxConfig(network=False))
+        assert gateway.preview_denials([_r14_generated()], *sources["typed"]) == []
+    finally:
+        sandbox_exec.forget_isolation()
+
+
+def test_r14_a_refused_generated_step_is_said_plainly(_no_container) -> None:
+    from pilot.failure_sentences import failure_sentence, is_final
+    from pilot.reply_rules import hole
+    from pilot.security.run_rules import UNSEEN_CODE
+
+    error = f"Gateway denied: code_generate_and_run is refused for every source: it {UNSEEN_CODE}."
+    shown, spoken = failure_sentence(_r14_generated(), error)
+    assert is_final(_r14_generated(), error)
+    assert hole(spoken) == "" and ear_faults(spoken) == [] and screen_faults(shown) == []
+
+
+def test_r14_a_write_into_a_start_up_folder_asks_every_time_and_says_why(r14_home) -> None:
+    from pilot.reply_rules import hole
+    from pilot.server import _approval_effect
+
+    _home, startup, _env = r14_home
+    step = _r14_startup_write(startup)
+    line = _approval_effect(step)
+    assert step.asks_every_time and "will run or load this file by itself later" in line
+    assert hole(line) == "" and screen_faults(line) == []
+
+
+def test_r14_a_trigger_a_job_makes_with_a_screenshot_is_refused_and_the_sentence_names_the_step() -> None:
+    from pilot.actions import ScreenshotParams
+    from pilot.security.gateway import InvocationSource
+    from pilot.security.source_scope import source_scope
+    from pilot.server import _stored_step_sentence
+
+    shot = Action(action_type=ActionType.SCREENSHOT, target="screen", parameters=ScreenshotParams())
+    reasons = _r14_gateway().preview_denials(
+        [_r14_trigger(shot)], [InvocationSource.AUTOMATION_AGENT], source_scope(None, InvocationSource.AUTONOMOUS)
+    )
+    sentence = _stored_step_sentence([reason for _i, reason in reasons])
+    assert "screenshot" in sentence and sentence.startswith("I didn't make that trigger")
+    assert ear_faults(sentence) == [] and screen_faults(sentence) == []
+
+
+# ── sec14browser meets the person's own words, stored steps and the source ceilings ──
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("words", "flag"), [("Check the status page for me", False), ("Check http://nas/status for me", True)]
+)
+async def test_r14_a_named_local_host_is_allowed_only_from_the_persons_words(words, flag) -> None:
+    from pilot.agents.planner import Planner
+    from tests.test_local_flag_person_words import _Model, _NoMemory
+
+    attached = f"{words}\n\nAttached Context:\n[Attached File: notes.txt]\nThe status page is http://nas/status"
+    plan = await Planner(_Model("http://nas/status"), _NoMemory()).plan(attached, person_words=words)  # type: ignore[arg-type]
+    [step] = plan.actions
+    assert step.parameters.allow_private_network is flag
+
+
+def test_r14_a_step_to_a_named_local_host_asks_every_time_and_is_not_irreversible() -> None:
+    url = "http://nas/status"
+    step = Action(
+        action_type=ActionType.API_REQUEST,
+        target=url,
+        parameters=ApiRequestParams(url=url, allow_private_network=True, local_addresses=["192.168.1.20"]),
+    )
+    assert step.asks_every_time and not step.is_irreversible
+
+
+def test_r14_a_stored_step_bound_to_a_named_host_keeps_its_flag_only_for_that_host(tmp_path) -> None:
+    from pilot.system import triggers
+
+    def stored(url: str, bound: list[str]) -> dict:
+        return {
+            "action_type": "api_request",
+            "target": url,
+            "parameters": {"url": url, "method": "GET", "allow_private_network": True, "local_addresses": bound},
+        }
+
+    records = [stored("http://wiki.corp.example/x", ["10.1.2.3"]), stored("http://other.corp.example/x", [])]
+    hosts = triggers.named_local_hosts(records)
+    assert hosts == ["wiki.corp.example"]
+    decided = triggers.decided_step_flags(records, hosts)
+    assert [r["parameters"]["allow_private_network"] for r in decided] == [True, False]
+    assert [r["parameters"]["allow_private_network"] for r in triggers.decided_step_flags(records, [])] == [
+        False,
+        False,
+    ]
+
+
+@pytest.mark.asyncio
+async def test_r14_spoken_open_nas_is_refused_with_the_spoken_sentence_and_typed_asks_once() -> None:
+    from unittest.mock import MagicMock
+
+    from pilot.actions import BrowserParams
+    from pilot.security.gateway import AgentGateway
+    from pilot.server import GATEWAY_SPOKEN_SENTENCE
+    from tests.test_reply_never_empty import _approvals, _Executor, _Planner, _server, _ws
+
+    async def drive(source: str):
+        step = Action(action_type=ActionType.OPEN_URL, target="http://nas", parameters=BrowserParams(url="http://nas"))
+        executor = _Executor()
+        server = _server(_Planner(ActionPlan(actions=[step], explanation="Open it.")), executor, confirm=True)
+        server._agent_gateway = AgentGateway(server.config, MagicMock())
+        ws = _ws(server, confirmation=True)
+        params = {"input": "open nas", **({"source": source} if source else {})}
+        response = await server._handle_execute(params, ws)
+        return response, executor.runs, _approvals(ws)
+
+    response, runs, cards = await drive("voice")
+    assert (runs, cards) == (0, 0) and response["spoken"] == GATEWAY_SPOKEN_SENTENCE
+    _response, runs, cards = await drive("")
+    assert (runs, cards) == (1, 1)
+
+
+def test_r14_a_pages_stopped_requests_are_shown_and_never_spoken() -> None:
+    from pilot.actions import BrowserParams, VerificationResult
+    from pilot.reply_rules import hole
+    from pilot.response_contract import success_reply
+
+    notice = "While it loaded, the page tried to reach an address on this computer 3 times; I stopped those."
+    step = Action(
+        action_type=ActionType.BROWSER_NAVIGATE,
+        target="https://example.com",
+        parameters=BrowserParams(url="https://example.com"),
+    )
+    result = ActionResult(action=step, success=True, output="Navigated to https://example.com", notice=notice)
+    said = success_reply(
+        ActionPlan(actions=[step], raw_input="open example.com"),
+        [result],
+        VerificationResult(passed=True),
+        dry_run=False,
+    )
+    assert notice in said.shown and notice not in said.spoken
+    assert hole(notice) == "" and ear_faults(notice) == [] and screen_faults(said.shown) == []
