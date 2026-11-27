@@ -236,24 +236,24 @@ def test_every_file_action_into_a_start_up_place_asks_every_time(windows_home, t
     ]
     for step in steps:
         assert step.permission_tier >= PermissionTier.SYSTEM_MODIFY, step.action_type
-        assert step.is_irreversible, step.action_type
+        assert step.asks_every_time, step.action_type
         assert "will run or load this file by itself later" in step.asks_every_time_reason, step.action_type
 
 
 def test_a_launcher_file_written_anywhere_asks_and_a_script_does_not(windows_home) -> None:
     home, _startup, _env = windows_home
     shortcut = _write(str(home / "Documents" / "open me.lnk"))
-    assert shortcut.is_irreversible and ".lnk" in shortcut.asks_every_time_reason
+    assert shortcut.asks_every_time and ".lnk" in shortcut.asks_every_time_reason
     for name in ("rename.py", "tidy.ps1", "notes.txt", "build.sh", "app.js"):
         step = _write(str(home / "Documents" / name))
-        assert step.permission_tier == PermissionTier.USER_WRITE and not step.is_irreversible, name
+        assert step.permission_tier == PermissionTier.USER_WRITE and not step.asks_every_time, name
 
 
 def test_reading_a_start_up_place_is_unaffected(windows_home) -> None:
     _home, startup, _env = windows_home
     read = Action(action_type=ActionType.FILE_READ, target="r", parameters=FileParams(path=str(startup / "a.txt")))
     assert read.permission_tier <= PermissionTier.USER_WRITE  # no card, as for a read anywhere
-    assert read.asks_every_time_reason == "" and not read.is_irreversible
+    assert read.asks_every_time_reason == "" and not read.asks_every_time
 
 
 def test_a_variable_that_decides_what_runs_asks(windows_home) -> None:
@@ -262,8 +262,8 @@ def test_a_variable_that_decides_what_runs_asks(windows_home) -> None:
         action_type=ActionType.ENV_SET, target="X", parameters=EnvParams(name="X", value="1", persistent=True)
     )
     plain = Action(action_type=ActionType.ENV_SET, target="X", parameters=EnvParams(name="X", value="1"))
-    assert path.is_irreversible and kept.is_irreversible
-    assert plain.permission_tier == PermissionTier.USER_WRITE and not plain.is_irreversible
+    assert path.asks_every_time and kept.asks_every_time
+    assert plain.permission_tier == PermissionTier.USER_WRITE and not plain.asks_every_time
 
 
 def test_the_card_says_the_system_runs_the_file_later(windows_home) -> None:
@@ -308,5 +308,5 @@ def test_a_registry_key_windows_runs_programs_from_asks_every_time(key: str, ask
     from pilot.actions import RegistryParams
 
     step = Action(action_type=ActionType.REGISTRY_WRITE, target=key, parameters=RegistryParams(key_path=key))
-    assert step.is_irreversible is asks
+    assert step.asks_every_time is asks
     assert step.permission_tier == PermissionTier.SYSTEM_MODIFY  # a card either way

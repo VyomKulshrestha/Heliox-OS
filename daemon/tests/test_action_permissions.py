@@ -81,7 +81,8 @@ def test_private_network_access_requires_confirmation(action_type):
 
     assert action.permission_tier == PermissionTier.SYSTEM_MODIFY
     assert action.requires_confirmation is True
-    assert action.is_irreversible is True
+    assert action.asks_every_time is True  # no setting skips it
+    assert action.is_irreversible is False  # a read; nothing to undo
 
 
 class TestBrowserActionRetiering:

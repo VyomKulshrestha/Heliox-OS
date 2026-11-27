@@ -1128,12 +1128,20 @@ class Action(BaseModel):
 
     @property
     def asks_every_time_reason(self) -> str:
-        """The approval card's line when this step asks every time whatever any setting says, or "": it runs code or
-        a command that nothing isolates, writes where the system runs or loads files by itself, or writes a file
-        type that starts a program (``pilot.security.run_rules``)."""
+        """Why this step asks for approval every time whatever any setting says, or "" (``pilot.security.run_rules``):
+        it runs code or a command that nothing isolates, writes where the system runs or loads files by itself,
+        writes a file type that starts a program, reaches an address on this computer or the person's own network,
+        or downloads more than the usual size limit."""
         from pilot.security.run_rules import asks_every_time_reason
 
         return asks_every_time_reason(self)
+
+    @property
+    def asks_every_time(self) -> bool:
+        """The approval decision's fact: this step shows its card every time and no setting skips it. True for each
+        reason above and for every step that cannot be undone (``is_irreversible``). Nothing that reasons about undo
+        reads it."""
+        return bool(self.asks_every_time_reason) or self.is_irreversible
 
     @property
     def permission_tier(self) -> PermissionTier:
@@ -1233,11 +1241,9 @@ class Action(BaseModel):
         is irreversible even though it isn't a Tier 3+ "destructive" action,
         while most Tier 3 file operations ARE recoverable via snapshot and so
         are NOT irreversible. Confirmation gating must never be bypassable for
-        an irreversible action regardless of global config toggles.
+        an irreversible action regardless of global config toggles (``asks_every_time`` includes it).
         """
         if self.permission_tier == PermissionTier.ROOT_CRITICAL:
-            return True
-        if self.asks_every_time_reason:
             return True
         if self.action_type == ActionType.TRIGGER_CREATE and any(
             step.is_irreversible or step.permission_tier == PermissionTier.ROOT_CRITICAL
@@ -1246,18 +1252,8 @@ class Action(BaseModel):
             return True
         if self.dangerous_flags:
             return True
-        if self.action_type in {ActionType.API_REQUEST, ActionType.API_SCRAPE, ActionType.DOWNLOAD_FILE} and bool(
-            getattr(self.parameters, "allow_private_network", False)
-        ):
-            return True
-        # A download allowed beyond the default size limit is asked every time, whatever a tier's setting says.
-        if (
-            self.action_type == ActionType.DOWNLOAD_FILE
-            and int(getattr(self.parameters, "max_bytes", None) or 0) > DOWNLOAD_DEFAULT_MAX_BYTES
-        ):
-            return True
-        if self.local_address_reason is not None:
-            return True
+        # A local address or a download above the size limit asks every time (asks_every_time) but can be undone
+        # as any other request or download can.
         if self.action_type in {ActionType.API_REQUEST, ActionType.API_GITHUB}:
             method = str(getattr(self.parameters, "method", "GET")).upper()
             return method not in READ_ONLY_HTTP_METHODS
@@ -1353,7 +1349,7 @@ class ActionPlan(BaseModel):
     def needs_confirmation_unconditional(self) -> bool:
         """True if the plan contains an action that must be confirmed no
         matter what confirmation-bypass config toggles are set."""
-        return any(a.is_irreversible for a in self.actions)
+        return any(a.asks_every_time for a in self.actions)
 
 
 class ActionResult(BaseModel):

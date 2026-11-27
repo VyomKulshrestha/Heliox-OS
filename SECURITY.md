@@ -108,7 +108,9 @@ contract tests walk the action catalog against them.
   `dbus_call`, `schedule_create`, and `open_application` of an interpreter or command runner with arguments (or of a
   script or batch file) ask every time, whatever any setting says. The card shows the code or command and says that
   it runs with the person's own access to their files, their programs and the network. A model may not rewrite
-  approved code after it fails unless the container isolates it.
+  approved code after it fails unless the container isolates it. "Asks every time" is its own fact
+  (`Action.asks_every_time`, read by the approval decision); it does not make a step irreversible, which keeps
+  meaning only that nothing can undo it.
 - **Places the system runs by itself.** A write into a start-up or auto-run place (the Startup and Start Menu
   folders, the task scheduler's folder, PowerShell profiles, LaunchAgents and LaunchDaemons, `~/.config/autostart`,
   systemd units, cron folders, shell profile and rc files, folders on the command path inside the home folder, git

@@ -536,7 +536,8 @@ def test_download_file_with_allow_private_network_needs_approval_every_time() ->
         parameters=DownloadParams(url="http://127.0.0.1/f", output_path="f", allow_private_network=True),
     )
     assert action.permission_tier == PermissionTier.SYSTEM_MODIFY
-    assert action.requires_confirmation is True and action.is_irreversible is True
+    assert action.requires_confirmation is True and action.asks_every_time is True
+    assert action.is_irreversible is False
 
 
 def test_download_file_of_a_public_address_needs_no_approval() -> None:
@@ -566,7 +567,8 @@ def test_a_browser_step_to_a_local_address_is_asked_once_with_the_reason(action_
     reason = action.local_address_reason
     assert reason
     assert action.permission_tier == PermissionTier.SYSTEM_MODIFY
-    assert action.requires_confirmation is True and action.is_irreversible is True
+    assert action.requires_confirmation is True and action.asks_every_time is True
+    assert action.is_irreversible is False
 
 
 @pytest.mark.parametrize(

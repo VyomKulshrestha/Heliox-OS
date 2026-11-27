@@ -162,8 +162,9 @@ def test_a_raised_size_limit_is_asked_every_time_and_the_card_says_the_size() ->
         return Action(action_type=ActionType.DOWNLOAD_FILE, parameters=params)
 
     # Asked like a step with the local flag: no setting that skips a tier's approval skips it.
-    assert step(6 * 1024**3).is_irreversible and step(6 * 1024**3).requires_confirmation
-    assert not step(None).is_irreversible and not step(DOWNLOAD_DEFAULT_MAX_BYTES).is_irreversible
+    assert step(6 * 1024**3).asks_every_time and step(6 * 1024**3).requires_confirmation
+    assert not step(6 * 1024**3).is_irreversible  # asked every time; a downloaded file can be removed again
+    assert not step(None).asks_every_time and not step(DOWNLOAD_DEFAULT_MAX_BYTES).asks_every_time
     assert (
         _approval_effect(step(6 * 1024**3))
         == "A download of up to 6 gigabytes, more than the usual limit of 2 gigabytes."

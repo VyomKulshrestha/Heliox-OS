@@ -850,10 +850,19 @@ def _approval_effect(action: Any) -> str:
     from pilot.actions import ActionType
 
     rest = _approval_effect_of_type(action)
-    every_time = str(getattr(action, "asks_every_time_reason", "") or "")
+    from pilot.security.run_rules import asks_every_time_reason
+
+    every_time = asks_every_time_reason(action, type_lines=False) if hasattr(action, "action_type") else ""
     if not every_time or getattr(action, "action_type", None) == ActionType.TRIGGER_CREATE:
         return rest
     return f"{every_time} {rest}" if rest else every_time
+
+
+def _always_asks_line(action: Any) -> str:
+    """The card's sentence for a step that asks every time, leaving out what the step type's own line says."""
+    from pilot.security.run_rules import asks_every_time_reason
+
+    return asks_every_time_reason(action, type_lines=False)
 
 
 def _approval_effect_of_type(action: Any) -> str:
@@ -899,7 +908,7 @@ def _approval_effect_of_type(action: Any) -> str:
             reach = _local_address_line(step, each_fire=True)
             if reach:
                 line += f" {reach}"
-            every_time = str(getattr(step, "asks_every_time_reason", "") or "")
+            every_time = _always_asks_line(step)
             if every_time:
                 line += f" Each fire: {every_time}"
         return line
@@ -7473,7 +7482,7 @@ class PilotServer:
         confirm_indices = (
             list(range(len(plan.actions)))
             if force_all_actions
-            else [i for i, a in enumerate(plan.actions) if a.requires_confirmation or a.is_irreversible]
+            else [i for i, a in enumerate(plan.actions) if a.requires_confirmation or a.asks_every_time]
         )
         pending.required_indices = frozenset(confirm_indices)
 
@@ -13168,7 +13177,7 @@ class PilotServer:
                 trigger, trigger_fire_sentence(trigger, "unreadable"), key=f"{trigger.id}:unreadable"
             )
             return
-        if any(action.requires_confirmation or action.is_irreversible for action in actions) and not getattr(
+        if any(action.requires_confirmation or action.asks_every_time for action in actions) and not getattr(
             trigger, "steps_approved", False
         ):
             await self._trigger_waits(trigger, what)
@@ -13377,7 +13386,7 @@ class PilotServer:
         """
 
         required = {
-            index for index, action in enumerate(plan.actions) if action.requires_confirmation or action.is_irreversible
+            index for index, action in enumerate(plan.actions) if action.requires_confirmation or action.asks_every_time
         }
         escalated = bool(review is not None and getattr(review, "requires_approval", False))
         if escalated:

@@ -2909,7 +2909,7 @@ class Executor:
             # Approved: the person approved this plan, whose approval card held these steps (trigger_create takes
             # their tier). Steps that need no approval are approved by being what Heliox runs without asking.
             steps_approved=STEP_APPROVED.get()
-            or not any(s.requires_confirmation or s.is_irreversible for s in p.steps),
+            or not any(s.requires_confirmation or s.asks_every_time for s in p.steps),
         )
 
     async def _exec_trigger_list(self, action: Action) -> str:

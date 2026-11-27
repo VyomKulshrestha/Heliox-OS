@@ -172,9 +172,16 @@ def runs_code_unisolated(action: Any) -> bool:
     return opens_a_command(action)
 
 
-def asks_every_time_reason(action: Any) -> str:
-    """The approval card's line for a step that asks every time under these rules (no setting skips it), or ""."""
+def asks_every_time_reason(action: Any, *, type_lines: bool = True) -> str:
+    """Why a step asks every time under these rules (no setting skips it), or "". The card shows this sentence;
+    ``type_lines=False`` leaves out the reasons the card already says in its own line for the step's type (a local
+    address, a download above the size limit: ``pilot.server._approval_effect``)."""
     kind = action.action_type
+    if kind == A.TRIGGER_CREATE:
+        steps = getattr(action.parameters, "steps", None) or []
+        if any(asks_every_time_reason(step) for step in steps):
+            return "A step of this trigger is one Heliox always asks about; approving the trigger approves it for every fire."
+        return ""
     if kind == A.CODE_GENERATE_AND_RUN and _code_unisolated():
         return (
             "A model would write this code when the step runs, so you could not read it first, and this computer has "
@@ -231,6 +238,18 @@ def asks_every_time_reason(action: Any) -> str:
         return (
             f"This writes into {found.what}: the system will run or load this file by itself later, without asking you."
         )
+    if not type_lines:
+        return ""
+    params = getattr(action, "parameters", None)
+    if kind in (A.API_REQUEST, A.API_SCRAPE, A.DOWNLOAD_FILE) and bool(getattr(params, "allow_private_network", False)):
+        return "This reaches an address on this computer or your own network."
+    local = getattr(action, "local_address_reason", None)
+    if local:
+        return f"This opens an address on this computer or your own network: {local}"
+    from pilot.actions import DOWNLOAD_DEFAULT_MAX_BYTES
+
+    if kind == A.DOWNLOAD_FILE and int(getattr(params, "max_bytes", None) or 0) > DOWNLOAD_DEFAULT_MAX_BYTES:
+        return "This download may be larger than the usual size limit."
     return ""
 
 
@@ -263,11 +282,14 @@ def refused_everywhere(action: Any) -> str:
     no isolated sandbox (nobody could read it before it runs)."""
     if action.action_type == A.CODE_GENERATE_AND_RUN and _code_unisolated():
         return (
-            "code_generate_and_run writes code at run time that no card can show, and this computer has no isolated "
-            "sandbox (a container runtime with no network): write the code in a code_execute step instead, which "
-            "shows it for approval."
+            f"code_generate_and_run {UNSEEN_CODE}, and this computer has no isolated sandbox (a container runtime "
+            "with no network): write the code in a code_execute step instead, which shows it for approval."
         )
     return ""
+
+
+# The words of that refusal the reply sentences recognise it by (pilot.failure_sentences).
+UNSEEN_CODE = "writes code at run time that no card can show"
 
 
 # The action types a background job may not run: every runner that may not run in the background, and a command left

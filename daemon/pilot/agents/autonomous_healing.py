@@ -220,7 +220,7 @@ class AutonomousHealingEngine:
             return attempt
 
         attempt.max_tier = int(plan.max_tier)
-        attempt.irreversible = plan.needs_confirmation_unconditional
+        attempt.irreversible = any(action.is_irreversible for action in plan.actions)
 
         if self._is_auto_executable(plan, cfg):
             await self._auto_execute(attempt, plan)

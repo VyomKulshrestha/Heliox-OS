@@ -181,7 +181,7 @@ def admissible(action: Action, *, platform: str | None = None, home: Path | None
         or action.expect is not None
     ):
         return False, "the action asks for more than a plain step"
-    if action.permission_tier > PermissionTier.USER_WRITE or action.requires_confirmation or action.is_irreversible:
+    if action.permission_tier > PermissionTier.USER_WRITE or action.requires_confirmation or action.asks_every_time:
         return False, "the permission tiers would ask for approval"
     params = action.parameters
     if action.action_type is ActionType.OPEN_APPLICATION:

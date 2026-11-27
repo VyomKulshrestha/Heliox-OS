@@ -48,6 +48,7 @@ class PermissionChecker:
     def check_action(self, action: Action) -> PermissionDecision:
         tier = action.permission_tier
         irreversible = action.is_irreversible
+        always_asks = action.asks_every_time  # includes every irreversible step
 
         if tier == PermissionTier.ROOT_CRITICAL and not self._config.security.root_enabled:
             return PermissionDecision(
@@ -66,7 +67,7 @@ class PermissionChecker:
             # Irreversible actions require confirmation unconditionally —
             # never bypassable by tier alone (e.g. an email send is only
             # Tier 2 but cannot be undone once it fires).
-            requires_confirmation=tier >= PermissionTier.SYSTEM_MODIFY or irreversible,
+            requires_confirmation=tier >= PermissionTier.SYSTEM_MODIFY or always_asks,
             requires_snapshot=(tier >= PermissionTier.DESTRUCTIVE and self._config.security.snapshot_on_destructive),
             requires_root_toggle=tier >= PermissionTier.ROOT_CRITICAL,
             irreversible=irreversible,

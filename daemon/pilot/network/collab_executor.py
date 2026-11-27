@@ -57,7 +57,7 @@ _REMOTE_SAFE_ACTION_TYPES = frozenset(
 
 def is_delegable_action(action: Action) -> bool:
     """Return whether an action is safe and meaningful on another peer."""
-    if action.permission_tier >= PermissionTier.SYSTEM_MODIFY or action.is_irreversible:
+    if action.permission_tier >= PermissionTier.SYSTEM_MODIFY or action.asks_every_time:
         return False
     if action.action_type not in _REMOTE_SAFE_ACTION_TYPES:
         return False

@@ -104,7 +104,7 @@ def test_every_runner_that_asks_every_time_does_so_without_isolation() -> None:
         if runner.rule in (ASKS_EVERY_TIME, ISOLATED_ONLY) and kind != A.ENV_SET:
             action = _sample(kind)
             assert action.permission_tier >= PermissionTier.SYSTEM_MODIFY, kind
-            assert action.is_irreversible, kind
+            assert action.asks_every_time, kind
 
 
 # ── 2. File writes ──

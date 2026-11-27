@@ -149,7 +149,7 @@ def must_wait_out_window(actions: list[Any]) -> bool:
     Such a plan waits out the continuation window even in silence; any other change runs at once."""
     for action in actions:
         try:
-            if action.requires_confirmation or action.is_irreversible:
+            if action.requires_confirmation or action.asks_every_time:
                 return True
         except Exception:
             return True  # not classifiable: treated as the careful case

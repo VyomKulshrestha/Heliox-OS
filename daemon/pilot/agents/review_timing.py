@@ -156,7 +156,7 @@ class _Probe:
 def step_cannot_hurt(action: Any, probe: _Probe) -> bool:
     """A read, a step with nothing at stake, or a write, copy or move whose previous state the undo journal will
     keep (pilot.agents.step_stakes)."""
-    if action.requires_root or action.dangerous_flags or action.is_irreversible:
+    if action.requires_root or action.dangerous_flags or action.asks_every_time:
         return False
     stake = step_stake(action)
     if stake is Stake.READ:

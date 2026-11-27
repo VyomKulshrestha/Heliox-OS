@@ -35,8 +35,8 @@ class NeuralGoalDefinition:
             raise NeuralGoalError("neural command_id is invalid")
         if self.action.permission_tier > PermissionTier.USER_WRITE:
             raise NeuralGoalError("neural goals are limited to Tier 0/1 actions")
-        if self.action.is_irreversible:
-            raise NeuralGoalError("neural goals must be reversible")
+        if self.action.asks_every_time:
+            raise NeuralGoalError("neural goals must be reversible and never need a card")
 
     def plan(self) -> ActionPlan:
         action = self.action.model_copy(deep=True)

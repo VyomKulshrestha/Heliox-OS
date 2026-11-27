@@ -1236,7 +1236,7 @@ class AutonomousExecutor:
                     except Exception:
                         logger.warning("Plan review failed; deterministic approval rules still apply", exc_info=True)
                 user_confirmed = False
-                if any(action.requires_confirmation or action.is_irreversible for action in plan.actions) or (
+                if any(action.requires_confirmation or action.asks_every_time for action in plan.actions) or (
                     review is not None and review.requires_approval
                 ):
                     if self._approval is None:
