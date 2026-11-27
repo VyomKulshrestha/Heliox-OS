@@ -39,11 +39,12 @@ def test_the_two_full_access_profiles_still_reach_root():
 @pytest.mark.asyncio
 async def test_a_family_missing_from_a_profile_is_read_only():
     config = PilotConfig()
-    config.gateway.source_profiles["autonomous"] = SourceProfile(
+    # Spoken: the voice profile has no fixed denial for a shell step, so only its missing family decides.
+    config.gateway.source_profiles["voice"] = SourceProfile(
         max_tier={ActionFamily.BROWSING.value: int(PermissionTier.SYSTEM_MODIFY)}
     )
 
-    shell = await _gateway(config).authorize(_plan(ActionType.SHELL_COMMAND), InvocationSource.AUTONOMOUS)
+    shell = await _gateway(config).authorize(_plan(ActionType.SHELL_COMMAND), InvocationSource.VOICE)
 
     assert shell.allowed is False
     assert "READ_ONLY" in shell.reasons[0]
