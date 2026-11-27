@@ -150,11 +150,12 @@ class TestAgentGatewayAuthorize:
         assert any("browser_execute_js" in r for r in decision.reasons)
 
     @pytest.mark.asyncio
-    async def test_autonomous_source_allows_shell_command_at_its_floor(self, gateway):
-        # SHELL_COMMAND is tier SYSTEM_MODIFY(2), matching the autonomous
-        # profile's shell ceiling exactly — should be allowed.
+    async def test_a_background_job_runs_no_shell_command_and_a_stored_trigger_step_does(self, gateway):
+        # A command nothing isolates runs in the background only as a step the person approved with its trigger.
         decision = await gateway.authorize(_plan(ActionType.SHELL_COMMAND), InvocationSource.AUTONOMOUS)
-        assert decision.allowed is True
+        assert decision.allowed is False
+        stored = await gateway.authorize(_plan(ActionType.SHELL_COMMAND), InvocationSource.TRIGGER_STEPS)
+        assert stored.allowed is True
 
     @pytest.mark.asyncio
     async def test_scope_override_cannot_widen_autonomous_floor(self, gateway):

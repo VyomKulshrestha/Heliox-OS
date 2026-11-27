@@ -91,6 +91,36 @@ We'll do our best to resolve it as quickly as possible.
 
 ---
 
+## Code, commands and places the system runs by itself
+
+The rules are data in `daemon/pilot/security/run_rules.py` and `daemon/pilot/security/autorun_places.py`, and
+contract tests walk the action catalog against them.
+
+- **What isolates code.** Only the container backend with `security.sandbox_network = false` isolates code: no
+  network, a read-only root file system, only the script mounted, no capabilities, user "nobody", nothing of the
+  person's home, files, credentials, environment or other processes. The restricted backend is a child process with a
+  stripped environment (resource limits on POSIX, an `unlink` syscall deny list on Linux): it runs with the person's
+  own access to their files and the network, and `sandbox_network = false` does not apply to it.
+- **Code without a card.** Code a model writes when the step runs (`code_generate_and_run`) runs without an approval
+  card only in the isolating container. Where there is none it is refused for every source, and the planner is asked
+  once to write the code out in a `code_execute` step instead.
+- **Asked every time.** `shell_command`, `shell_script`, `pty_exec`, `code_execute` without the isolating container,
+  `dbus_call`, `schedule_create`, and `open_application` of an interpreter or command runner with arguments (or of a
+  script or batch file) ask every time, whatever any setting says. The card shows the code or command and says that
+  it runs with the person's own access to their files, their programs and the network. A model may not rewrite
+  approved code after it fails unless the container isolates it.
+- **Places the system runs by itself.** A write into a start-up or auto-run place (the Startup and Start Menu
+  folders, the task scheduler's folder, PowerShell profiles, LaunchAgents and LaunchDaemons, `~/.config/autostart`,
+  systemd units, cron folders, shell profile and rc files, folders on the command path inside the home folder, git
+  hooks and config, `~/.ssh`, browser extension folders, Python's user site-packages, Heliox's own program and config
+  folders), by any file action and any spelling of the path, asks every time and its card says the system will run or
+  load the file by itself later. So does writing a launcher file type (an executable, a batch file, a shortcut, a
+  script host file, a `.desktop` entry) anywhere, and setting a variable such as `PATH` or a persistent one.
+- **Background jobs.** The autonomous and self-healing sources may not run any of the above, may not write those
+  places, and may not read the screen, the clipboard, environment variables or a process's command line. A trigger's
+  stored steps, approved when the person made the trigger, run as stored. The live companion reads the focused field
+  and the screen through its own engine under its own settings, not through steps.
+
 ## Linux Syscall Guard
 
 Restricted sandbox mode can enable a Linux-only seccomp-BPF guard for generated

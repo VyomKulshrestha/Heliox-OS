@@ -1795,11 +1795,12 @@ class Planner:
                         ""
                         if read_hint_used or repair_of is not None
                         else request_match.read_done_by_code(result.actions)
+                        or request_match.generated_code_hint(result.actions)
                     )
                     if hint:
-                        # A typed read needs no approval: planned once more towards it; the first plan stays the
-                        # answer when the second is no better.
-                        logger.info("Plan reads a file with code; planning once more: %s", hint)
+                        # A typed read needs no approval, and code written out is shown on its card: planned once
+                        # more towards it; the first plan stays the answer when the second is no better.
+                        logger.info("Plan check asks for another plan: %s", hint)
                         read_hint_used = True
                         before_hint = result
                         budget += 1

@@ -1,9 +1,8 @@
 """Code Generation & Dynamic Execution — run arbitrary code safely.
 
 Generate and execute Python/PowerShell/Bash scripts on the fly.
-All execution is routed through the SecureExecutionSandbox layer, which
-provides OS-level isolation (Docker or restricted subprocess) before
-falling back to direct execution only when sandbox_mode='none'.
+All execution goes to the SecureExecutionSandbox layer (pilot.system.sandbox_exec says what each backend
+isolates); only sandbox_mode='none' runs code directly.
 
 Supports sandboxed execution, output capture, and timeout control.
 """
@@ -48,14 +47,15 @@ async def execute_python(
     timeout: int = 30,
     capture_output: bool = True,
     sandbox_cfg: SandboxConfig | None = None,
+    require_isolation: bool = False,
 ) -> str:
     """Execute Python code and return the output.
 
-    Attempts sandboxed execution first. Falls back to a direct subprocess
-    only when sandbox_mode is explicitly set to 'none'.
+    Runs in the resolved sandbox backend; a direct subprocess only when sandbox_mode is 'none'. With
+    ``require_isolation`` only an isolating backend runs it (``pilot.system.sandbox_exec.backend_isolates``).
     """
     sandbox = _get_sandbox(sandbox_cfg)
-    result = await sandbox.run(code, "python")
+    result = await sandbox.run(code, "python", require_isolation=require_isolation)
     if result is not None:
         return result
 
@@ -67,10 +67,11 @@ async def execute_powershell(
     code: str,
     timeout: int = 30,
     sandbox_cfg: SandboxConfig | None = None,
+    require_isolation: bool = False,
 ) -> str:
     """Execute PowerShell code and return the output."""
     sandbox = _get_sandbox(sandbox_cfg)
-    result = await sandbox.run(code, "powershell")
+    result = await sandbox.run(code, "powershell", require_isolation=require_isolation)
     if result is not None:
         return result
 
@@ -81,10 +82,11 @@ async def execute_bash(
     code: str,
     timeout: int = 30,
     sandbox_cfg: SandboxConfig | None = None,
+    require_isolation: bool = False,
 ) -> str:
     """Execute Bash code and return the output."""
     sandbox = _get_sandbox(sandbox_cfg)
-    result = await sandbox.run(code, "bash")
+    result = await sandbox.run(code, "bash", require_isolation=require_isolation)
     if result is not None:
         return result
 
@@ -96,33 +98,34 @@ async def execute_code(
     language: str = "python",
     timeout: int = 30,
     sandbox_cfg: SandboxConfig | None = None,
+    require_isolation: bool = False,
 ) -> str:
     """Execute code in the specified language.
 
     language: 'python', 'powershell', 'bash', 'cmd', 'javascript'
 
-    All languages are routed through the sandbox where supported.
-    'cmd' and 'javascript' fall back to direct execution when the
-    sandbox backend does not support them (e.g. restricted mode on Windows).
+    Every language goes to the resolved sandbox backend; only sandbox_mode 'none' runs it directly. With
+    ``require_isolation`` a backend that does not isolate runs nothing and the answer is an ERROR line
+    (``pilot.system.sandbox_exec.isolation_refusal``).
     """
     language = language.lower().strip()
+    isolated = require_isolation
 
     if language in ("python", "py", "python3"):
-        return await execute_python(code, timeout, sandbox_cfg=sandbox_cfg)
+        return await execute_python(code, timeout, sandbox_cfg=sandbox_cfg, require_isolation=isolated)
     elif language in ("powershell", "ps1", "pwsh"):
-        return await execute_powershell(code, timeout, sandbox_cfg=sandbox_cfg)
+        return await execute_powershell(code, timeout, sandbox_cfg=sandbox_cfg, require_isolation=isolated)
     elif language in ("bash", "sh", "shell"):
-        return await execute_bash(code, timeout, sandbox_cfg=sandbox_cfg)
+        return await execute_bash(code, timeout, sandbox_cfg=sandbox_cfg, require_isolation=isolated)
     elif language in ("cmd", "batch", "bat"):
-        # Route through sandbox; falls back to direct if unsupported
         sandbox = _get_sandbox(sandbox_cfg)
-        result = await sandbox.run(code, "cmd")
+        result = await sandbox.run(code, "cmd", require_isolation=isolated)
         if result is not None:
             return result
         return await _execute_cmd(code, timeout)
     elif language in ("javascript", "js", "node"):
         sandbox = _get_sandbox(sandbox_cfg)
-        result = await sandbox.run(code, "javascript")
+        result = await sandbox.run(code, "javascript", require_isolation=isolated)
         if result is not None:
             return result
         return await _execute_node(code, timeout)
@@ -138,8 +141,8 @@ async def generate_and_execute(
 ) -> str:
     """Generate code from a task description using the LLM, then execute it.
 
-    This is the most powerful action — the agent writes custom code for any task.
-    Generated code is always run through the sandbox regardless of language.
+    Nobody sees this code before it runs, so it runs only in a backend that isolates it
+    (``require_isolation``); anywhere else the answer is an ERROR line with the code.
     """
     try:
         from pilot.models.ollama import OllamaClient
@@ -180,7 +183,7 @@ async def generate_and_execute(
         if code.endswith("```"):
             code = code[:-3].rstrip()
 
-        result = await execute_code(code, language, timeout, sandbox_cfg=sandbox_cfg)
+        result = await execute_code(code, language, timeout, sandbox_cfg=sandbox_cfg, require_isolation=True)
         if result.strip().upper().startswith("ERROR:"):
             # Keep the backend's failure first, where the executor looks for it.
             return f"{result.strip()}\n\n[GENERATED CODE]\n{code}"

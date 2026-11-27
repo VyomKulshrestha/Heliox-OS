@@ -226,6 +226,13 @@ def test_move_within_one_volume_adds_nothing(monkeypatch, tmp_path):
     assert risk == 0.0
 
 
+@pytest.fixture
+def size_only(monkeypatch):
+    """These tests weigh the disk a command would fill. A shell command also asks every time, which the world model
+    weighs as irreversible (0.9); that weight is left out here so the size is what is measured."""
+    monkeypatch.setattr("pilot.security.run_rules.asks_every_time_reason", lambda _action: "")
+
+
 def _fsutil_action(path: str = "C:\\big.bin", size: int = 300_000_000_000) -> Action:
     return Action(
         action_type=ActionType.SHELL_SCRIPT,
@@ -235,7 +242,7 @@ def _fsutil_action(path: str = "C:\\big.bin", size: int = 300_000_000_000) -> Ac
 
 
 @pytest.mark.parametrize("flavour", [ntpath, posixpath], ids=["windows-paths", "posix-paths"])
-def test_fsutil_counts_only_where_windows_paths_are_local(monkeypatch, flavour):
+def test_fsutil_counts_only_where_windows_paths_are_local(monkeypatch, flavour, size_only):
     """fsutil is a Windows tool and C:\\big.bin is only a local path there.
     Both flavours run on every OS by passing the path rules explicitly."""
     monkeypatch.setattr(risk_gate_module, "_PATH_FLAVOUR", flavour)
@@ -249,13 +256,13 @@ def test_fsutil_counts_only_where_windows_paths_are_local(monkeypatch, flavour):
         assert reasons == []
 
 
-def test_fsutil_on_the_running_platform(monkeypatch):
+def test_fsutil_on_the_running_platform(monkeypatch, size_only):
     gate = _gate(monkeypatch, fraction=0.722, total=953 * GIB)
     risk, _ = gate.evaluate_plan(_plan(_fsutil_action()), PilotConfig())
     assert risk == (pytest.approx(DISK_USAGE_RISK_WEIGHT) if sys.platform == "win32" else 0.0)
 
 
-def test_fallocate_counts_under_posix_paths(monkeypatch):
+def test_fallocate_counts_under_posix_paths(monkeypatch, size_only):
     monkeypatch.setattr(risk_gate_module, "_PATH_FLAVOUR", posixpath)
     gate = _gate(monkeypatch, fraction=0.722, total=953 * GIB)
     action = Action(

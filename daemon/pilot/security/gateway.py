@@ -36,6 +36,13 @@ from typing import TYPE_CHECKING, Any, Iterator
 from pydantic import BaseModel, Field
 
 from pilot.actions import ActionType, PermissionTier
+from pilot.security.run_rules import (
+    BACKGROUND_DENIED_READS,
+    BACKGROUND_DENIED_RUNS,
+    counts_as,
+    opens_a_command,
+    refused_everywhere,
+)
 
 if TYPE_CHECKING:
     from pilot.actions import ActionPlan
@@ -221,9 +228,15 @@ DEFAULT_SOURCE_PROFILES: dict[str, SourceProfile] = {
             ActionFamily.SYSTEM_CONTROL.value: int(PermissionTier.USER_WRITE),
             ActionFamily.OTHER.value: int(PermissionTier.SYSTEM_MODIFY),
         },
-        # A background job plans from text Heliox read: it never takes a picture of the screen. A screenshot runs in
-        # the background only as a trigger's stored step the person made ("trigger_steps").
-        deny_action_types=["browser_execute_js", "power_shutdown", "power_restart", "registry_write", "screenshot"],
+        # A background job plans from text Heliox read. It never reads the screen, the clipboard or the environment
+        # (pilot.security.run_rules.BACKGROUND_READS), never runs a command or code nothing isolates and never leaves
+        # one for the system to run later (CODE_RUNNERS). Those run in the background only as a trigger's stored
+        # steps the person approved ("trigger_steps").
+        deny_action_types=sorted(
+            {"browser_execute_js", "power_shutdown", "power_restart", "registry_write"}
+            | set(BACKGROUND_DENIED_READS)
+            | set(BACKGROUND_DENIED_RUNS)
+        ),
         allow_root=False,
     ),
     # The same ceilings for a trigger's stored steps, which the person approved when they made the trigger; a
@@ -326,13 +339,12 @@ DEFAULT_SOURCE_PROFILES: dict[str, SourceProfile] = {
             ActionFamily.SYSTEM_CONTROL.value: int(PermissionTier.DESTRUCTIVE),
             ActionFamily.OTHER.value: int(PermissionTier.SYSTEM_MODIFY),
         },
-        deny_action_types=[
-            "power_shutdown",
-            "power_restart",
-            "power_logout",
-            "registry_write",
-            "browser_execute_js",
-        ],
+        # A health alert is a background job: the same reads and runs are refused as for "autonomous".
+        deny_action_types=sorted(
+            {"power_shutdown", "power_restart", "power_logout", "registry_write", "browser_execute_js"}
+            | set(BACKGROUND_DENIED_READS)
+            | set(BACKGROUND_DENIED_RUNS)
+        ),
         allow_root=False,
     ),
     # ── Per-specialist-agent profiles ──
@@ -523,15 +535,32 @@ DEFAULT_SOURCE_PROFILES: dict[str, SourceProfile] = {
 }
 
 
+# Denials fixed in code for the background sources, on top of whatever profile is saved for them: a settings file
+# written before these rules (every settings save writes each profile out) cannot leave them out.
+FIXED_DENIALS: dict[str, frozenset[str]] = {
+    "autonomous": frozenset(BACKGROUND_DENIED_READS) | frozenset(BACKGROUND_DENIED_RUNS),
+    "self_healing": frozenset(BACKGROUND_DENIED_READS) | frozenset(BACKGROUND_DENIED_RUNS),
+}
+
+
 def profile_for(config: PilotConfig | None, source: InvocationSource) -> SourceProfile:
-    """The floor ``source`` runs under: its saved profile, else its built-in one, else read-only.
+    """The floor ``source`` runs under: its saved profile, else its built-in one, else read-only, with the source's
+    ``FIXED_DENIALS`` added whatever was saved.
 
     A source with neither never inherits the interactive profile's full access. ``UNKNOWN`` (a caller that did not say
     where a plan came from) gets a profile that refuses every action type: each entry names its own source."""
     if source == InvocationSource.UNKNOWN:
         return SourceProfile(deny_action_types=sorted(action.value for action in ActionType))
     profiles = config.gateway.source_profiles if config is not None else {}
-    return profiles.get(source.value) or DEFAULT_SOURCE_PROFILES.get(source.value) or SourceProfile()
+    found = profiles.get(source.value) or DEFAULT_SOURCE_PROFILES.get(source.value) or SourceProfile()
+    fixed = FIXED_DENIALS.get(source.value, frozenset())
+    if fixed - set(found.deny_action_types):
+        found = SourceProfile(
+            max_tier=dict(found.max_tier),
+            deny_action_types=sorted(set(found.deny_action_types) | fixed),
+            allow_root=found.allow_root,
+        )
+    return found
 
 
 class TaskScopeOverride(BaseModel):
@@ -597,9 +626,11 @@ SPECIALIST_ACTION_CEILINGS: dict[str, dict[str, int]] = {
         ActionType.API_SCRAPE.value: int(PermissionTier.SYSTEM_MODIFY),
         ActionType.API_GITHUB.value: int(PermissionTier.SYSTEM_MODIFY),
     },
-    # A desktop setting written (SYSTEM_MODIFY, "other"), and a window closed (DESTRUCTIVE: unsaved work; it asks).
+    # A desktop setting written or a desktop service called (SYSTEM_MODIFY, "other": a service call asks every time),
+    # and a window closed (DESTRUCTIVE: unsaved work; it asks).
     "desktop_agent": {
         ActionType.GNOME_SETTING_WRITE.value: int(PermissionTier.SYSTEM_MODIFY),
+        ActionType.DBUS_CALL.value: int(PermissionTier.SYSTEM_MODIFY),
         ActionType.WINDOW_CLOSE.value: int(PermissionTier.DESTRUCTIVE),
     },
     # A screenshot saves a picture (USER_WRITE, "other").
@@ -631,13 +662,30 @@ def ceiling_reason(
     "" when it does not. A step is allowed when its family ceiling allows it, or when it is on its specialist's list
     (``SPECIALIST_ACTION_CEILINGS``) at or under the listed tier and within what an override allows. The one rule: the
     gateway's check and the preview before an approval card both use it. A step that reaches a local address is
-    judged under the browsing family, whichever family its type belongs to."""
-    family = ActionFamily.BROWSING if reaches_local_address(action) else action_family(action.action_type)
+    judged under the browsing family, whichever family its type belongs to; one that opens a program to run a command
+    under the shell family. A step also counts as the types ``pilot.security.run_rules.counts_as`` names for the deny
+    list (a command nothing isolates counts as shell_command, a write the system runs later as schedule_create), and
+    code written at run time with no isolated sandbox is refused for every source (``refused_everywhere``)."""
+    everywhere = refused_everywhere(action)
+    if everywhere:
+        return everywhere
+    if reaches_local_address(action):
+        family = ActionFamily.BROWSING
+    elif opens_a_command(action):
+        family = ActionFamily.SHELL
+    else:
+        family = action_family(action.action_type)
     tier = int(action.permission_tier)
     # A family the profile does not list is read-only (fail closed).
     ceiling = profile.max_tier.get(family.value, int(PermissionTier.READ_ONLY))
     if action.action_type.value in profile.deny_action_types:
         return f"{action.action_type.value} is denied for source '{source.value}' by gateway policy."
+    also = sorted(counts_as(action) & set(profile.deny_action_types))
+    if also:
+        return (
+            f"{action.action_type.value} counts as {also[0]} here ({action.asks_every_time_reason}), which is denied "
+            f"for source '{source.value}' by gateway policy."
+        )
     listed = (SPECIALIST_ACTION_CEILINGS.get(source.value, {}) if allowances is None else allowances).get(
         action.action_type.value
     )

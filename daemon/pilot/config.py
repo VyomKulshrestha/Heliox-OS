@@ -183,7 +183,9 @@ class SecurityConfig:
     sandbox_mode: str = "auto"  # "auto" | "firecracker" | "docker" | "restricted" | "none"
     sandbox_memory_mb: int = 128  # memory cap applied inside the sandbox (MB)
     sandbox_timeout: int = 30  # max wall-clock seconds for sandboxed execution
-    sandbox_network: bool = False  # allow outbound network inside the sandbox
+    # True gives the container backend a network. Off, only the container has none: the restricted backend never
+    # blocks the network, so code runs there only after the person approves it (pilot.system.sandbox_exec).
+    sandbox_network: bool = False
     sandbox_kernel_guard: bool = True  # Linux seccomp-BPF syscall denylist for restricted mode
     sandbox_blocked_syscalls: list[str] = field(default_factory=lambda: ["unlink", "unlinkat"])
     sandbox_firecracker_binary: str = "firecracker"  # executable path or command name

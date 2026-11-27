@@ -147,14 +147,19 @@ def refusals(
     config = getattr(gateway, "_config", None)
     if config is not None and not config.gateway.enabled:
         return []
+    from pilot.security.run_rules import counts_as, opens_a_command, refused_everywhere
+
     profile = resolve_effective_profile(profile_for(config, source), override)
     found: list[tuple[int, str]] = []
     for index, action in enumerate(actions):
         action_type: ActionType = action.action_type
-        family = action_family(action_type)
+        family = action_family(ActionType.SHELL_COMMAND if opens_a_command(action) else action_type)
         tier = int(action.permission_tier)
         ceiling = profile.max_tier.get(family.value, int(PermissionTier.READ_ONLY))
-        if action_type.value in profile.deny_action_types:
+        everywhere = refused_everywhere(action)
+        if everywhere:
+            found.append((index, everywhere))
+        elif action_type.value in profile.deny_action_types or counts_as(action) & set(profile.deny_action_types):
             found.append((index, f"{action_type.value} is denied for source '{source.value}' by gateway policy."))
         elif tier > ceiling:
             found.append(

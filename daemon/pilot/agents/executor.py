@@ -945,6 +945,16 @@ class Executor:
         self._largest_output = initial_last_output if initial_largest_output is None else initial_largest_output
         self._detected_click_target = None
 
+        from pilot.security.autorun_places import forget_findings
+
+        forget_findings()  # where each write lands is judged again now, links made since included
+        if any(action.action_type == ActionType.CODE_GENERATE_AND_RUN for action in plan.actions):
+            # Its tier depends on whether this computer has an isolating sandbox: find out before the gateway asks.
+            from pilot.system.sandbox_exec import isolation_known, probe_isolation, sandbox_config_from
+
+            if not isolation_known():
+                await asyncio.to_thread(probe_isolation, sandbox_config_from(self._config.security))
+
         if self._gateway is not None:
             gateway_decision = await self._gateway.authorize(
                 plan,
@@ -2939,24 +2949,12 @@ class Executor:
 
     async def _exec_code_execute(self, action: Action) -> str:
         from pilot.system.code_exec import execute_code
-        from pilot.system.sandbox_exec import SandboxConfig
+        from pilot.system.sandbox_exec import isolation_available, sandbox_config_from
 
         p: CodeExecParams = action.parameters  # type: ignore[assignment]
         code = p.code
 
-        # Build sandbox config from live security settings
-        sandbox_cfg = SandboxConfig(
-            mode=getattr(self._config.security, "sandbox_mode", "auto"),
-            memory_mb=getattr(self._config.security, "sandbox_memory_mb", 128),
-            timeout=getattr(self._config.security, "sandbox_timeout", p.timeout),
-            network=getattr(self._config.security, "sandbox_network", False),
-            kernel_guard=getattr(self._config.security, "sandbox_kernel_guard", True),
-            blocked_syscalls=tuple(getattr(self._config.security, "sandbox_blocked_syscalls", ["unlink", "unlinkat"])),
-            firecracker_binary=getattr(self._config.security, "sandbox_firecracker_binary", "firecracker"),
-            firecracker_kernel_image=getattr(self._config.security, "sandbox_firecracker_kernel_image", ""),
-            firecracker_rootfs_path=getattr(self._config.security, "sandbox_firecracker_rootfs_path", ""),
-            firecracker_fallback=getattr(self._config.security, "sandbox_firecracker_fallback", True),
-        )
+        sandbox_cfg = sandbox_config_from(self._config.security, p.timeout)
 
         runtime_preamble = ""
 
@@ -2996,8 +2994,9 @@ class Executor:
         logger.info("Code execute result (%d chars): %s", len(result), result[:200] if result else "(empty)")
 
         # --- Auto-retry on failure: ask LLM to fix the code ---
+        # The fixed code is new code nobody approved, so it runs only where the sandbox isolates it.
         execution_error = _code_execution_error(result)
-        if execution_error:
+        if execution_error and isolation_available():
             # Code failed — try to fix it with the LLM
             logger.warning("Code execution failed, attempting auto-fix via LLM")
             try:
@@ -3059,22 +3058,11 @@ class Executor:
 
     async def _exec_code_generate(self, action: Action) -> str:
         from pilot.system.code_exec import generate_and_execute
-        from pilot.system.sandbox_exec import SandboxConfig
+        from pilot.system.sandbox_exec import sandbox_config_from
 
         p: CodeExecParams = action.parameters  # type: ignore[assignment]
 
-        sandbox_cfg = SandboxConfig(
-            mode=getattr(self._config.security, "sandbox_mode", "auto"),
-            memory_mb=getattr(self._config.security, "sandbox_memory_mb", 128),
-            timeout=getattr(self._config.security, "sandbox_timeout", p.timeout),
-            network=getattr(self._config.security, "sandbox_network", False),
-            kernel_guard=getattr(self._config.security, "sandbox_kernel_guard", True),
-            blocked_syscalls=tuple(getattr(self._config.security, "sandbox_blocked_syscalls", ["unlink", "unlinkat"])),
-            firecracker_binary=getattr(self._config.security, "sandbox_firecracker_binary", "firecracker"),
-            firecracker_kernel_image=getattr(self._config.security, "sandbox_firecracker_kernel_image", ""),
-            firecracker_rootfs_path=getattr(self._config.security, "sandbox_firecracker_rootfs_path", ""),
-            firecracker_fallback=getattr(self._config.security, "sandbox_firecracker_fallback", True),
-        )
+        sandbox_cfg = sandbox_config_from(self._config.security, p.timeout)
         result = await generate_and_execute(p.task_description, p.language, p.timeout, sandbox_cfg=sandbox_cfg)
         execution_error = _code_execution_error(result)
         if execution_error:

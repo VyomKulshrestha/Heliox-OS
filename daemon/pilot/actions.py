@@ -382,6 +382,8 @@ SYSTEM_MODIFY_ACTIONS = {
     ActionType.SERVICE_DISABLE,
     ActionType.GNOME_SETTING_WRITE,
     ActionType.SHELL_SCRIPT,
+    ActionType.PTY_EXEC,
+    ActionType.DBUS_CALL,
     ActionType.SCHEDULE_CREATE,
     ActionType.FILE_PERMISSIONS,
     ActionType.WIFI_CONNECT,
@@ -1125,7 +1127,22 @@ class Action(BaseModel):
         return browser_target_refusal(url) if url.strip() else None
 
     @property
+    def asks_every_time_reason(self) -> str:
+        """The approval card's line when this step asks every time whatever any setting says, or "": it runs code or
+        a command that nothing isolates, writes where the system runs or loads files by itself, or writes a file
+        type that starts a program (``pilot.security.run_rules``)."""
+        from pilot.security.run_rules import asks_every_time_reason
+
+        return asks_every_time_reason(self)
+
+    @property
     def permission_tier(self) -> PermissionTier:
+        base = self._base_permission_tier()
+        if base < PermissionTier.SYSTEM_MODIFY and self.asks_every_time_reason:
+            return PermissionTier.SYSTEM_MODIFY
+        return base
+
+    def _base_permission_tier(self) -> PermissionTier:
         # These actions are ALWAYS safe ΓÇö never require confirmation
         #
         # NOTE: browser actions used to all be listed here regardless of
@@ -1143,7 +1160,6 @@ class Action(BaseModel):
             ActionType.FILE_LIST,
             ActionType.FILE_SEARCH,
             ActionType.FILE_COPY,
-            ActionType.CODE_GENERATE_AND_RUN,
             ActionType.SKILL_RUN,
             ActionType.OPEN_URL,
             ActionType.OPEN_APPLICATION,
@@ -1220,6 +1236,8 @@ class Action(BaseModel):
         an irreversible action regardless of global config toggles.
         """
         if self.permission_tier == PermissionTier.ROOT_CRITICAL:
+            return True
+        if self.asks_every_time_reason:
             return True
         if self.action_type == ActionType.TRIGGER_CREATE and any(
             step.is_irreversible or step.permission_tier == PermissionTier.ROOT_CRITICAL

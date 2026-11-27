@@ -703,6 +703,9 @@ def repair_escalation(actions: Sequence[Action], failed: Sequence[Action]) -> Mi
     something (a pull, a reset), or turn on a switch such as "force" that the failed step had off. Holds for every
     action: the push is only the case that was seen."""
     failed_kinds = {action.action_type for action in failed}
+    if ActionType.CODE_GENERATE_AND_RUN in failed_kinds:
+        # The same code job with the code written out, which its card shows: no reach beyond the failed step.
+        failed_kinds.add(ActionType.CODE_EXECUTE)
     failed_name = next(
         (_plain_type(action.action_type) for action in failed if action.action_type not in READ_ONLY_ACTIONS),
         _plain_type(failed[0].action_type) if failed else "step",
@@ -760,6 +763,22 @@ _SHELL_TAIL = re.compile(
     re.IGNORECASE,
 )
 _CODE_DOES_MORE = re.compile(r"\b(open|write|remove|unlink|rmtree|subprocess|system|requests|urllib|socket)\b")
+
+
+def generated_code_hint(actions: Sequence[Action]) -> str:
+    """A hint when a step asks a model to write code at run time on a computer with no isolated sandbox: nobody could
+    read that code before it runs, so it is refused (``pilot.security.run_rules.refused_everywhere``); the same job
+    as a code_execute step shows its code on the approval card. "" otherwise."""
+    from pilot.security.run_rules import refused_everywhere
+
+    for index, action in enumerate(actions):
+        if action.action_type == ActionType.CODE_GENERATE_AND_RUN and refused_everywhere(action):
+            return (
+                f"Step {index + 1} is code_generate_and_run, which this computer cannot run: there is no isolated "
+                "sandbox, and code written at run time cannot be shown to the person first. Write the code yourself "
+                'in one code_execute step ("code" and "language"); the person reads it on the approval card.'
+            )
+    return ""
 
 
 def read_done_by_code(actions: Sequence[Action]) -> str:

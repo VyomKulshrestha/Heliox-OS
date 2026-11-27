@@ -845,7 +845,18 @@ def _step_key(action: Any) -> tuple[str, str]:
 
 def _approval_effect(action: Any) -> str:
     """A sentence for the approval dialog saying what a step does on this platform, for steps whose type and
-    target alone undersell it; "" for the rest."""
+    target alone undersell it; "" for the rest. A step that asks every time (code or a command nothing isolates, a
+    write the system will run by itself later, a launcher file: pilot.security.run_rules) says why first."""
+    from pilot.actions import ActionType
+
+    rest = _approval_effect_of_type(action)
+    every_time = str(getattr(action, "asks_every_time_reason", "") or "")
+    if not every_time or getattr(action, "action_type", None) == ActionType.TRIGGER_CREATE:
+        return rest
+    return f"{every_time} {rest}" if rest else every_time
+
+
+def _approval_effect_of_type(action: Any) -> str:
     from pilot.actions import ActionType
 
     if getattr(action, "action_type", None) == ActionType.PACKAGE_UPDATE:
@@ -888,6 +899,9 @@ def _approval_effect(action: Any) -> str:
             reach = _local_address_line(step, each_fire=True)
             if reach:
                 line += f" {reach}"
+            every_time = str(getattr(step, "asks_every_time_reason", "") or "")
+            if every_time:
+                line += f" Each fire: {every_time}"
         return line
     return ""
 

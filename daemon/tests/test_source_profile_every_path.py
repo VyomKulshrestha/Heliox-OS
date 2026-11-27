@@ -270,12 +270,12 @@ async def test_a_jobs_own_override_narrows_it_on_every_path(orchestrator, path):
 @pytest.mark.parametrize("path", PATHS)
 @pytest.mark.parametrize("job_source", ["neural", "mcp", "voice"])
 async def test_a_job_from_a_narrower_source_runs_under_that_sources_profile_too(orchestrator, job_source, path):
-    # The autonomous profile lets a file write and a shell command through (with approval); the neural profile
-    # refuses the write and the MCP and voice profiles the shell command, and a job from there keeps them out.
+    # The autonomous profile lets a file write and a click on a page through (the click with approval); the neural
+    # profile refuses the write and the MCP and voice profiles the click, and a job from there keeps them out.
     gateway = _gateway()
     executor = GatewayExecutor(gateway)
     orch = orchestrator(gateway, executor) if path == "orchestrator" else None
-    narrower = ActionType.FILE_WRITE if job_source == "neural" else ActionType.SHELL_COMMAND
+    narrower = ActionType.FILE_WRITE if job_source == "neural" else ActionType.BROWSER_CLICK
     assert not source_scope.refusals(gateway, [_action(narrower)], InvocationSource.AUTONOMOUS, None)
     if path == "orchestrator":
         orch._action_registry[narrower] = AgentRole.SYSTEM

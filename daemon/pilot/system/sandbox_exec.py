@@ -1,12 +1,19 @@
-"""Secure execution sandbox for agent-generated code.
+"""Execution backends for agent-generated code, and what each one really isolates.
 
-Provides OS-level isolation so untrusted code cannot harm the host system.
 Backends are selected automatically or via config:
 
-  firecracker — strict microVM mode, gated by explicit host artifacts
-  docker     — ephemeral container per execution (best isolation)
-  restricted  — ulimit + stripped env subprocess (fallback, no Docker needed)
-  none        — direct execution, no isolation (legacy / opt-out)
+  firecracker — preflight only: this build runs no code in a microVM (every run returns an error)
+  docker      — a disposable container per run: no network while ``network`` is off, a read-only root file system,
+                only the script mounted (read-only), no capabilities, user "nobody". The person's home folder, their
+                files, the credential store, other processes and Heliox's environment are not visible inside it.
+  restricted  — a child process with a stripped environment (and on POSIX ulimit, on Linux a syscall deny list for
+                unlink). It runs with the person's own access: it can read and write their files and open network
+                connections. ``network = False`` is not enforced here.
+  none        — direct execution with the person's own access.
+
+``backend_isolates`` says which of these isolates code (only the container with network off). Code that runs
+without the person's approval card needs that (``require_isolation``); ``isolation_available`` tells the permission
+tiers whether the last real resolution of the backend on this computer found it.
 
 Architecture
 ------------
@@ -45,7 +52,7 @@ class SandboxConfig:
     mode: str = "auto"  # "auto" | "firecracker" | "docker" | "restricted" | "none"
     memory_mb: int = 128  # memory cap (docker & restricted)
     timeout: int = 30  # max wall-clock seconds
-    network: bool = False  # allow outbound network inside sandbox
+    network: bool = False  # True gives the container a network; only the container backend can take it away
     kernel_guard: bool = True  # apply Linux seccomp-BPF syscall denylist when available
     blocked_syscalls: tuple[str, ...] = ("unlink", "unlinkat")
     firecracker_binary: str = "firecracker"  # executable path or command name
@@ -245,7 +252,8 @@ def _build_safe_env() -> dict[str, str]:
 
 
 class RestrictedBackend(_SandboxBackend):
-    """Runs code in a subprocess with resource limits and a stripped environment."""
+    """Runs code in a child process with a stripped environment (and resource limits on POSIX). It does not isolate:
+    the code has the person's own access to their files and the network (``backend_isolates`` is False)."""
 
     async def run(self, code: str, language: str, config: SandboxConfig) -> str:
         lang = _normalise_language(language)
@@ -503,13 +511,25 @@ class SecureExecutionSandbox:
         if self._backend is None and self._resolved_mode == "":
             self._backend, self._resolved_mode = self._resolve_backend()
             logger.info("Sandbox backend resolved: %s", self._resolved_mode)
+            record_isolation(self._resolved_mode, self._config)
         return self._backend, self._resolved_mode
+
+    @property
+    def isolates(self) -> bool:
+        """Whether the backend this sandbox resolved to isolates code (``backend_isolates``)."""
+        _, mode = self._get_backend()
+        return backend_isolates(mode, self._config)
 
     # -- public API --------------------------------------------------------
 
-    async def run(self, code: str, language: str) -> str | None:
-        """Execute *code* in the sandbox safely."""
+    async def run(self, code: str, language: str, require_isolation: bool = False) -> str | None:
+        """Execute *code* in the resolved backend. None means "no backend": the caller runs it directly, which it
+        may only do when ``require_isolation`` is False. With ``require_isolation`` a backend that does not isolate
+        runs nothing and the answer is an ERROR line saying why."""
         backend, mode = self._get_backend()
+
+        if require_isolation and not backend_isolates(mode, self._config):
+            return isolation_refusal(mode)
 
         if mode == "none" or backend is None:
             return None
@@ -533,6 +553,85 @@ class SecureExecutionSandbox:
         """The resolved backend mode."""
         _, mode = self._get_backend()
         return mode
+
+
+# ---------------------------------------------------------------------------
+# What isolates, and what this computer has
+# ---------------------------------------------------------------------------
+
+
+def backend_isolates(mode: str, config: SandboxConfig) -> bool:
+    """Whether code run by backend ``mode`` is isolated: no network, no file system beyond its own script and a
+    scratch folder, nothing of the person's home, credentials, environment or other processes. Only the container
+    with its network off does that. The restricted child process runs with the person's own access on every
+    platform; "none" is direct execution; the Firecracker backend runs no code in this build."""
+    return mode == "docker" and not bool(config.network)
+
+
+# The last real resolution of the backend on this computer: None until one happened (a code step ran, or
+# ``probe_isolation`` was called). Unknown counts as not isolated.
+_isolation_known: bool | None = None
+_isolation_mode: str = ""
+
+
+def record_isolation(mode: str, config: SandboxConfig) -> None:
+    """Remember what the backend resolved to; the permission tiers read it (``isolation_available``)."""
+    global _isolation_known, _isolation_mode
+    _isolation_known = backend_isolates(mode, config)
+    _isolation_mode = mode
+
+
+def isolation_available() -> bool:
+    """Whether the last resolution found a backend that isolates. False while none has happened."""
+    return _isolation_known is True
+
+
+def isolation_known() -> bool:
+    return _isolation_known is not None
+
+
+def forget_isolation() -> None:
+    """Back to unknown (tests, and a settings change of the sandbox)."""
+    global _isolation_known, _isolation_mode
+    _isolation_known = None
+    _isolation_mode = ""
+
+
+def probe_isolation(config: SandboxConfig) -> bool:
+    """Resolve the backend now (this may ask the container runtime whether it runs) and remember the answer. Blocks
+    for up to a few seconds: call it off the event loop."""
+    return SecureExecutionSandbox(config).isolates
+
+
+def isolation_refusal(mode: str) -> str:
+    """The ERROR line for code that may only run isolated when the backend here does not isolate."""
+    where = {
+        "restricted": "only a child process with the person's own access to their files and the network",
+        "none": "direct execution with the person's own access",
+        "firecracker": "a microVM backend that runs no code in this build",
+        "docker": "a container that is allowed a network",
+    }.get(mode, f"the {mode or 'unknown'} backend")
+    return (
+        "ERROR: This code was not run: it may run without your approval only in an isolated container (no network, "
+        f"no access to your files), and this computer has {where}."
+    )
+
+
+def sandbox_config_from(security: object, timeout: int = 30) -> SandboxConfig:
+    """The sandbox settings of Heliox's security config (``PilotConfig.security``), with ``timeout`` as the fallback
+    time limit."""
+    return SandboxConfig(
+        mode=getattr(security, "sandbox_mode", "auto"),
+        memory_mb=getattr(security, "sandbox_memory_mb", 128),
+        timeout=getattr(security, "sandbox_timeout", timeout),
+        network=getattr(security, "sandbox_network", False),
+        kernel_guard=getattr(security, "sandbox_kernel_guard", True),
+        blocked_syscalls=tuple(getattr(security, "sandbox_blocked_syscalls", ["unlink", "unlinkat"])),
+        firecracker_binary=getattr(security, "sandbox_firecracker_binary", "firecracker"),
+        firecracker_kernel_image=getattr(security, "sandbox_firecracker_kernel_image", ""),
+        firecracker_rootfs_path=getattr(security, "sandbox_firecracker_rootfs_path", ""),
+        firecracker_fallback=getattr(security, "sandbox_firecracker_fallback", True),
+    )
 
 
 # ---------------------------------------------------------------------------

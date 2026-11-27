@@ -30,6 +30,7 @@ from pilot.security.gateway import (
     TaskScopeOverride,
     ceiling_reason,
 )
+from pilot.security.run_rules import refused_everywhere
 from tests.test_reply_never_empty import _Executor, _Planner, _server, _ws
 
 LOOPBACK = "http://127.0.0.1:8797/busy"
@@ -77,6 +78,8 @@ def test_no_agent_declares_a_step_its_own_ceiling_refuses() -> None:
                 if action.permission_tier == PermissionTier.ROOT_CRITICAL:
                     continue
                 if (source.value, action.action_type.value) in DELIBERATE:
+                    continue
+                if refused_everywhere(action):  # refused for every source alike, not by this agent's ceiling
                     continue
                 reason = ceiling_reason(action, source, profile)
                 if reason:
