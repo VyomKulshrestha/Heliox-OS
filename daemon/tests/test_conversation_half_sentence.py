@@ -21,7 +21,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from pilot.actions import Action, ActionPlan, ActionResult, ActionType, FileParams
+from pilot.actions import Action, ActionPlan, ActionResult, ActionType, EmptyParams, FileParams
 from pilot.config import PilotConfig, UndoConfig
 from pilot.conversation import layer_for
 from pilot.conversation import turns as turns_module
@@ -116,7 +116,7 @@ class Rig:
 
         async def execute(params, ws, *args, **kwargs):
             self.planned.append(params)
-            action = Action.model_construct(action_type=kind, target="draft.txt")
+            action = Action.model_construct(action_type=kind, target="draft.txt", parameters=EmptyParams())
             await self.server._execute_tracked(ActionPlan.model_construct(actions=[action]))
             return {"status": "success", "message": "Done.", "results": []}
 
@@ -278,7 +278,7 @@ async def test_a_destructive_plan_continued_in_the_window_never_runs():
 
 def test_destructive_or_not_undoable_comes_from_the_risk_classification():
     def plan(kind):
-        return [Action.model_construct(action_type=kind, target="x", requires_root=False)]
+        return [Action.model_construct(action_type=kind, target="x", requires_root=False, parameters=EmptyParams())]
 
     assert turns_module.must_wait_out_window(plan(ActionType.FILE_DELETE))  # destructive
     assert turns_module.must_wait_out_window(plan(ActionType.SHELL_COMMAND))  # would need an approval
