@@ -84,8 +84,10 @@ async def test_resume_plan_skips_completed_actions_and_verifies_full_plan(tmp_pa
         initial_last_output,
         invocation_source,
         scope_override,
+        user_confirmed,
     ):
         assert plan_id == "plan-1"
+        assert user_confirmed is True  # the plan was approved on its card before it stopped
         assert initial_last_output == "first output"
         # Stored without its source: resumed under the narrowest source that could have made it.
         assert invocation_source == InvocationSource.MCP

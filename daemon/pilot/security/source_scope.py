@@ -10,6 +10,7 @@ under them before it runs.
 
 from __future__ import annotations
 
+import contextvars
 from typing import TYPE_CHECKING, Any
 
 from pilot.actions import ActionType, PermissionTier
@@ -50,6 +51,19 @@ JOB_ORIGIN_SOURCES = {
     "neural": InvocationSource.NEURAL,
     "mcp": InvocationSource.MCP,
 }
+
+
+# The source and scope of the request or job whose plan is running, for a step that stores work to run later (a
+# trigger's steps): set by the orchestrator, or by the executor when it is called directly.
+CREATING: contextvars.ContextVar[tuple[InvocationSource, TaskScopeOverride | None] | None] = contextvars.ContextVar(
+    "heliox_creating_scope", default=None
+)
+
+
+def creating_scope() -> tuple[InvocationSource | None, TaskScopeOverride | None]:
+    """The source and scope of the plan now running, or (None, None) outside one."""
+    found = CREATING.get()
+    return found if found is not None else (None, None)
 
 
 def config_of(holder: Any) -> PilotConfig | None:

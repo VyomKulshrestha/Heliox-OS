@@ -644,7 +644,23 @@ class Executor:
         """Attach or detach the authenticated LAN batch router."""
         self._collab_executor = collab_executor
 
-    async def execute(
+    async def execute(self, plan: ActionPlan, *args: Any, **kwargs: Any) -> list[ActionResult]:
+        """``_execute_routed``, with the plan's source and scope known to a step that stores work for later (a
+        trigger records who made it). Inside an orchestrated plan the orchestrator has set them already."""
+        from pilot.security.source_scope import CREATING
+
+        token = None
+        if CREATING.get() is None:
+            token = CREATING.set(
+                (kwargs.get("invocation_source") or InvocationSource.UNKNOWN, kwargs.get("scope_override"))
+            )
+        try:
+            return await self._execute_routed(plan, *args, **kwargs)
+        finally:
+            if token is not None:
+                CREATING.reset(token)
+
+    async def _execute_routed(
         self,
         plan: ActionPlan,
         on_action_start: typing.Callable[[Action], typing.Awaitable[None]] | None = None,
@@ -2894,6 +2910,7 @@ class Executor:
     # ======================================================================
 
     async def _exec_trigger_create(self, action: Action) -> str:
+        from pilot.security.source_scope import creating_scope
         from pilot.system.triggers import trigger_create
 
         p: TriggerParams = action.parameters  # type: ignore[assignment]
@@ -2906,6 +2923,7 @@ class Executor:
             p.cooldown_seconds,
             steps=list(p.steps),
             notify_only=p.notify_only,
+            created_by=creating_scope(),
             # Approved: the person approved this plan, whose approval card held these steps (trigger_create takes
             # their tier). Steps that need no approval are approved by being what Heliox runs without asking.
             steps_approved=STEP_APPROVED.get()

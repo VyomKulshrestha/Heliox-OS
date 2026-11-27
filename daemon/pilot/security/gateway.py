@@ -31,7 +31,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import TYPE_CHECKING, Any, Iterator
+from typing import TYPE_CHECKING, Any, Callable, Iterator
 
 from pydantic import BaseModel, Field
 
@@ -229,26 +229,21 @@ DEFAULT_SOURCE_PROFILES: dict[str, SourceProfile] = {
             ActionFamily.OTHER.value: int(PermissionTier.SYSTEM_MODIFY),
         },
         # A background job plans from text Heliox read. It never reads the screen, the clipboard or the environment
-        # (pilot.security.run_rules.BACKGROUND_READS), never runs a command or code nothing isolates and never leaves
-        # one for the system to run later (CODE_RUNNERS). Those run in the background only as a trigger's stored
-        # steps the person approved ("trigger_steps").
+        # (pilot.security.run_rules.BACKGROUND_READS), never takes a picture of the screen, never runs a command or code
+        # nothing isolates and never leaves one for the system to run later (CODE_RUNNERS). Those run in the
+        # background only as a trigger's stored steps made by a request that may run them itself ("trigger_steps").
         deny_action_types=sorted(
-            {"browser_execute_js", "power_shutdown", "power_restart", "registry_write"}
+            {"browser_execute_js", "power_shutdown", "power_restart", "registry_write", "screenshot"}
             | set(BACKGROUND_DENIED_READS)
             | set(BACKGROUND_DENIED_RUNS)
         ),
         allow_root=False,
     ),
-    # The same ceilings for a trigger's stored steps, which the person approved when they made the trigger; a
-    # screenshot among them runs.
+    # A trigger's stored steps. A fire always runs them narrowed by the scope of whoever made the trigger
+    # (Trigger.created_scope, or the narrowest one for a trigger stored without it), and they were judged as that
+    # creator's own when the trigger was made, so this profile adds only that no stored step runs as root.
     "trigger_steps": SourceProfile(
-        max_tier={
-            ActionFamily.SHELL.value: int(PermissionTier.SYSTEM_MODIFY),
-            ActionFamily.BROWSING.value: int(PermissionTier.SYSTEM_MODIFY),
-            ActionFamily.SYSTEM_CONTROL.value: int(PermissionTier.USER_WRITE),
-            ActionFamily.OTHER.value: int(PermissionTier.SYSTEM_MODIFY),
-        },
-        deny_action_types=["browser_execute_js", "power_shutdown", "power_restart", "registry_write"],
+        max_tier={f.value: int(PermissionTier.DESTRUCTIVE) for f in ActionFamily},
         allow_root=False,
     ),
     "web_agent": SourceProfile(
@@ -665,7 +660,9 @@ def ceiling_reason(
     judged under the browsing family, whichever family its type belongs to; one that opens a program to run a command
     under the shell family. A step also counts as the types ``pilot.security.run_rules.counts_as`` names for the deny
     list (a command nothing isolates counts as shell_command, a write the system runs later as schedule_create), and
-    code written at run time with no isolated sandbox is refused for every source (``refused_everywhere``)."""
+    code written at run time with no isolated sandbox is refused for every source (``refused_everywhere``). Making a
+    trigger is judged as making a trigger; its stored steps are judged one by one as their maker's own
+    (AgentGateway.stored_step_reason), and its tier, the highest of its steps, decides only its approval card."""
     everywhere = refused_everywhere(action)
     if everywhere:
         return everywhere
@@ -675,7 +672,11 @@ def ceiling_reason(
         family = ActionFamily.SHELL
     else:
         family = action_family(action.action_type)
-    tier = int(action.permission_tier)
+    tier = (
+        int(PermissionTier.USER_WRITE)
+        if action.action_type == ActionType.TRIGGER_CREATE
+        else int(action.permission_tier)
+    )
     # A family the profile does not list is read-only (fail closed).
     ceiling = profile.max_tier.get(family.value, int(PermissionTier.READ_ONLY))
     if action.action_type.value in profile.deny_action_types:
@@ -704,6 +705,23 @@ def ceiling_reason(
     return ""
 
 
+def stored_steps(action: Any) -> list[Any]:
+    """The steps ``action`` keeps to run later, judged as if its creator asked for each directly: a trigger's stored
+    steps, and the command a system schedule will run (as a shell command)."""
+    kind = getattr(action, "action_type", None)
+    params = getattr(action, "parameters", None)
+    if kind == ActionType.TRIGGER_CREATE:
+        return list(getattr(params, "steps", None) or [])
+    if kind == ActionType.SCHEDULE_CREATE and str(getattr(params, "command", "") or "").strip():
+        from pilot.actions import Action, ShellCommandParams
+
+        command = str(params.command).strip()  # type: ignore[union-attr]
+        return [
+            Action(action_type=ActionType.SHELL_COMMAND, target=command, parameters=ShellCommandParams(command=command))
+        ]
+    return []
+
+
 @dataclass
 class GatewayDecision:
     allowed: bool
@@ -730,6 +748,37 @@ class AgentGateway:
         self._permissions = permissions
         self._destructive_critic = destructive_critic
         self._audit_store = audit_store
+        self._carriers: Callable[[list[Any]], list[InvocationSource]] | None = None
+
+    def set_carrier_resolver(self, resolver: Callable[[list[Any]], list[InvocationSource]] | None) -> None:
+        """How to find the source that would carry each of some steps if they were asked for directly (the
+        orchestrator's choice of specialist). Without one, a stored step is judged under its creator's own source."""
+        self._carriers = resolver
+
+    def stored_step_reason(self, action: Any, source: InvocationSource, scope: TaskScopeOverride | None) -> str:
+        """Why ``action``'s stored steps (``stored_steps``) may not be kept: the first step its creator (``source``
+        narrowed by ``scope``) could not run if it asked for that step directly, carried by the specialist that would
+        carry it; a trigger's step must also be one a fire may run (the ``trigger_steps`` source narrowed by the same
+        scope). "" when every stored step may be kept."""
+        what = "trigger" if action.action_type == ActionType.TRIGGER_CREATE else "schedule"
+        return self.steps_reason(stored_steps(action), source, scope, what=what)
+
+    def steps_reason(
+        self, steps: list[Any], source: InvocationSource, scope: TaskScopeOverride | None, *, what: str = "trigger"
+    ) -> str:
+        """``stored_step_reason`` for steps already stored: at a trigger's fire, under the scope it was made with."""
+        if not steps or not self._config.gateway.enabled:
+            return ""
+        carriers = self._carriers(steps) if self._carriers is not None else [source] * len(steps)
+        for index, (step, carrier) in enumerate(zip(steps, carriers, strict=True), start=1):
+            profile = resolve_effective_profile(self._profile_for(carrier), scope)
+            reason = ceiling_reason(step, carrier, profile, scope, self._allowances_for(carrier))
+            if not reason and what == "trigger":
+                fire = resolve_effective_profile(self._profile_for(InvocationSource.TRIGGER_STEPS), scope)
+                reason = ceiling_reason(step, InvocationSource.TRIGGER_STEPS, fire, scope, {})
+            if reason:
+                return f"Step {index} of the {what} ({step.action_type.value}) may not be stored: {reason}"
+        return ""
 
     def _profile_for(self, source: InvocationSource) -> SourceProfile:
         return profile_for(self._config, source)
@@ -766,7 +815,9 @@ class AgentGateway:
         for index, action in enumerate(plan.actions):
             family = action_family(action.action_type)
             tier = int(action.permission_tier)
-            action_reason = ceiling_reason(action, source, profile, scope_override, self._allowances_for(source))
+            action_reason = ceiling_reason(
+                action, source, profile, scope_override, self._allowances_for(source)
+            ) or self.stored_step_reason(action, source, scope_override)
 
             if action_reason:
                 reasons.append(action_reason)
@@ -828,7 +879,9 @@ class AgentGateway:
         found = []
         for index, (action, source) in enumerate(zip(actions, sources, strict=True)):
             profile = resolve_effective_profile(self._profile_for(source), scope_override)
-            reason = ceiling_reason(action, source, profile, scope_override, self._allowances_for(source))
+            reason = ceiling_reason(
+                action, source, profile, scope_override, self._allowances_for(source)
+            ) or self.stored_step_reason(action, source, scope_override)
             if reason:
                 found.append((index, reason))
         return found

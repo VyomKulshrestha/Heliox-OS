@@ -274,6 +274,11 @@ class Trigger:
     # host_key, pilot.security.addresses). A stored step reaches a local address only for one of these hosts; a store
     # from before this field has none, so every such step has the flag off.
     local_hosts: list[str] = field(default_factory=list)
+    # Who made the trigger: the gateway source of the request or job, and the scope it ran under (a TaskScopeOverride
+    # as JSON; pilot.security.source_scope). Every fire runs the stored steps under ``trigger_steps`` narrowed by
+    # these, checked again then. "" (a store from before this field): the narrowest source that could have made it.
+    created_source: str = ""
+    created_scope: dict[str, Any] | None = None
 
     def can_fire(self) -> bool:
         if not self.enabled:
@@ -628,6 +633,8 @@ class TriggerEngine:
         steps: list[Any] | None = None,
         steps_approved: bool = False,
         notify_only: bool = False,
+        created_source: str = "",
+        created_scope: dict[str, Any] | None = None,
     ) -> Trigger:
         """Create a new trigger (and keep it in the store, when one is attached)."""
         name = name.strip()
@@ -652,6 +659,8 @@ class TriggerEngine:
             steps_approved=bool(steps_approved and records),
             notify_only=notify_only,
             local_hosts=local_hosts,
+            created_source=str(created_source or ""),
+            created_scope=dict(created_scope) if isinstance(created_scope, dict) else None,
         )
         self._triggers[trigger.id] = trigger
         try:
@@ -857,6 +866,8 @@ class TriggerEngine:
                 last_outcome=str(entry.get("last_outcome") or ""),
                 notify_only=notify_only and not steps,
                 local_hosts=local_hosts,
+                created_source=str(entry.get("created_source") or ""),
+                created_scope=entry.get("created_scope") if isinstance(entry.get("created_scope"), dict) else None,
             )
         except (KeyError, TypeError):
             return None
@@ -1163,6 +1174,13 @@ class TriggerEngine:
 _engine = TriggerEngine()
 
 
+def _creator_fields(created_by: tuple[Any, Any]) -> tuple[str, dict[str, Any] | None]:
+    """(created_source, created_scope) as the store keeps them, from the (source, scope) of the plan that ran."""
+    source, scope = created_by
+    value = getattr(source, "value", source)
+    return (str(value or ""), scope.model_dump(mode="json") if hasattr(scope, "model_dump") else None)
+
+
 async def trigger_create(
     name: str,
     trigger_type: str,
@@ -1173,6 +1191,7 @@ async def trigger_create(
     steps: list[Any] | None = None,
     steps_approved: bool = False,
     notify_only: bool = False,
+    created_by: tuple[Any, Any] = (None, None),
 ) -> str:
     """Create a reactive trigger. ``notify_only``: its job is only to tell the person (see ``Trigger.notify_only``).
 
@@ -1202,6 +1221,7 @@ async def trigger_create(
         steps,
         steps_approved,
         notify_only,
+        *_creator_fields(created_by),
     )
 
     # Auto-start engine if not running (or if its loop has ended), and remember that it should run.

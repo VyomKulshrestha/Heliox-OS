@@ -404,6 +404,9 @@ class AgentOrchestrator:
         from pilot.security.source_scope import config_of, source_scope
 
         scope_override = source_scope(config_of(self._agent_gateway), source, scope_override)
+        from pilot.security.source_scope import CREATING
+
+        creating_token = CREATING.set((source, scope_override))  # whoever asked: a trigger made here records it
         task_id = plan_id or str(uuid.uuid4())
         ctx_token = current_task_id.set(task_id)
         if self._budget_tracker:
@@ -431,6 +434,7 @@ class AgentOrchestrator:
                 self._circuit_breaker.reset(task_id)
             self._mesh.release_task(task_id)
             current_task_id.reset(ctx_token)
+            CREATING.reset(creating_token)
 
     async def execute_independent_plans(
         self,

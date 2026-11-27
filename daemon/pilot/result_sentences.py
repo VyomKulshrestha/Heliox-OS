@@ -1233,6 +1233,7 @@ def trigger_fire_sentence(trigger: Any, outcome: str, *, error: str = "", second
             "it when the trigger was made."
         ),
         "unreadable": f"{lead}, but I could not read its stored steps, so nothing ran.",
+        "refused": f"{lead}, but I did not do what it asks ({job}): that is not allowed from where the trigger was made.",
         "unavailable": f"{lead}, but I could not run its steps just then.",
         "job_done": f"{lead}, and its job finished.",
         "job_failed": f"{lead}, but its job did not finish.",

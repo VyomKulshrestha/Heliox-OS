@@ -638,6 +638,25 @@ TRIGGER_RETELL_SECONDS = 3600.0
 # The reply is the failure sentence of the kind gateway_denied (pilot.failure_sentences); this is its fallback, for a
 # refusal with no step to name.
 GATEWAY_REFUSED_SENTENCE = "I didn't do that: my safety rules don't allow it from here. Asking again won't change it."
+_STORED_STEP = re.compile(
+    r"Step (?P<number>\d+) of the (?P<what>trigger|schedule) \((?P<kind>[a-z_]+)\) may not be stored"
+)
+
+
+def _stored_step_sentence(reasons: list[str]) -> str:
+    """One sentence for a trigger or schedule refused because one of its stored steps is one its maker could not run
+    directly (pilot.security.gateway.AgentGateway.stored_step_reason): which step, and that nothing was stored."""
+    for reason in reasons:
+        found = _STORED_STEP.search(reason)
+        if found:
+            kind = found["kind"].replace("_", " ")
+            return (
+                f"I didn't make that {found['what']}: its step {found['number']}, {kind}, isn't allowed for a request "
+                "like this one, so nothing was stored."
+            )
+    return ""
+
+
 # A spoken request whose steps a typed one may run after its approval card (a voice cannot approve).
 GATEWAY_SPOKEN_SENTENCE = "I can't do that from a spoken request; type it and I'll ask you first."
 # A stored plan one of whose steps the gateway refuses under the source it was made under: it is not resumed.
@@ -2190,6 +2209,8 @@ class PilotServer:
         self._orchestrator.set_budget_tracker(self._budget_tracker)
         self._orchestrator.set_circuit_breaker(self._circuit_breaker)
         self._orchestrator.set_agent_gateway(self._agent_gateway)
+        # A stored step is judged under the specialist that would carry it if asked for directly.
+        self._agent_gateway.set_carrier_resolver(self._carriers_for)
         from pilot.agents.registry import AgentRegistry
 
         AgentRegistry.discover_agents()
@@ -4171,6 +4192,28 @@ class PilotServer:
             except Exception:
                 logger.warning("Could not close the checkpoint of refused plan %s", plan_id, exc_info=True)
 
+    def _carriers_for(self, steps: list[Any]) -> list[Any]:
+        """The gateway source each of ``steps`` would run under if a request asked for it (the orchestrator's choice)."""
+        from pilot.actions import ActionPlan
+        from pilot.security.gateway import InvocationSource
+
+        if self._orchestrator is None:
+            return [InvocationSource.INTERACTIVE] * len(steps)
+        return self._orchestrator.invocation_sources(ActionPlan(actions=list(steps)))
+
+    def _trigger_scope(self, trigger: Any) -> tuple[Any, Any]:
+        """The source and scope a trigger's fire runs under: who made it, or for a trigger stored without that, the
+        narrowest source that could have made it (``source_scope.stored_plan_scope``)."""
+        from pilot.security.gateway import TaskScopeOverride
+        from pilot.security.source_scope import stored_plan_scope
+
+        scope = getattr(trigger, "created_scope", None)
+        return stored_plan_scope(
+            self.config,
+            str(getattr(trigger, "created_source", "") or "") or None,
+            TaskScopeOverride.model_validate(scope) if isinstance(scope, dict) and scope else None,
+        )
+
     def _gateway_refusals(
         self, plan: Any, invocation_source: Any, scope_override: Any, *, dry_run: bool
     ) -> list[tuple[int, str]]:
@@ -5322,8 +5365,11 @@ class PilotServer:
                 from pilot.response_contract import failure_reply as refusal_reply
 
                 refused_reply = refusal_reply(refused, None)
+                kept = _stored_step_sentence([reason for _index, reason in refusals])
                 if self._typing_would_allow(plan, invocation_source):
                     message = spoken_refusal = GATEWAY_SPOKEN_SENTENCE
+                elif kept:
+                    message = spoken_refusal = kept
                 else:
                     message = refused_reply.shown.strip() or GATEWAY_REFUSED_SENTENCE
                     spoken_refusal = refused_reply.spoken.strip() or GATEWAY_REFUSED_SENTENCE
@@ -7241,6 +7287,9 @@ class PilotServer:
             await self._checkpoint_store.mark_approval(plan_id, "approved")
             if not remaining_plan.actions:
                 return {"status": "cancelled", "plan_id": plan_id, "message": "Nothing left was approved."}
+        # What the person approved, on this card or the plan's first one (a trigger made here stores its steps as
+        # approved); the steps they left unchecked were taken out above.
+        resumed_approved = needs_approval or checkpoint.approval == "approved" or bool(authorized_task_id)
 
         async def _on_action_start(action: Any) -> None:
             await ws.send(_notification("action_start", {"action": action.model_dump(), "resumed": True}))
@@ -7276,11 +7325,16 @@ class PilotServer:
                         source=plan_source,
                         action_index_offset=execute_kwargs.get("action_index_offset", 0),
                         initial_last_output=checkpoint.last_output,
+                        user_confirmed=resumed_approved,
                     )
                 )
             else:
                 results = await self._execute_tracked(
-                    remaining_plan, **execute_kwargs, invocation_source=plan_source, scope_override=plan_scope
+                    remaining_plan,
+                    **execute_kwargs,
+                    invocation_source=plan_source,
+                    scope_override=plan_scope,
+                    user_confirmed=resumed_approved,
                 )
         except asyncio.CancelledError:
             # ── Mid-flight cancellation (Part 3): cancel_event is already
@@ -13130,10 +13184,12 @@ class PilotServer:
             )
             return
 
+        _source, scope = self._trigger_scope(trigger)
         job = await self._autonomous.submit(
             trigger.action_command,
             source="trigger",
             session_id=f"trigger:{trigger.id}",
+            scope_override=scope,  # never wider than whoever made the trigger
         )
         self.__dict__.setdefault("_trigger_jobs", {})[job.job_id] = trigger.id
         await self._broadcast_notification(
@@ -13177,6 +13233,15 @@ class PilotServer:
                 trigger, trigger_fire_sentence(trigger, "unreadable"), key=f"{trigger.id}:unreadable"
             )
             return
+        creator, scope = self._trigger_scope(trigger)
+        gateway = getattr(self, "_agent_gateway", None)
+        refused = gateway.steps_reason(list(actions), creator, scope) if gateway is not None else ""
+        if refused:
+            # Its maker could not run a step now (a profile tightened since, or a trigger stored without its maker):
+            # nothing runs, and the fire waits like one that needs approval.
+            logger.info("Trigger %s fired; a stored step is refused under its maker's scope: %s", trigger.id, refused)
+            await self._trigger_waits(trigger, what, why="not allowed")
+            return
         if any(action.requires_confirmation or action.asks_every_time for action in actions) and not getattr(
             trigger, "steps_approved", False
         ):
@@ -13198,6 +13263,7 @@ class PilotServer:
                         plan,
                         plan_id=fire_key,
                         invocation_source=InvocationSource.TRIGGER_STEPS,
+                        scope_override=scope,  # narrowed by whoever made the trigger, checked again now
                         user_confirmed=approved,
                         critic_already_reviewed=approved,
                     ),
@@ -13240,7 +13306,7 @@ class PilotServer:
         )
         await self._trigger_told(trigger, sentence, key=fire_key, pending=None)
 
-    async def _trigger_waits(self, trigger: Any, what: str) -> None:
+    async def _trigger_waits(self, trigger: Any, what: str, *, why: str = "needs approval") -> None:
         """A fire whose step needs an approval nobody gave: nothing runs, the trigger records the waiting fire, and the
         person is told in one sentence (again at most once an hour while it keeps firing)."""
         from pilot.result_sentences import trigger_fire_sentence
@@ -13249,19 +13315,24 @@ class PilotServer:
         previous = dict(getattr(trigger, "pending", None) or {})
         told_at = float(previous.get("told_at") or 0.0)
         retell = now - told_at >= TRIGGER_RETELL_SECONDS
+        if why == "not allowed":
+            retell = previous.get("why") != why  # said once: asking again will not change it
         pending = {
             "fired_at": now,
             "fires": int(previous.get("fires") or 0) + 1,
-            "why": "needs approval",
+            "why": why,
             "steps": what,
             "told_at": now if retell else told_at,
         }
-        sentence = trigger_fire_sentence(trigger, "waits")
+        sentence = trigger_fire_sentence(trigger, "waits" if why == "needs approval" else "refused")
         await self._append_experience(
             ExperienceEventType.OUTCOME_VERIFIED,
             idempotency_key=f"task:trigger-{trigger.id}-{getattr(trigger, 'fire_count', 0)}:trigger_waits",
             source="trigger",
-            payload={"status": "waiting_for_approval", "trigger_id": trigger.id},
+            payload={
+                "status": "waiting_for_approval" if why == "needs approval" else "refused_for_its_maker",
+                "trigger_id": trigger.id,
+            },
             provenance={"component": "PilotServer._trigger_waits"},
         )
         await self._trigger_told(
