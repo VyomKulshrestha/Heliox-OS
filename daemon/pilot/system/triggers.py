@@ -414,9 +414,19 @@ def named_local_hosts(records: list[dict[str, Any]]) -> list[str]:
     for record in records:
         params = record.get("parameters") if isinstance(record.get("parameters"), dict) else {}
         url = str(params.get("url") or "")
-        if record.get("action_type") in _FLAGGED_STEPS and params.get("allow_private_network") and local_address(url):
+        if record.get("action_type") in _FLAGGED_STEPS and params.get("allow_private_network") and _local(url, params):
             hosts.add(host_key(url_host(url)))
     return sorted(hosts)
+
+
+def _local(url: str, params: dict[str, Any]) -> bool:
+    """Whether a stored step's host is on this computer or the person's own network: written as such an address, or
+    bound at planning to the addresses a named host resolved to (``local_addresses``,
+    pilot.agents.local_hosts)."""
+    from pilot.agents.planner import local_address
+
+    bound = params.get("local_addresses")
+    return bool(local_address(url)) or (isinstance(bound, list) and bool(bound))
 
 
 def decided_step_flags(records: list[dict[str, Any]], local_hosts: list[str]) -> list[dict[str, Any]]:
@@ -432,7 +442,7 @@ def decided_step_flags(records: list[dict[str, Any]], local_hosts: list[str]) ->
         params = record.get("parameters") if isinstance(record.get("parameters"), dict) else None
         if record.get("action_type") in _FLAGGED_STEPS and params is not None:
             url = str(params.get("url") or "")
-            allowed = bool(local_address(url)) and host_key(url_host(url)) in named
+            allowed = _local(url, params) and host_key(url_host(url)) in named
             if bool(params.get("allow_private_network")) != allowed:
                 record = {**record, "parameters": {**params, "allow_private_network": allowed}}
         decided.append(record)
