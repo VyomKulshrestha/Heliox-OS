@@ -509,8 +509,7 @@ def _web_and_git_sentences(action: object, thing: str, error: str) -> dict[Failu
         FailureKind.CERTIFICATE: f"I didn't open {thing}: its security certificate could not be checked, so the "
         "connection could not be trusted.",
         FailureKind.LOCAL_ADDRESS_REFUSED: _local_refusal(thing, error),
-        FailureKind.GATEWAY_DENIED: f"I didn't {verb_for_gateway} {thing}: my safety rules don't allow that "
-        f"from here, so {'nothing was sent' if sends else 'nothing ran'}. Asking again won't change it.",
+        FailureKind.GATEWAY_DENIED: _gateway_sentence(verb_for_gateway, thing, sends, error),
         FailureKind.NO_ELEMENT: f"Nothing on {thing} matches {selector or 'what was asked for'}. The page loaded; "
         "what it does hold is on screen.",
         FailureKind.PUSH_BEHIND: f"I couldn't push {pushed}: {remote} has commits you don't have yet. Pull first, "
@@ -523,6 +522,22 @@ def _web_and_git_sentences(action: object, thing: str, error: str) -> dict[Failu
         FailureKind.MERGE_CONFLICT: f"I couldn't finish that in {repo}: there is a merge conflict to resolve first.",
         FailureKind.GIT_SIGN_IN: f"I couldn't reach {remote}: it refused the sign-in. Check your Git credentials.",
     }
+
+
+def _gateway_sentence(verb: str, thing: str, sends: bool, error: str) -> str:
+    """The sentence for a step Heliox's own rules refused: code a model would write while it runs, on a computer that
+    cannot isolate it, is said as such (pilot.security.run_rules.refused_everywhere); every other refusal plainly."""
+    from pilot.security.run_rules import UNSEEN_CODE
+
+    if UNSEEN_CODE in str(error or ""):
+        return (
+            "I didn't run that code: this computer can't isolate code a model writes while it runs, so it has to be "
+            "a step you can read and approve first. Ask me again and I'll show you the code."
+        )
+    return (
+        f"I didn't {verb} {thing}: my safety rules don't allow that from here, so "
+        f"{'nothing was sent' if sends else 'nothing ran'}. Asking again won't change it."
+    )
 
 
 def _local_refusal(thing: str, error: str) -> str:

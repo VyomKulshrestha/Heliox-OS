@@ -198,10 +198,10 @@ async def test_code_execute_does_not_run_model_fixed_code_without_isolation(monk
 def test_generated_code_runs_without_a_card_only_where_it_is_isolated() -> None:
     _isolated()
     assert _generated().permission_tier == PermissionTier.USER_WRITE
-    assert not _generated().is_irreversible
+    assert not _generated().asks_every_time
     _not_isolated()
     assert _generated().permission_tier == PermissionTier.SYSTEM_MODIFY
-    assert _generated().is_irreversible
+    assert _generated().asks_every_time
 
 
 @pytest.mark.parametrize(
@@ -224,16 +224,17 @@ def test_generated_code_runs_without_a_card_only_where_it_is_isolated() -> None:
 )
 def test_a_command_nothing_isolates_asks_every_time_and_says_so(action: Action) -> None:
     assert action.permission_tier >= PermissionTier.SYSTEM_MODIFY
-    assert action.is_irreversible  # no setting skips it
+    assert action.asks_every_time  # no setting skips it
+    assert not action.is_irreversible  # asked every time, not "cannot be undone"
     assert "your own access" in action.asks_every_time_reason
 
 
 def test_code_execute_asks_every_time_unless_isolated() -> None:
     _not_isolated()
-    assert _code().is_irreversible and "your own access" in _code().asks_every_time_reason
+    assert _code().asks_every_time and "your own access" in _code().asks_every_time_reason
     _isolated()
     assert _code().permission_tier == PermissionTier.SYSTEM_MODIFY  # the card still shows the code
-    assert not _code().is_irreversible
+    assert not _code().asks_every_time
 
 
 def test_opening_a_program_without_a_command_is_unchanged() -> None:
@@ -315,3 +316,29 @@ def test_a_read_done_by_code_is_still_planned_again_as_a_typed_read() -> None:
         parameters=CodeExecParams(code="print('\\n'.join(PREV_OUTPUT.splitlines()[-5:]))"),
     )
     assert "tail_lines" in request_match.read_done_by_code([read, tail])
+
+
+# ── What the person hears, and what the planner is told ──
+
+
+def test_a_refused_generated_step_is_a_final_failure_with_a_plain_sentence() -> None:
+    from pilot.failure_sentences import FailureKind, classify, failure_sentence, is_final
+    from pilot.security.run_rules import refused_everywhere
+
+    _not_isolated()
+    error = f"Gateway denied: {refused_everywhere(_generated())}"
+    assert classify(error) is FailureKind.GATEWAY_DENIED and is_final(_generated(), error)
+    shown, _spoken = failure_sentence(_generated(), error)
+    assert shown.startswith("I didn't run that code: this computer can't isolate code a model writes")
+
+
+def test_the_planner_prompt_says_what_is_true_on_every_computer_and_stays_the_same() -> None:
+    from pilot.agents.planner import SYSTEM_PROMPT
+
+    _isolated()
+    first = SYSTEM_PROMPT
+    _not_isolated()
+    assert first == SYSTEM_PROMPT  # one fixed text: the prompt never depends on this computer
+    flat = " ".join(first.split())
+    assert "code_generate_and_run runs isolated, without access to the person's files, where the computer can" in flat
+    assert "anywhere else it is refused" in flat
