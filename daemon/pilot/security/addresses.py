@@ -300,6 +300,8 @@ def hosts_named(text: str) -> frozenset[str]:
         found.add(host_key(match.group(1)))
     for raw in re.split(r"\s+", _URL_IN_TEXT.sub(" ", words)):
         token = raw.strip(_TOKEN_EDGES)
+        if "/" in token and not token.startswith("/"):
+            token = token.split("/", 1)[0].strip(_TOKEN_EDGES)  # a host written with its path, no scheme
         if not token or "/" in token or "@" in token:
             continue
         if token.count(":") == 1 and token.rpartition(":")[2].isdigit():

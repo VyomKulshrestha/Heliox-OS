@@ -89,15 +89,17 @@ def _all_local(found: tuple[str, ...]) -> bool:
 async def bind_local_hosts(actions: Sequence[Any], request: str, earlier_requests: Sequence[str] = ()) -> None:
     """Find the named hosts that are on this computer or the person's own network, set each request, scrape and
     download step's flag from the person's words (pilot.agents.planner.decide_local_flags) knowing them, and give
-    every step that may reach such a host the addresses it resolved to."""
+    every step that may reach such a host the addresses it resolved to. ``request`` is the person's own words for
+    this plan and ``earlier_requests`` their own words for the plans before it in the conversation (Planner.plan's
+    person_words); a host counts as named only when those words name it whole (pilot.security.addresses.hosts_named)."""
     from pilot.agents.planner import decide_local_flags
-    from pilot.security.addresses import url_host
+    from pilot.security.addresses import host_key, hosts_named, url_host
 
     steps = list(_steps(actions))
     if not steps:
         return
     words = _words(request, earlier_requests)
-    lowered = words.lower()
+    named = hosts_named(words)
     table: dict[str, tuple[str, ...]] = {}
     found_for: dict[str, tuple[str, ...]] = {}
     for step in steps:
@@ -106,7 +108,7 @@ async def bind_local_hosts(actions: Sequence[Any], request: str, earlier_request
             continue
         local_as_written = addresses.host_refusal(host) is not None
         browser = step.action_type in _BROWSER_STEPS
-        if host not in lowered and not (browser and local_as_written):
+        if host_key(host) not in named and not (browser and local_as_written):
             continue  # a host the person did not name is not looked up here; the network layer refuses it if local
         found = await _lookup(host)
         found_for[host] = found

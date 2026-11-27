@@ -803,6 +803,9 @@ def _note_trigger_question(request: str) -> None:
 
 # The person's own words for the plan being made (Planner.plan's person_words), for decide_local_flags.
 _PERSON_WORDS: contextvars.ContextVar[str] = contextvars.ContextVar("heliox_person_words", default="")
+# The person's own words for the previous plan in the same conversation, for a request that points back ("fetch that
+# address again", pilot.agents.local_hosts).
+_EARLIER_PERSON_WORDS: contextvars.ContextVar[str] = contextvars.ContextVar("heliox_earlier_person_words", default="")
 
 
 def asked_for_local_address(url: str, person_words: str) -> bool:
@@ -1536,6 +1539,8 @@ class Planner:
         said), apart from ``user_input``, which may also hold attached files, observed outputs or a reviewer's text.
         The local-address flag of each step is decided from these words alone; None or "" leaves it off."""
         token = _PERSON_WORDS.set(str(person_words or ""))
+        said_before = self.__dict__.setdefault("_person_words_by_session", {})
+        earlier_token = _EARLIER_PERSON_WORDS.set(str(said_before.get(session_id, "")))
         try:
             made = await self._plan(
                 user_input,
@@ -1549,8 +1554,11 @@ class Planner:
                 repair_of=repair_of,
             )
             made.person_words = str(person_words or "")
+            if person_words:
+                said_before[session_id] = str(person_words)
             return made
         finally:
+            _EARLIER_PERSON_WORDS.reset(earlier_token)
             _PERSON_WORDS.reset(token)
 
     async def _plan(
@@ -1766,7 +1774,10 @@ class Planner:
                     # step that reaches one is bound to (pilot.agents.local_hosts).
                     from pilot.agents.local_hosts import bind_local_hosts
 
-                    await bind_local_hosts(result.actions, user_input, earlier_requests)
+                    earlier_words = _EARLIER_PERSON_WORDS.get()
+                    await bind_local_hosts(
+                        result.actions, _PERSON_WORDS.get(), [earlier_words] if earlier_words else []
+                    )
                 if result.error is None and not result.actions:
                     _note_trigger_question(user_input)
 
