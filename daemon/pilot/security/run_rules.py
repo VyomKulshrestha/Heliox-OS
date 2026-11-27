@@ -209,7 +209,9 @@ def asks_every_time_reason(action: Any) -> str:
         key = str(getattr(action.parameters, "key_path", "") or "")
         folded = key.replace("\\", "/").replace(":", "").casefold()  # "HKCU:\Environment" too
         if any(part in folded for part in AUTORUN_REGISTRY_KEYS):
-            return f"Windows reads {key} to decide what to run by itself, so this changes what starts without asking you."
+            return (
+                f"Windows reads {key} to decide what to run by itself, so this changes what starts without asking you."
+            )
         return ""
     if kind == A.ENV_SET:
         name = str(getattr(action.parameters, "name", "") or "").strip()
