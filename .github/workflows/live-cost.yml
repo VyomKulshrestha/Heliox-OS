@@ -66,8 +66,7 @@ jobs:
       - name: Install the Linux accessibility stack (AT-SPI, GTK 3, Xvfb, xdotool)
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends \
+          python3 "$GITHUB_WORKSPACE/.github/scripts/apt_install.py" -q --no-install-recommends \
             xvfb xdotool dbus dbus-x11 at-spi2-core libatk-adaptor python3-gi gir1.2-gtk-3.0
 
       - name: Live idle for five minutes, then typing for five

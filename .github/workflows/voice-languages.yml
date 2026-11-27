@@ -33,7 +33,7 @@ jobs:
           python-version: "3.12"
 
       - name: System libraries (espeak-ng for Kokoro's readers, PortAudio for the audio package import)
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends espeak-ng libportaudio2 libsndfile1
+        run: python3 "$GITHUB_WORKSPACE/.github/scripts/apt_install.py" --no-install-recommends espeak-ng libportaudio2 libsndfile1
 
       - name: Install the daemon with the voice extras and the Mandarin and Japanese readers
         run: |

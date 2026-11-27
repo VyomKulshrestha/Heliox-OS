@@ -42,8 +42,7 @@ jobs:
 
       - name: Install the Linux accessibility stack (AT-SPI, GTK 3, Xvfb, xdotool)
         run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends             xvfb xdotool dbus dbus-x11 at-spi2-core libatk-adaptor python3-gi gir1.2-gtk-3.0
+          python3 "$GITHUB_WORKSPACE/.github/scripts/apt_install.py" -q --no-install-recommends             xvfb xdotool dbus dbus-x11 at-spi2-core libatk-adaptor python3-gi gir1.2-gtk-3.0
 
       - name: The day's typing and the lid closed over a reminder
         run: |

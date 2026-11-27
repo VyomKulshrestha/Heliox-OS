@@ -48,7 +48,7 @@ jobs:
 
       - name: "System libraries (Linux: libsndfile)"
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libsndfile1
+        run: python3 "$GITHUB_WORKSPACE/.github/scripts/apt_install.py" --no-install-recommends libsndfile1
 
       - name: Install the daemon with Pocket TTS (CPU-only PyTorch)
         run: |

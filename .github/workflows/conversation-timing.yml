@@ -80,7 +80,7 @@ jobs:
 
       - name: System libraries (PortAudio for the audio package import, espeak-ng for the voice)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libportaudio2 libsndfile1 espeak-ng
+        run: python3 "$GITHUB_WORKSPACE/.github/scripts/apt_install.py" --no-install-recommends libportaudio2 libsndfile1 espeak-ng
 
       - name: Install the daemon with the voice extras (CPU-only PyTorch)
         run: |

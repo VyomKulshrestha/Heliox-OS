@@ -37,8 +37,7 @@ jobs:
       - name: Install zsh, fish and nc
         run: |
           if [ "$RUNNER_OS" = "Linux" ]; then
-            sudo apt-get update -q
-            sudo apt-get install -y -q --no-install-recommends zsh fish netcat-openbsd
+            python3 "$GITHUB_WORKSPACE/.github/scripts/apt_install.py" -q --no-install-recommends zsh fish netcat-openbsd
           else
             brew install fish >/dev/null
           fi

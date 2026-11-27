@@ -260,8 +260,7 @@ jobs:
 
       - name: Install Linux dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y \
+          python3 "$GITHUB_WORKSPACE/.github/scripts/apt_install.py" \
             libwebkit2gtk-4.1-dev \
             librsvg2-dev \
             libgtk-3-dev \
@@ -367,8 +366,7 @@ jobs:
       - name: Install the Linux accessibility stack (AT-SPI, GTK 3, Xvfb, xdotool)
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends \
+          python3 "$GITHUB_WORKSPACE/.github/scripts/apt_install.py" -q --no-install-recommends \
             xvfb xdotool dbus dbus-x11 at-spi2-core libatk-adaptor \
             python3-gi gir1.2-gtk-3.0 tesseract-ocr scrot
           ls /usr/share/dbus-1/services/ | grep -i a11y || echo "no org.a11y.Bus service file"
@@ -1086,8 +1084,7 @@ jobs:
       - name: Install Linux dependencies (the app's libraries, a GNOME keyring and secret-tool)
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev librsvg2-dev libgtk-3-dev \
+          python3 "$GITHUB_WORKSPACE/.github/scripts/apt_install.py" -q --no-install-recommends libwebkit2gtk-4.1-dev librsvg2-dev libgtk-3-dev \
             libayatana-appindicator3-dev gnome-keyring libsecret-tools dbus dbus-x11
 
       - name: Install Rust stable
@@ -1471,8 +1468,7 @@ jobs:
       - name: Install Linux dependencies
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev librsvg2-dev libgtk-3-dev \
+          python3 "$GITHUB_WORKSPACE/.github/scripts/apt_install.py" -q --no-install-recommends libwebkit2gtk-4.1-dev librsvg2-dev libgtk-3-dev \
             libayatana-appindicator3-dev webkit2gtk-driver xvfb dbus-x11
 
       - name: Install Rust stable
