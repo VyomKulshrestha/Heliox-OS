@@ -44,6 +44,10 @@ DOM_DIFF_ENABLED: bool = True
 # Global browser instance for session persistence
 _browser_context: Any = None
 _playwright_instance: Any = None
+# The filtering proxy every request of the browser goes through (pilot.system.browser_guard), and the hosts the person
+# approved before it started.
+_guard: Any = None
+_pending_approvals: dict[str, tuple[str, ...]] = {}
 # The tab browser_switch_tab chose; None means the newest tab (which also follows pop-ups a click opens).
 _active_page: Any = None
 
@@ -209,16 +213,25 @@ async def _refuse_sensitive_field(page: Any, selector: str) -> None:
 
 async def _ensure_browser():
     """Lazy-initialize the Playwright browser."""
-    global _browser_context, _playwright_instance
+    global _browser_context, _playwright_instance, _guard
 
     if _browser_context is not None:
         return _browser_context
 
     from playwright.async_api import async_playwright
 
+    from pilot.system import browser_guard
+
+    if _guard is None:
+        _guard = await browser_guard.BrowserGuard(config=_config_or_none()).start()
+        for host, found in _pending_approvals.items():
+            _guard.approve(host, found or None)
+        _pending_approvals.clear()
     _playwright_instance = await async_playwright().start()
     headless = os.getenv("HELIOX_BROWSER_HEADLESS", "").casefold() in {"1", "true", "yes"}
-    browser = await _playwright_instance.chromium.launch(
+    browser = await browser_guard.launch(
+        _playwright_instance,
+        _guard,
         headless=headless,  # Visible by default; controlled CI smoke runs opt in to headless mode.
         args=["--disable-blink-features=AutomationControlled"],
     )
@@ -231,6 +244,94 @@ async def _ensure_browser():
         ),
     )
     return _browser_context
+
+
+def _config_or_none() -> Any:
+    try:
+        from pilot.config import PilotConfig
+
+        return PilotConfig.load()
+    except Exception:
+        return None
+
+
+def approve_local_host(url: str, found: list[str] | tuple[str, ...] | None = None) -> None:
+    """The person approved a step to ``url``, on this computer or their own network: this browser session may reach
+    its host (and, when ``found`` is given, only those addresses)."""
+    from pilot.security.addresses import url_host
+
+    host = url_host(url)
+    if not host:
+        return
+    if _guard is not None:
+        _guard.approve(host, found or None)
+    else:
+        _pending_approvals[host] = tuple(found or ())
+
+
+_OTHER_SCHEMES = re.compile(
+    r"^(?:data|javascript|blob|about|view-source|chrome|chrome-extension|devtools|ftp|ws|wss|"
+    r"mailto|filesystem|intent|edge|file):",
+    re.I,
+)
+
+
+def browser_address(url: str) -> str:
+    """The address a browser step opens: http and https as given, an address without a scheme as https, a local file
+    as file:, and about:blank. Any other scheme is refused (data:, javascript:, view-source: and the like)."""
+    text = str(url or "").strip()
+    if re.match(r"^https?://", text, re.I) or text.lower() == "about:blank":
+        return text
+    if re.match(r"^file:", text, re.I):
+        from pilot.security.validator import browser_file_path
+
+        path = browser_file_path(text) or ""
+        if not path or path.replace("\\", "/").startswith("//"):
+            raise ValueError("The browser opens files on this computer only, not files shared from another computer.")
+        return text
+    if _OTHER_SCHEMES.match(text) or re.match(r"^[a-z][a-z0-9+.-]*://", text, re.I):
+        scheme = text.split(":", 1)[0]
+        raise ValueError(f"The browser opens web pages (http and https) and files, not {scheme}: addresses.")
+    return "https://" + text
+
+
+async def _guarded_goto(page: Any, url: str, **options: Any) -> Any:
+    """``page.goto`` that ends with the local-address sentence when the filtering proxy refused the navigation itself
+    or one of its redirect hops. A refused sub-resource only fails to load."""
+    from pilot.security.addresses import normalize_host, url_host
+    from pilot.system.outbound import OutboundRefused
+
+    guard = _guard
+    if guard is None:
+        return await page.goto(url, **options)
+    mark = guard.mark()
+    hosts = {normalize_host(url_host(url))}
+
+    def on_request(request: Any) -> None:
+        try:
+            if request.is_navigation_request() and request.frame == page.main_frame:
+                hosts.add(normalize_host(urlsplit(str(request.url)).hostname or ""))
+        except Exception:
+            return
+
+    def refused() -> None:
+        for refusal in guard.refused_since(mark):
+            if normalize_host(refusal.host) in hosts:
+                raise OutboundRefused(refusal.host, refusal.reason, text=refusal.text)
+
+    page.on("request", on_request)
+    try:
+        response = await page.goto(url, **options)
+    except Exception:
+        refused()
+        raise
+    finally:
+        try:
+            page.remove_listener("request", on_request)
+        except Exception:
+            pass
+    refused()
+    return response
 
 
 async def _get_page(tab_index: int = -1):
@@ -715,10 +816,9 @@ async def browser_current_url(tab_index: int = -1) -> str | None:
 
 async def browser_navigate(url: str, wait_until: str = "domcontentloaded", tab_index: int = -1) -> str:
     """Navigate to a URL in the given tab (the latest one by default)."""
-    if not url.startswith(("http://", "https://", "file://")):
-        url = "https://" + url
+    url = browser_address(url)
     page = await _get_page(tab_index)
-    resp = await page.goto(url, wait_until=wait_until, timeout=30000)
+    resp = await _guarded_goto(page, url, wait_until=wait_until, timeout=30000)
     status = resp.status if resp else "unknown"
     title = await page.title()
     output = f"Navigated to: {url}\nTitle: {title}\nStatus: {status}"
@@ -1210,9 +1310,8 @@ async def browser_new_tab(url: str | None = None) -> str:
     page = await ctx.new_page()
     _active_page = page  # the tab just opened is the one Heliox acts on
     if url:
-        if not url.startswith(("http://", "https://")):
-            url = "https://" + url
-        await page.goto(url)
+        url = browser_address(url)
+        await _guarded_goto(page, url)
     return _with_before(f"Opened new tab: {url or 'about:blank'}", record)
 
 
@@ -1333,7 +1432,7 @@ async def browser_fill_form(fields: dict[str, str], submit_selector: str | None 
 
 async def browser_close() -> str:
     """Close the browser completely."""
-    global _browser_context, _playwright_instance, _active_page
+    global _browser_context, _playwright_instance, _active_page, _guard
     if _browser_context is None and _playwright_instance is None:
         from pilot.actions import OutputWithNotice
 
@@ -1347,6 +1446,9 @@ async def browser_close() -> str:
     if _playwright_instance:
         await _playwright_instance.stop()
         _playwright_instance = None
+    if _guard is not None:
+        await _guard.close()
+        _guard = None
     return _with_before("Browser closed", {"pids": processes or None})
 
 

@@ -352,13 +352,23 @@ class ActionValidator:
                 "Action requires root but root access is disabled. Enable it in settings first.",
             )
 
-    def _validate_restrictions(self, action: Action, idx: int) -> None:
+    def _validate_restrictions(self, action: Action, idx: int) -> None:  # noqa: C901
         restrictions = self._config.restrictions
 
+        candidates: tuple[str | None, ...] = ()
         if isinstance(action.parameters, (FileParams, GitResolveParams)):
+            candidates = (action.parameters.path, getattr(action.parameters, "destination", None))
+        elif action.action_type in {ActionType.BROWSER_NAVIGATE, ActionType.BROWSER_NEW_TAB}:
+            # A browser step that opens a local file reads it as file_read does, under the same rules.
+            candidates = (browser_file_path(str(getattr(action.parameters, "url", "") or "")),)
+            if candidates[0] and candidates[0].replace("\\", "/").startswith("//"):
+                raise ValidationError(
+                    idx, "The browser opens files on this computer only, not files shared from another computer"
+                )
+        if any(candidates):
             # Built in, whatever the user's restrictions say: config.toml holds the
             # daemon auth token and mcp_servers.json decides which programs may run.
-            for candidate in (action.parameters.path, getattr(action.parameters, "destination", None)):
+            for candidate in candidates:
                 if candidate and inside_heliox_private_dirs(candidate):
                     raise ValidationError(
                         idx,
@@ -371,7 +381,7 @@ class ActionValidator:
             # Both the path and the destination: a copy or move into a protected folder changes it as much as a write.
             # "~" is expanded on both sides, as the setup wizard and settings invite "~/Documents/private": without
             # it the folder resolved against the daemon's working folder and an absolute path never matched.
-            for candidate in (action.parameters.path, getattr(action.parameters, "destination", None)):
+            for candidate in candidates:
                 if not candidate:
                     continue
                 try:
@@ -402,3 +412,19 @@ class ActionValidator:
         if isinstance(action.parameters, ShellCommandParams):
             if action.parameters.command in restrictions.blocked_commands:
                 raise ValidationError(idx, f"Command '{action.parameters.command}' is blocked by policy")
+
+
+def browser_file_path(url: str) -> str | None:
+    """The local path a browser step's file: address opens, or None for any other address."""
+    import re
+    from urllib.parse import unquote, urlsplit
+    from urllib.request import url2pathname
+
+    text = url.strip()
+    if not re.match(r"^file:", text, re.I):
+        return None
+    parts = urlsplit(text)
+    path = url2pathname(parts.path) if parts.path else ""
+    if parts.netloc and parts.netloc.lower() != "localhost":
+        path = f"//{parts.netloc}{unquote(parts.path)}"  # a file on another computer's share
+    return path or None

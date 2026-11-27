@@ -50,7 +50,10 @@ _BODY_HEADERS = frozenset({"content-length", "content-type", "transfer-encoding"
 
 # The failure kind of a refusal (pilot.failure_sentences): asking again without the person's approval cannot change it.
 REFUSAL_KIND = "local_address_refused"
-REFUSAL = "I don't fetch from addresses on this computer or your own network unless you ask for that address yourself."
+REFUSAL = (
+    "I don't fetch from addresses on this computer or your own network unless your own request names that address or "
+    "device; then I ask you once."
+)
 
 
 class OutboundRefused(ValueError):
@@ -179,6 +182,16 @@ async def addresses_for(
                 raise OutboundRefused(host, reason, answer)
     known[host] = found
     return found
+
+
+def _check_bound(host: str, found: list[str], bound: frozenset[str] | None) -> None:
+    """An approved local host reaches only the addresses it resolved to when the person approved it."""
+    if bound is not None and not set(found) <= bound:
+        raise OutboundRefused(
+            host,
+            "an address it did not have when you approved it",
+            text=f"{host} now resolves to {', '.join(found)}, not to the address you approved, so I did not fetch it.",
+        )
 
 
 def _restore_url(response: Any, url: str) -> None:
@@ -323,6 +336,7 @@ async def _exchange(
     url: str,
     *,
     consume: Consumer | None = None,
+    local_addresses: Any = None,
     allow_private_network: bool = False,
     headers: dict[str, str] | None = None,
     params: Any = None,
@@ -349,9 +363,11 @@ async def _exchange(
     current_method = method
     known: dict[str, list[str]] = {}
     seen = {(method, str(current))}
+    bound = frozenset(local_addresses) if allow_private_network and local_addresses else None
 
     for hop in range(MAX_REDIRECTS + 1):
         found = await addresses_for(current, allow_private_network=allow_private_network, timeout=timeout, known=known)
+        _check_bound(_host(current), found, bound)
         response, consumed = await _send_once(
             current_method, current, current_url, found, sent_headers, request_kwargs, timeout, config, consume
         )

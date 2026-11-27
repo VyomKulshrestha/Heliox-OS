@@ -2475,6 +2475,7 @@ class Executor:
             params.overwrite,
             allow_private_network=params.allow_private_network,
             max_bytes=params.max_bytes,
+            local_addresses=params.local_addresses or None,
         )
 
     # ======================================================================
@@ -2809,7 +2810,20 @@ class Executor:
 
     async def _exec_browser_navigate(self, action: Action) -> str:
         p: BrowserParams = action.parameters  # type: ignore[assignment]
+        self._approve_browser_address(action)
         return await self._get_browser_backend().navigate(p.url, p.wait_until, tab_index=p.tab_index)
+
+    @staticmethod
+    def _approve_browser_address(action: Action) -> None:
+        """A browser step to an address on this computer or the person's own network runs only after the person
+        approved it (Action.local_address_reason makes it ask every time): the browser session may then reach that
+        host, and only the addresses it had when approved."""
+        if action.local_address_reason is None:
+            return
+        from pilot.system.browser import approve_local_host
+
+        params = action.parameters
+        approve_local_host(str(getattr(params, "url", "") or ""), list(getattr(params, "local_addresses", None) or []))
 
     async def _exec_browser_click(self, action: Action) -> str:
         p: BrowserParams = action.parameters  # type: ignore[assignment]
@@ -2862,6 +2876,7 @@ class Executor:
 
     async def _exec_browser_new_tab(self, action: Action) -> str:
         p: BrowserParams = action.parameters  # type: ignore[assignment]
+        self._approve_browser_address(action)
         return await self._get_browser_backend().new_tab(p.url or None)
 
     async def _exec_browser_close_tab(self, action: Action) -> str:
@@ -3120,6 +3135,7 @@ class Executor:
             p.params or None,
             timeout=p.timeout,
             allow_private_network=p.allow_private_network,
+            local_addresses=p.local_addresses or None,
         )
 
     async def _exec_api_github(self, action: Action) -> str:
@@ -3161,6 +3177,7 @@ class Executor:
             p.selector,
             p.extract,
             allow_private_network=p.allow_private_network,
+            local_addresses=p.local_addresses or None,
         )
 
     # ======================================================================

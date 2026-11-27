@@ -120,6 +120,7 @@ async def api_request(
     auth: tuple[str, str] | None = None,
     timeout: int = 30,
     allow_private_network: bool = False,
+    local_addresses: list[str] | None = None,
 ) -> str:
     """Make a generic HTTP request.
 
@@ -141,6 +142,7 @@ async def api_request(
         method,
         url,
         allow_private_network=allow_private_network,
+        local_addresses=local_addresses,
         headers=sent_headers or None,
         params=params,
         json=json_body,
@@ -456,6 +458,7 @@ async def scrape_url(
     extract: str = "text",
     *,
     allow_private_network: bool = False,
+    local_addresses: list[str] | None = None,
 ) -> str:
     """Fetch a URL and extract content.
 
@@ -466,6 +469,7 @@ async def scrape_url(
         "GET",
         url,
         allow_private_network=allow_private_network,
+        local_addresses=local_addresses,
         headers={"User-Agent": "Mozilla/5.0 (compatible; Pilot/0.3)"},
         timeout=30,
     )

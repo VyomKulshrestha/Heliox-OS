@@ -27,7 +27,10 @@ from pilot.security import addresses
 from pilot.system import outbound
 from tests import fake_outbound
 
-REFUSAL = "I don't fetch from addresses on this computer or your own network unless you ask for that address yourself."
+REFUSAL = (
+    "I don't fetch from addresses on this computer or your own network unless your own request names that address or "
+    "device; then I ask you once."
+)
 
 # ── The address-form table ────────────────────────────────────────────
 # (host as written, refused when nobody approved it, why)
@@ -576,7 +579,7 @@ def test_a_browser_step_to_a_local_address_is_asked_once_with_the_reason(action_
     [
         (ActionType.OPEN_URL, OpenUrlParams(url="https://github.com"), PermissionTier.USER_WRITE),
         (ActionType.OPEN_URL, OpenUrlParams(url="youtube.com/watch?v=1"), PermissionTier.USER_WRITE),
-        (ActionType.BROWSER_NEW_TAB, BrowserParams(url="https://example.com"), PermissionTier.USER_WRITE),
+        (ActionType.BROWSER_NEW_TAB, BrowserParams(url="https://example.com"), PermissionTier.SYSTEM_MODIFY),
         (ActionType.BROWSER_NEW_TAB, BrowserParams(), PermissionTier.USER_WRITE),
         (ActionType.BROWSER_NAVIGATE, BrowserParams(url="file:///tmp/page.html"), PermissionTier.SYSTEM_MODIFY),
     ],
@@ -600,7 +603,9 @@ async def test_the_executor_passes_the_download_approval_on(monkeypatch) -> None
     monkeypatch.setattr(download, "download_file", fake)
 
     assert await Executor._exec_download_file(object.__new__(Executor), action) == "ok"
-    fake.assert_awaited_once_with("http://127.0.0.1/f", "out.bin", False, allow_private_network=True, max_bytes=None)
+    fake.assert_awaited_once_with(
+        "http://127.0.0.1/f", "out.bin", False, allow_private_network=True, max_bytes=None, local_addresses=None
+    )
 
 
 def test_nat64_extraction_follows_rfc_6052_for_every_prefix_length() -> None:

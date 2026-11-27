@@ -575,6 +575,8 @@ class PtyExecParams(BaseModel):
 
 class OpenUrlParams(BaseModel):
     url: str = ""
+    # What the host resolved to when the plan was made, shown on the approval card (pilot.agents.local_hosts).
+    local_addresses: list[str] = Field(default_factory=list)
 
 
 class OpenApplicationParams(BaseModel):
@@ -698,6 +700,9 @@ class DownloadParams(BaseModel):
     # A larger size limit than DOWNLOAD_DEFAULT_MAX_BYTES, for a file the person asked for knowingly ("download this
     # 6 GB image"); above the default the step needs the person's approval.
     max_bytes: int | None = None
+    # The addresses the host resolved to when the person approved this step (pilot.agents.local_hosts); with
+    # allow_private_network on, the step reaches only those.
+    local_addresses: list[str] = Field(default_factory=list)
     # Optional: the file's published sha256; the post-condition check compares the downloaded file with it.
     sha256: str | None = None
 
@@ -788,6 +793,10 @@ class BrowserParams(BaseModel):
     """For browser automation actions."""
 
     url: str = ""
+    # What a navigation's host resolved to when the plan was made, when that is on this computer or the person's own
+    # network and the person named the host (pilot.agents.local_hosts): the approval card shows it and the browser
+    # session reaches only those addresses for it.
+    local_addresses: list[str] = Field(default_factory=list)
     selector: str = ""  # CSS selector
     text: str = ""  # For typing, clicking by text
     value: str = ""  # For select, attribute extraction
@@ -914,6 +923,9 @@ class ApiRequestParams(BaseModel):
     params: dict[str, str] = Field(default_factory=dict)
     timeout: int = 30
     allow_private_network: bool = False
+    # The addresses the host resolved to when the person approved this step (pilot.agents.local_hosts); with
+    # allow_private_network on, the step reaches only those.
+    local_addresses: list[str] = Field(default_factory=list)
     # GitHub specific
     endpoint: str = ""  # e.g. /user/repos
     # Not for new plans: the token comes from the GitHub connection (pilot.system.connections). A plan that still
@@ -1124,7 +1136,13 @@ class Action(BaseModel):
         if self.action_type not in {ActionType.OPEN_URL, ActionType.BROWSER_NAVIGATE, ActionType.BROWSER_NEW_TAB}:
             return None
         url = str(getattr(self.parameters, "url", "") or "")
-        return browser_target_refusal(url) if url.strip() else None
+        if not url.strip():
+            return None
+        reason = browser_target_refusal(url)
+        if reason is None and getattr(self.parameters, "local_addresses", None):
+            # A name that looked public, found at planning to resolve only to this computer or the local network.
+            return "a name that resolves to an address on this computer or your own network"
+        return reason
 
     @property
     def asks_every_time_reason(self) -> str:
@@ -1189,6 +1207,9 @@ class Action(BaseModel):
         ):
             return PermissionTier.SYSTEM_MODIFY
         if self.local_address_reason is not None:
+            return PermissionTier.SYSTEM_MODIFY
+        if self.action_type == ActionType.BROWSER_NEW_TAB and str(getattr(self.parameters, "url", "") or "").strip():
+            # A new tab on an address loads it as browser_navigate does, and needs the same approval.
             return PermissionTier.SYSTEM_MODIFY
         if self.action_type in ALWAYS_SAFE:
             return PermissionTier.USER_WRITE

@@ -5,6 +5,10 @@ Every module under daemon/pilot is read (not imported). A call that builds an HT
 that starts a download program (curl, wget, certutil, bitsadmin, PowerShell's web cmdlets), is allowed only in the
 places listed here, each with the reason it is not a plan step's request. A new place fails this test until it goes
 through pilot.system.outbound.fetch or is added here with its reason.
+
+Heliox's automated browser is one of these paths: it is started only by pilot.system.browser_guard.launch, which
+makes the guard's filtering proxy its only route to the network (every request judged as outbound judges one). Any
+other launch of a browser fails here, and a launch through the guard without its proxy fails the runtime check below.
 """
 
 from __future__ import annotations
@@ -43,18 +47,25 @@ CONNECTORS = {
     "websockets.connect",
     "socket.create_connection",
     "asyncio.open_connection",
+    "open_connection",
     "HTTPConnection",
     "HTTPSConnection",
     "urllib3.PoolManager",
     "PoolManager",
     "caldav.DAVClient",
     "DAVClient",
+    # Starting or attaching to a browser (Playwright): its requests would go around the checked path.
+    "launch_persistent_context",
+    "connect_over_cdp",
 }
+BROWSER_LAUNCH_SUFFIXES = (".chromium.launch", ".firefox.launch", ".webkit.launch", ".chromium.connect")
 DOWNLOAD_PROGRAMS = {"curl", "wget", "certutil", "bitsadmin", "aria2c"}
 DOWNLOAD_CMDLETS = ("invoke-webrequest", "invoke-restmethod", "start-bitstransfer", "net.webclient", "downloadfile(")
 
 # (module, what it calls) -> why it is not a plan step's request.
 ALLOWED = {
+    ("system/browser_guard.py", "playwright.chromium.launch"): "the automated browser, started with the filtering "
+    "proxy as its only route (every request judged as pilot.system.outbound judges one)",
     ("system/outbound.py", "create_httpx_client"): "the checked path itself",
     ("system/http_client.py", "httpx.AsyncClient"): "the client factory the checked path and the model providers use",
     ("models/cloud.py", "create_httpx_client"): "the model provider the person configured",
@@ -114,7 +125,7 @@ def _findings() -> list[tuple[str, str, int]]:
         for node in ast.walk(tree):
             if isinstance(node, ast.Call):
                 name = _dotted(node.func)
-                if name and _connector(name):
+                if name and (_connector(name) or name.endswith(BROWSER_LAUNCH_SUFFIXES)):
                     found.append((rel, name, node.lineno))
                 first = node.args[0] if node.args else None
                 if isinstance(first, (ast.List, ast.Tuple)) and first.elts:
@@ -171,3 +182,61 @@ def test_the_contract_catches_a_new_client_and_a_download_program(tmp_path) -> N
     finally:
         globals()["PILOT"] = Path(__file__).resolve().parents[1] / "pilot"
     assert {"httpx.AsyncClient", "runs curl", "PowerShell download cmdlet"} <= names
+
+
+def test_the_automated_browser_starts_only_with_the_filtering_proxy(monkeypatch) -> None:
+    """The browser module's own start, run with a stand-in for Playwright: it must launch through the guard, with the
+    guard's proxy and the switches that keep every connection on it."""
+    import asyncio
+    import sys
+    import types
+
+    from pilot.system import browser, browser_guard
+
+    launched: list[dict] = []
+
+    class _Context:
+        pages: list = []
+
+        async def close(self) -> None:
+            return None
+
+    class _Browser:
+        async def new_context(self, **_kwargs):
+            return _Context()
+
+    class _Chromium:
+        async def launch(self, **kwargs):
+            launched.append(kwargs)
+            return _Browser()
+
+    class _Playwright:
+        chromium = _Chromium()
+
+        async def stop(self) -> None:
+            return None
+
+    class _Starter:
+        async def start(self):
+            return _Playwright()
+
+    fake_api = types.ModuleType("playwright.async_api")
+    fake_api.async_playwright = lambda: _Starter()  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "playwright.async_api", fake_api)
+    monkeypatch.setattr(browser, "_browser_context", None)
+    monkeypatch.setattr(browser, "_playwright_instance", None)
+    monkeypatch.setattr(browser, "_guard", None)
+    monkeypatch.setattr(browser, "_config_or_none", lambda: None)
+
+    async def run() -> None:
+        await browser._ensure_browser()
+        guard = browser._guard
+        try:
+            assert guard is not None and guard.port
+            assert launched and launched[0]["proxy"]["server"] == guard.server
+            assert list(browser_guard.LOCKED_ARGS) == launched[0]["args"][-len(browser_guard.LOCKED_ARGS) :]
+        finally:
+            await browser.browser_close()
+        assert browser._guard is None
+
+    asyncio.run(run())

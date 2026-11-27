@@ -209,6 +209,7 @@ async def test_executor_forwards_private_network_approval_to_api_request(monkeyp
         None,
         timeout=30,
         allow_private_network=True,
+        local_addresses=None,
     )
 
 
@@ -234,4 +235,5 @@ async def test_executor_forwards_private_network_approval_to_scraper(monkeypatch
         "main",
         "text",
         allow_private_network=True,
+        local_addresses=None,
     )

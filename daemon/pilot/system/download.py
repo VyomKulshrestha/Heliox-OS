@@ -88,6 +88,7 @@ async def download_file(
     *,
     allow_private_network: bool = False,
     max_bytes: int | None = None,
+    local_addresses: list[str] | None = None,
 ) -> str:
     """Download a file from a URL to a local path, through the checked outbound path (pilot.system.outbound).
 
@@ -153,6 +154,6 @@ async def download_file(
         return await consume(resp)
 
     size, sha256 = await outbound.fetch_streamed(
-        "GET", url, keep, allow_private_network=allow_private_network, timeout=120
+        "GET", url, keep, allow_private_network=allow_private_network, local_addresses=local_addresses, timeout=120
     )
     return f"Downloaded {url} -> {output_path} ({size:,} bytes)\n[DOWNLOAD] {_facts(holder['resp'], size, sha256)}"
