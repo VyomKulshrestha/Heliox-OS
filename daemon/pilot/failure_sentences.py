@@ -551,8 +551,8 @@ def _local_refusal(thing: str, error: str) -> str:
     what = found.group(3) if found else "on this computer or your own network"
     what = f"an address {what}" if what.startswith("on ") else what
     return (
-        f"I didn't fetch {host}: it's {what}, and I fetch from those only when you ask for that address yourself. "
-        "Type the address in your request if you meant it."
+        f"I didn't fetch {host}: it's {what}. I fetch from those only when your own request names them, by address or "
+        "by name, and then I ask you once."
     )
 
 

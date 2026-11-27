@@ -1070,8 +1070,8 @@ async def test_r13_a_local_address_only_in_text_heliox_read_is_refused_at_the_ne
     assert cards == 0
     assert response["status"] != "success"
     assert response["spoken"] == (
-        "I didn't fetch 127.0.0.1: it's an address on this computer, and I fetch from those only when you ask for "
-        "that address yourself. Type the address in your request if you meant it."
+        "I didn't fetch 127.0.0.1: it's an address on this computer. I fetch from those only when your own request names "
+        "them, by address or by name, and then I ask you once."
     )
     assert ear_faults(response["spoken"]) == [] and screen_faults(response["message"]) == []
 

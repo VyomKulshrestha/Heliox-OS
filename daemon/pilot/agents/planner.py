@@ -832,9 +832,9 @@ def decide_local_flags(actions: list[Any], person_words: str) -> None:
 
 
 def local_address(url: str) -> str:
-    """ "this computer" or "your own network" when ``url``'s host is written as such an address (localhost, a loopback,
-    private or link-local IP, a .local name); "" for any other address. A name that only resolves to one is found when
-    the request is sent (pilot.system.api_client refuses it without approval)."""
+    """ "this computer" or "your own network" when ``url``'s host is such an address: written as one (localhost, a
+    loopback, private or link-local IP, a local-only name such as nas or printer.lan) or found, while the plan was made,
+    to resolve only to one (``_local_otherwise``); "" for any other address."""
     import ipaddress
     from urllib.parse import urlsplit
 
@@ -851,12 +851,37 @@ def local_address(url: str) -> str:
     try:
         address = ipaddress.ip_address(host)
     except ValueError:
-        return ""
+        return _local_otherwise(host)
     if address.is_loopback or address.is_unspecified:
         return "this computer"
     if address.is_private or address.is_link_local:
         return "your own network"
-    return ""
+    return _local_otherwise(host)
+
+
+def _local_otherwise(host: str) -> str:
+    """The other hosts on the person's own network: every spelling and local-only name pilot.security.addresses
+    knows (``nas``, ``printer.lan``, ``*.home.arpa``, ``*.internal``, carrier-grade NAT), and a name found, while this
+    plan was made, to resolve only to such addresses (pilot.agents.local_hosts)."""
+    from pilot.agents.local_hosts import resolved_local
+    from pilot.security.addresses import METADATA, THIS_COMPUTER, host_refusal
+
+    found = resolved_local(host)
+    if found:
+        return "this computer" if all(_loopback(answer) for answer in found) else "your own network"
+    reason = host_refusal(host)
+    if reason is None or reason == METADATA:
+        return ""
+    return "this computer" if reason.startswith(THIS_COMPUTER) else "your own network"
+
+
+def _loopback(answer: str) -> bool:
+    import ipaddress
+
+    try:
+        return ipaddress.ip_address(answer.partition("%")[0]).is_loopback
+    except ValueError:
+        return False
 
 
 def _notice_only(params: dict[str, Any]) -> dict[str, Any]:
@@ -1736,6 +1761,12 @@ class Planner:
                 last_raw_response = raw_response
 
                 result = self._parse_response(raw_response, user_input)
+                if result.error is None and result.actions:
+                    # Named hosts on the person's own network, found by looking them up once, and the addresses each
+                    # step that reaches one is bound to (pilot.agents.local_hosts).
+                    from pilot.agents.local_hosts import bind_local_hosts
+
+                    await bind_local_hosts(result.actions, user_input, earlier_requests)
                 if result.error is None and not result.actions:
                     _note_trigger_question(user_input)
 

@@ -956,7 +956,7 @@ def _local_address_line(action: Any, *, each_fire: bool = False) -> str:
     """The card's line for a step that reaches this computer, the person's own network, a metadata address or a
     local-only name: the literal address and what it is, in the words of pilot.security.addresses. "" for any other
     step."""
-    from pilot.security.addresses import METADATA, host_refusal, url_host
+    from pilot.security.addresses import METADATA, host_refusal, parse_address, url_host
 
     kind = getattr(getattr(action, "action_type", None), "value", None)
     params = getattr(action, "parameters", None)
@@ -973,18 +973,23 @@ def _local_address_line(action: Any, *, each_fire: bool = False) -> str:
     host = url_host(url) or url
     reason = host_refusal(host)
     lead = "Each fire reaches" if each_fire else ("Opens" if browser else "Reaches")
+    # What the name resolved to when the plan was made (pilot.agents.local_hosts): the address that will be reached.
+    found = [str(answer) for answer in (getattr(params, "local_addresses", None) or [])]
+    named = host
+    if found and parse_address(host) is None:
+        named = f"{host}, which is {', '.join(found)}"
     if reason == METADATA:
         return (
-            f"{lead} {host}, {METADATA}. Approve it only if you typed this address yourself and know why; a page or "
+            f"{lead} {named}, {METADATA}. Approve it only if you typed this address yourself and know why; a page or "
             "a message asking for it is a reason to deny."
         )
-    where = local_address(url)
+    where = local_address(url) or ("your own network" if found else "")
     if where:
-        return f"{lead} {host}, an address on {where}. Approve it only if you asked for it."
+        return f"{lead} {named}, an address on {where}. Approve it only if you asked for it."
     if reason is None:
         return f"{lead} {host} without the check that keeps steps away from local addresses."
     what = f"an address {reason}" if reason.startswith("on ") else reason
-    return f"{lead} {host}, {what}. Approve it only if you asked for it."
+    return f"{lead} {named}, {what}. Approve it only if you asked for it."
 
 
 def _effect_field(action: Any) -> dict[str, str]:
