@@ -168,7 +168,7 @@ ORIGIN_SOURCES: dict[JobOrigin, InvocationSource] = {
     JobOrigin.TYPED: InvocationSource.INTERACTIVE,
     JobOrigin.SUGGESTION: InvocationSource.INTERACTIVE,
     JobOrigin.SPOKEN: InvocationSource.VOICE,
-    JobOrigin.PHONE: InvocationSource.VOICE,  # a remote request: the voice ceilings, nothing destructive
+    JobOrigin.PHONE: InvocationSource.PHONE,  # the voice ceilings, without the reads at the computer
     JobOrigin.GESTURE: InvocationSource.GESTURE,
     JobOrigin.STRICT: InvocationSource.AUTONOMOUS,
 }
@@ -242,10 +242,28 @@ def job_ceiling(
         source, scope = stored_plan_scope(config, maker_source or None, maker_scope)
     else:
         source = ORIGIN_SOURCES[origin]
-        scope = source_scope(config, source)
+        # A phone job is never wider than a spoken request either (a saved voice profile narrows it too).
+        also = [as_override(profile_for(config, InvocationSource.VOICE))] if origin == JobOrigin.PHONE else []
+        scope = source_scope(config, source, *also)
     words_from = JOB_ORIGIN_SOURCES.get(str(job_source or "").strip().lower())
     narrower = [as_override(profile_for(config, words_from))] if words_from not in {None, source} else []
     return source, source_scope(config, source, scope, *narrower, override)
+
+
+def harmless_beside_list(action: Any) -> bool:
+    """Whether ``action`` may run beside a scheduled run's approved list or a recording's own steps: a read
+    (``pilot.agents.step_stakes``, an HTTP request only while its method reads) or a step with nothing at stake. The
+    job's ceiling still decides whether its maker may do it."""
+    from pilot.agents.step_stakes import Stake, step_stake
+
+    return step_stake(action) in {Stake.READ, Stake.NOTHING_AT_STAKE}
+
+
+def harmless_kinds() -> list[str]:
+    """The action types whose kind is a read or has nothing at stake (``step_stakes.stake_of``)."""
+    from pilot.agents.step_stakes import Stake, stake_of
+
+    return sorted(kind.value for kind in ActionType if stake_of(kind) in {Stake.READ, Stake.NOTHING_AT_STAKE})
 
 
 def refused_under(

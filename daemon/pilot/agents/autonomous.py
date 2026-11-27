@@ -276,6 +276,9 @@ class AutonomousJob:
     person_words: str = ""
     # The sentence for a step refused because of the job's origin, when one was (the job's report says it).
     refusal: str = ""
+    # A scheduled run or a recording's replay: beside its list, reads and steps with nothing at stake may run
+    # (pilot.security.source_scope.harmless_beside_list), within the maker's ceiling.
+    harmless_beside_list: bool = False
 
     @property
     def duration_seconds(self) -> float:
@@ -327,6 +330,7 @@ class AutonomousJob:
             "maker_scope": self.maker_scope,
             "person_words": _persistable_text(self.person_words),
             "refusal": self.refusal,
+            "harmless_beside_list": self.harmless_beside_list,
         }
 
     @classmethod
@@ -361,6 +365,7 @@ class AutonomousJob:
             maker_scope=data.get("maker_scope") if isinstance(data.get("maker_scope"), dict) else None,
             person_words=str(data.get("person_words") or ""),
             refusal=str(data.get("refusal") or ""),
+            harmless_beside_list=bool(data.get("harmless_beside_list", False)),
         )
 
 
@@ -443,6 +448,7 @@ class AutonomousExecutor:
         person_words: str | None = None,
         maker_source: str = "",
         maker_scope: dict[str, Any] | None = None,
+        harmless_beside_list: bool = False,
     ) -> AutonomousJob:
         """Submit a new autonomous job. Returns immediately with a job handle.
 
@@ -453,7 +459,8 @@ class AutonomousExecutor:
         ``origin`` is who started the job (``JobOrigin``), named by the entry that creates it; none is STRICT. A job
         submitted while another job's loop runs takes the narrower origin of the two and both scopes. ``person_words``
         are the person's own words for a person-started job (the goal when not given); other origins keep none.
-        ``maker_source`` and ``maker_scope`` are a MAKER job's stored maker.
+        ``maker_source`` and ``maker_scope`` are a MAKER job's stored maker. With ``harmless_beside_list`` (a
+        scheduled run, a recording's replay) reads and steps with nothing at stake may run beside ``allowed_actions``.
         """
         if self._stopping:
             raise RuntimeError("Autonomous executor is stopping")
@@ -468,7 +475,10 @@ class AutonomousExecutor:
             scope_override = combined_overrides(scope_override, parent_scope)
         if allowed_actions is not None:
             allowed_actions = sorted({ActionType(name).value for name in allowed_actions})
-            scope_override = restrict_scope_to_actions(scope_override, allowed_actions)
+            from pilot.security.source_scope import harmless_kinds
+
+            permitted = set(allowed_actions) | (set(harmless_kinds()) if harmless_beside_list else set())
+            scope_override = restrict_scope_to_actions(scope_override, sorted(permitted))
         from pilot.conversation.withheld import holds_url_credential, left_out, secret_not_used
 
         # A trigger's stored words, a proactive or neural goal, a background request: the planner, the job store and
@@ -488,6 +498,7 @@ class AutonomousExecutor:
             maker_source=maker_source if job_origin == JobOrigin.MAKER else "",
             maker_scope=maker_scope if job_origin == JobOrigin.MAKER else None,
             person_words=words if job_origin in PERSON_WORDS_ORIGINS else "",
+            harmless_beside_list=harmless_beside_list and allowed_actions is not None,
         )
         if stopped:
             job.status = JobStatus.FAILED
@@ -1294,7 +1305,16 @@ class AutonomousExecutor:
                     step.error = plan.error
                     break
                 if job.allowed_actions is not None:
-                    outside = sorted({action.action_type.value for action in plan.actions} - set(job.allowed_actions))
+                    from pilot.security.source_scope import harmless_beside_list
+
+                    outside = sorted(
+                        {
+                            action.action_type.value
+                            for action in plan.actions
+                            if action.action_type.value not in job.allowed_actions
+                            and not (job.harmless_beside_list and harmless_beside_list(action))
+                        }
+                    )
                     if outside:
                         progress.append(
                             f"Round {round_index + 1} plan refused: {', '.join(outside)} "

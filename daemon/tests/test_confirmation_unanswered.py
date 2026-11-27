@@ -254,6 +254,7 @@ async def test_an_unacknowledged_autonomous_approval_does_not_run(monkeypatch):
     job = SimpleNamespace(job_id="job-1", source="neural")
     # A review that asks for approval makes every action of the plan need it.
     review = SimpleNamespace(requires_approval=True, summary=lambda: "World model asked", risk_assessment=None)
+    server._clients.add(object())  # a window is open: the card goes to it, nothing is spoken
     waiter = asyncio.create_task(server._wait_for_autonomous_confirmation(job, _plan(), "auto-plan", review))
     await _until(lambda: "auto-plan" in server._pending_confirms)
     connection = _ClosingConnection(reply="fails")

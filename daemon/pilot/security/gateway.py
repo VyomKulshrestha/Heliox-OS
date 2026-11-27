@@ -141,6 +141,8 @@ class InvocationSource(StrEnum):
     PLUGIN_RUNTIME_AGENT = "plugin_runtime_agent"
     NETWORK_AGENT = "network_agent"
     GIT_AGENT = "git_agent"
+    # A job the person started from a paired phone (pilot.security.source_scope.JobOrigin.PHONE).
+    PHONE = "phone"
     # A plan that reached the gateway without saying where it came from: every step is refused (``profile_for``).
     UNKNOWN = "unknown"
 
@@ -276,6 +278,18 @@ DEFAULT_SOURCE_PROFILES: dict[str, SourceProfile] = {
             ActionFamily.OTHER.value: int(PermissionTier.USER_WRITE),
         },
         deny_action_types=["browser_execute_js"],
+        allow_root=False,
+    ),
+    # A request from a paired phone: the voice ceilings (nothing destructive), and none of the reads that only make
+    # sense for someone at the computer (FIXED_DENIALS["phone"]).
+    "phone": SourceProfile(
+        max_tier={
+            ActionFamily.SHELL.value: int(PermissionTier.USER_WRITE),
+            ActionFamily.BROWSING.value: int(PermissionTier.USER_WRITE),
+            ActionFamily.SYSTEM_CONTROL.value: int(PermissionTier.USER_WRITE),
+            ActionFamily.OTHER.value: int(PermissionTier.SYSTEM_MODIFY),
+        },
+        deny_action_types=sorted(set(BACKGROUND_DENIED_READS) | {"dbus_call", "schedule_create"}),
         allow_root=False,
     ),
     "voice": SourceProfile(
@@ -558,6 +572,9 @@ DEFAULT_SOURCE_PROFILES: dict[str, SourceProfile] = {
 FIXED_DENIALS: dict[str, frozenset[str]] = {
     "autonomous": frozenset(BACKGROUND_DENIED_READS) | frozenset(BACKGROUND_DENIED_RUNS) | frozenset(DESKTOP_INPUT),
     "self_healing": frozenset(BACKGROUND_DENIED_READS) | frozenset(BACKGROUND_DENIED_RUNS) | frozenset(DESKTOP_INPUT),
+    # The screen, OCR, screenshots, the accessibility tree, the clipboard, environment variables and process command
+    # lines (the strict profile's reads), a desktop bus call and a system schedule: none from another device.
+    "phone": frozenset(BACKGROUND_DENIED_READS) | frozenset({"dbus_call", "schedule_create"}),
 }
 
 

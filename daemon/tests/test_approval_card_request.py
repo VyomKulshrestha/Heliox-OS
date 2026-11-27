@@ -77,6 +77,7 @@ async def test_a_background_jobs_card_shows_the_jobs_request() -> None:
     job = SimpleNamespace(
         job_id="job-1", source="scheduled", goal=f"Append the line 'seen a change' to {W}\\trigger\\fired.log"
     )
+    server._clients.add(object())  # a window is open: the card goes to it, nothing is spoken
     task = asyncio.create_task(server._wait_for_autonomous_confirmation(job, plan, "trigger-plan"))
     for _ in range(20):
         if server._broadcast_notification.await_count:

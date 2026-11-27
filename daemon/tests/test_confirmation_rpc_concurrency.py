@@ -251,6 +251,7 @@ async def test_background_autonomous_confirmation_uses_shared_confirm_rpc():
         raw_input="run whoami",
     )
     job = SimpleNamespace(job_id="job-approval", source="neural")
+    server._clients.add(object())  # a window is open: the card goes to it, nothing is spoken
     task = asyncio.create_task(server._wait_for_autonomous_confirmation(job, plan, "background-plan"))
     await asyncio.sleep(0)
 

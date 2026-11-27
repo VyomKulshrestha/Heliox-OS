@@ -598,6 +598,10 @@ async def test_every_gateway_profile_is_consulted_by_an_entry(tmp_path, orchestr
     # Background jobs and workflows.
     for job_source, source in (("trigger", InvocationSource.AUTONOMOUS), ("neural", InvocationSource.AUTONOMOUS)):
         await _run_job(_autonomous(executor, [_plan(ALLOWED)]), AutonomousJob(goal="g", source=job_source), source)
+    # A request from a paired phone.
+    await _run_job(
+        _autonomous(executor, [_plan(ALLOWED)]), AutonomousJob(goal="g", source="phone", origin="phone"), None
+    )
     for source in (InvocationSource.VOICE, InvocationSource.GESTURE):
         await _autonomous(executor, [_plan(ALLOWED)]).execute_goal("g", invocation_source=source)
     # A trigger's stored steps, run as PilotServer._run_trigger_steps runs them (their own source).

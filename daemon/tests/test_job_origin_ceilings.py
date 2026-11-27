@@ -191,7 +191,7 @@ def test_the_ceilings_are_the_ones_decided():
     assert job_ceiling(config, JobOrigin.TYPED)[0] == InvocationSource.INTERACTIVE
     assert job_ceiling(config, JobOrigin.SUGGESTION)[0] == InvocationSource.INTERACTIVE
     assert job_ceiling(config, JobOrigin.SPOKEN)[0] == InvocationSource.VOICE
-    assert job_ceiling(config, JobOrigin.PHONE)[0] == InvocationSource.VOICE
+    assert job_ceiling(config, JobOrigin.PHONE)[0] == InvocationSource.PHONE
     assert job_ceiling(config, JobOrigin.STRICT)[0] == InvocationSource.AUTONOMOUS
     assert job_ceiling(config, JobOrigin.MAKER, maker_source="interactive")[0] == InvocationSource.INTERACTIVE
     # A maker stored by an older version: the narrowest source that could have made it.
@@ -283,9 +283,7 @@ async def test_the_loop_of_a_job_the_person_started_observes_the_screen():
     screen.observe_now.assert_awaited()
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("listed", [True, False])
-async def test_a_scheduled_run_made_at_the_window_takes_a_screenshot_only_when_its_list_has_it(listed):
+async def _scheduled(step: Action, allowed: list[str]) -> tuple[Any, Any]:
     from pilot.server import PilotServer
     from pilot.workflows.scheduled_runs import ScheduledRun
 
@@ -293,24 +291,72 @@ async def test_a_scheduled_run_made_at_the_window_takes_a_screenshot_only_when_i
     executor = GatewayExecutor(gateway)
     server = PilotServer(gateway._config)
     server._broadcast_notification = AsyncMock()
-    autonomous = _autonomous(executor, [_plan(_action(ActionType.SCREENSHOT, "shot.png"))])
+    autonomous = _autonomous(executor, [_plan(step)])
     autonomous._decomposer = _simple_decomposer()
     server._autonomous = autonomous
     run = ScheduledRun(
-        run_id="r1",
-        name="screen log",
-        goal="take a screenshot",
-        allowed_actions=["screenshot"] if listed else ["file_list"],
-        every_minutes=60,
-        **server._window_maker(),
+        run_id="r1", name="n", goal="g", allowed_actions=allowed, every_minutes=60, **server._window_maker()
     )
-
     job_id = await server._submit_scheduled_run(run)
     await autonomous._active_tasks[job_id]
+    return autonomous.get_job(job_id), executor
 
-    assert ("shot.png" in executor.ran) is listed
-    job = autonomous.get_job(job_id)
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("listed", [True, False])
+async def test_a_scheduled_run_made_at_the_window_changes_things_only_from_its_list(listed):
+    job, executor = await _scheduled(
+        _action(ActionType.FILE_WRITE, "log.txt"), ["file_write"] if listed else ["file_list"]
+    )
+    assert ("log.txt" in executor.ran) is listed
     assert job.origin == "maker" and job.maker_source == "interactive"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "kind", [ActionType.SCREENSHOT, ActionType.FILE_READ, ActionType.WINDOW_FOCUS, ActionType.BROWSER_NAVIGATE]
+)
+async def test_beside_its_list_a_scheduled_run_may_read_what_its_maker_may_and_take_nothing_at_stake_steps(kind):
+    job, executor = await _scheduled(_action(kind, "target"), ["file_list"])
+    assert "target" in executor.ran
+
+
+@pytest.mark.asyncio
+async def test_a_recordings_replay_runs_helper_steps_but_no_other_change():
+    from pilot.server import PilotServer
+
+    recording = {
+        "steps": [{"action_type": "open_url", "parameters": {"url": "https://example.com"}}],
+        "created_source": "interactive",
+        "created_scope": None,
+    }
+    origin = PilotServer._replay_origin(recording)
+    assert origin["allowed_actions"] == ["open_url"] and origin["harmless_beside_list"] is True
+    for kind, runs in (
+        (ActionType.WINDOW_FOCUS, True),
+        (ActionType.SCREEN_FIND_TEXT, True),
+        (ActionType.FILE_DELETE, False),
+    ):
+        gateway = _gateway()
+        executor = GatewayExecutor(gateway)
+        autonomous = _autonomous(executor, [_plan(_action(kind, "t"))])
+        autonomous._run_job = AsyncMock()  # type: ignore[method-assign]
+        job = await autonomous.submit("replay", **origin)
+        await autonomous._execute_goal_loop(
+            job, JobStep(index=0, title="E", description="", status="running"), job.goal
+        )
+        assert ("t" in executor.ran) is runs, kind
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "kind",
+    [ActionType.SCREENSHOT, ActionType.SCREEN_OCR, ActionType.SCREEN_ACCESSIBILITY_SNAPSHOT, ActionType.CLIPBOARD_READ,
+     ActionType.ENV_GET, ActionType.PROCESS_INFO, ActionType.DBUS_CALL, ActionType.SCHEDULE_CREATE],
+)  # fmt: skip
+async def test_a_phone_job_reads_nothing_only_someone_at_the_computer_should(kind):
+    job, executor, _ = await _run(JobOrigin.PHONE, _action(kind, "x"))
+    assert executor.ran == [] and job.refusal
 
 
 @pytest.mark.asyncio
@@ -423,6 +469,7 @@ async def test_each_entry_records_the_origin_it_is():
         "maker_source": "interactive",
         "maker_scope": None,
         "allowed_actions": ["open_url"],
+        "harmless_beside_list": True,
     }
 
 

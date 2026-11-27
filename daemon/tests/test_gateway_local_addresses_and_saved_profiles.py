@@ -123,6 +123,7 @@ async def test_the_background_job_card_carries_the_local_address_line() -> None:
     job = SimpleNamespace(job_id="job-1", source="phone", session_id="phone")
     plan = ActionPlan(actions=[_get(LOCAL, flag=True)])
 
+    server._clients.add(object())  # a window is open: the card goes to it, nothing is spoken
     assert await server._wait_for_autonomous_confirmation(job, plan, "autonomous-job-1:0:0") is False
 
     [card] = [c.args[1] for c in server._broadcast_notification.await_args_list if c.args[0] == "confirm_required"]

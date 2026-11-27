@@ -219,6 +219,7 @@ async def test_autonomous_approval_keeps_its_result_and_requires_indices_from_ne
     review = SimpleNamespace(
         requires_approval=True, summary=lambda: "The world model asked for approval.", risk_assessment=None, gnomon=None
     )
+    server._clients.add(object())  # a window is open: the card goes to it, nothing is spoken
     waiter = asyncio.create_task(server._wait_for_autonomous_confirmation(job, _plan(1), "auto-plan", review))
     for _ in range(100):
         if "auto-plan" in server._pending_confirms:

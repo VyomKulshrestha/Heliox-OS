@@ -19561,6 +19561,9 @@ def handle_tool(tool_name, params):
             "maker_source": str(workflow.get("created_source") or ""),
             "maker_scope": workflow.get("created_scope") or None,
             "allowed_actions": recording_actions(workflow),
+            # Helper steps to carry the recording out on a slightly different screen: reads the maker may do and steps
+            # with nothing at stake.
+            "harmless_beside_list": True,
         }
 
     async def _handle_autonomous_cancel(self, params: dict, ws: ServerConnection) -> dict:
@@ -19605,7 +19608,9 @@ def handle_tool(tool_name, params):
             source="scheduled",
             session_id=f"scheduled:{run.run_id}",
             allowed_actions=run.allowed_actions,
-            # Whoever made the schedule, further limited to its approved list.
+            # Whoever made the schedule. Its approved list bounds what can change things; reads the maker may do and
+            # steps with nothing at stake may run beside it.
+            harmless_beside_list=True,
             origin="maker",
             maker_source=str(getattr(run, "created_source", "") or ""),
             maker_scope=getattr(run, "created_scope", None) or None,
