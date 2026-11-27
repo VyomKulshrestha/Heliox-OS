@@ -8,6 +8,8 @@ from __future__ import annotations
 import asyncio
 import logging
 
+from pilot.security.child_env import child_environment
+
 logger = logging.getLogger("pilot.system.gnome")
 
 
@@ -15,6 +17,7 @@ async def _run_gsettings(args: list[str]) -> tuple[int, str, str]:
     proc = await asyncio.create_subprocess_exec(
         "gsettings",
         *args,
+        env=child_environment(),
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
     )

@@ -41,8 +41,11 @@ async def env_set(name: str, value: str, persistent: bool = False) -> str:
     """
     _validate_env_name(name)
 
-    # Set for current process
+    # Set for this process; the commands this task starts later get it, no other task's do (pilot.security.child_env).
     os.environ[name] = value
+    from pilot.security.child_env import note_set
+
+    note_set(name, value)
 
     if persistent:
         if CURRENT_PLATFORM == Platform.WINDOWS:

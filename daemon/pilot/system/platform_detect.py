@@ -60,7 +60,8 @@ async def run_command(
     input_data: bytes | None = None,
     env: dict[str, str] | None = None,
 ) -> tuple[int, str, str]:
-    """Run a subprocess command cross-platform. ``env`` replaces the environment when given.
+    """Run a subprocess command cross-platform. ``env`` replaces the environment when given; without it the
+    process gets the person's ordinary environment and nothing Heliox holds (``pilot.security.child_env``).
 
     On Linux, root commands use pkexec.
     On Windows, elevated commands use runas conceptually (but we just run them).
@@ -71,6 +72,10 @@ async def run_command(
     from pilot.system.system_guard import check_command
 
     check_command(args)  # under the test suite, a command that changes the computer is refused here
+    if env is None:
+        from pilot.security.child_env import child_environment
+
+        env = child_environment()
     proc = None
     try:
         proc = await asyncio.create_subprocess_exec(
@@ -113,8 +118,11 @@ def _settle_launch(args: list[str], settle: float) -> tuple[int | None, str]:
     import threading
 
     try:
+        from pilot.security.child_env import child_environment
+
         proc = subprocess.Popen(
             args,
+            env=child_environment(),
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,

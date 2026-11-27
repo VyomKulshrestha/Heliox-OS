@@ -27,11 +27,14 @@ async def _run_git(args, cwd=None):
     """Run a git command asynchronously and return structured output."""
     cmd = ["git"] + args
     try:
+        from pilot.security.child_env import child_environment
+
         proc = await asyncio.create_subprocess_exec(
             *cmd,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             cwd=cwd,
+            env=child_environment(),
         )
         stdout, stderr = await proc.communicate()
         return {

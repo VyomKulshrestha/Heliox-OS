@@ -15,8 +15,11 @@ logger = logging.getLogger("pilot.system.apt")
 async def _run(args: list[str], *, root: bool = False) -> tuple[int, str, str]:
     """Run a command, optionally with pkexec for root."""
     cmd = ["pkexec"] + args if root else args
+    from pilot.security.child_env import child_environment
+
     proc = await asyncio.create_subprocess_exec(
         *cmd,
+        env=child_environment(),
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
     )

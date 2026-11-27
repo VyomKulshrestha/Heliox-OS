@@ -55,8 +55,11 @@ def _owner_only_file(value: str) -> str:
 @contextlib.contextmanager
 def powershell_values(script: str, values: Mapping[str, object]) -> Iterator[tuple[list[str], dict[str, str]]]:
     """The command line and environment that run ``script`` with ``values`` readable as ``$HelioxArgs['name']``.
-    Files made for long values are removed when the ``with`` block ends."""
-    env = dict(os.environ)
+    Files made for long values are removed when the ``with`` block ends. The environment is the step environment
+    (``pilot.security.child_env``) with the values added."""
+    from pilot.security.child_env import child_environment
+
+    env = child_environment()
     files: list[str] = []
     prelude = ["$HelioxArgs = @{}"]
     try:

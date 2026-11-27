@@ -15,6 +15,7 @@ import os
 import sys
 import tempfile
 
+from pilot.security.child_env import child_environment
 from pilot.system.sandbox_exec import SandboxConfig, SecureExecutionSandbox
 from pilot.timeouts import bounded
 
@@ -208,6 +209,7 @@ async def _direct_python(code: str, timeout: int, capture_output: bool) -> str:
         proc = await asyncio.create_subprocess_exec(
             sys.executable,
             script_path,
+            env=child_environment(),
             stdout=asyncio.subprocess.PIPE if capture_output else None,
             stderr=asyncio.subprocess.PIPE if capture_output else None,
         )
@@ -247,6 +249,7 @@ async def _direct_powershell(code: str, timeout: int) -> str:
             "Bypass",
             "-File",
             script_path,
+            env=child_environment(),
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
@@ -280,6 +283,7 @@ async def _direct_bash(code: str, timeout: int) -> str:
         proc = await asyncio.create_subprocess_exec(
             "bash",
             script_path,
+            env=child_environment(),
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
@@ -317,6 +321,7 @@ async def _execute_cmd(code: str, timeout: int = 30) -> str:
             return f"ERROR: {refusal}"
         proc = await asyncio.create_subprocess_exec(
             *command,
+            env=child_environment(),
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
@@ -346,6 +351,7 @@ async def _execute_node(code: str, timeout: int = 30) -> str:
         proc = await asyncio.create_subprocess_exec(
             "node",
             script_path,
+            env=child_environment(),
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )

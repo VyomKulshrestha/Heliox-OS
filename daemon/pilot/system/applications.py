@@ -218,8 +218,11 @@ async def _start_and_check(command: list[str], display_name: str) -> int:
     from pilot.system.desktop_observe import note_launch
 
     try:
+        from pilot.security.child_env import child_environment
+
         process = await asyncio.create_subprocess_exec(
             *command,
+            env=child_environment(),
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.DEVNULL,
             stderr=asyncio.subprocess.PIPE,
