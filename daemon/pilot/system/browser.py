@@ -295,7 +295,7 @@ def browser_address(url: str) -> str:
     return "https://" + text
 
 
-async def _guarded_goto(page: Any, url: str, **options: Any) -> Any:
+async def _guarded_goto(page: Any, url: str, stopped: list[Any] | None = None, **options: Any) -> Any:
     """``page.goto`` that ends with the local-address sentence when the filtering proxy refused the navigation itself
     or one of its redirect hops. A refused sub-resource only fails to load."""
     from pilot.security.addresses import normalize_host, url_host
@@ -331,7 +331,33 @@ async def _guarded_goto(page: Any, url: str, **options: Any) -> Any:
         except Exception:
             pass
     refused()
+    if stopped is not None:
+        stopped.extend(guard.refused_since(mark))
     return response
+
+
+def stopped_notice(stopped: list[Any]) -> str:
+    """The quiet line for a page whose own requests to local addresses were refused while it loaded: shown in the
+    window and kept in the receipt, never spoken (ActionResult.notice). One line per page, with the count."""
+    if not stopped:
+        return ""
+    from pilot.security.addresses import THIS_COMPUTER
+
+    here = all(str(refusal.reason).startswith(THIS_COMPUTER) for refusal in stopped)
+    where = "an address on this computer" if here else "an address on this computer or your own network"
+    count = len(stopped)
+    if count == 1:
+        return f"While it loaded, the page tried to reach {where} once; I stopped it."
+    return f"While it loaded, the page tried to reach {where} {count} times; I stopped those."
+
+
+def _with_notice(output: str, stopped: list[Any]) -> str:
+    notice = stopped_notice(stopped)
+    if not notice:
+        return output
+    from pilot.actions import OutputWithNotice
+
+    return OutputWithNotice(output, notice)
 
 
 async def _get_page(tab_index: int = -1):
@@ -818,14 +844,15 @@ async def browser_navigate(url: str, wait_until: str = "domcontentloaded", tab_i
     """Navigate to a URL in the given tab (the latest one by default)."""
     url = browser_address(url)
     page = await _get_page(tab_index)
-    resp = await _guarded_goto(page, url, wait_until=wait_until, timeout=30000)
+    stopped: list[Any] = []
+    resp = await _guarded_goto(page, url, stopped, wait_until=wait_until, timeout=30000)
     status = resp.status if resp else "unknown"
     title = await page.title()
     output = f"Navigated to: {url}\nTitle: {title}\nStatus: {status}"
     chain = _redirect_chain(resp)
     if len(chain) > 1:
         output += "\nRedirect chain: " + " -> ".join(chain)
-    return output
+    return _with_notice(output, stopped)
 
 
 async def browser_back() -> str:
@@ -1309,10 +1336,11 @@ async def browser_new_tab(url: str | None = None) -> str:
     record = {"n": len(ctx.pages)}
     page = await ctx.new_page()
     _active_page = page  # the tab just opened is the one Heliox acts on
+    stopped: list[Any] = []
     if url:
         url = browser_address(url)
-        await _guarded_goto(page, url)
-    return _with_before(f"Opened new tab: {url or 'about:blank'}", record)
+        await _guarded_goto(page, url, stopped)
+    return _with_notice(_with_before(f"Opened new tab: {url or 'about:blank'}", record), stopped)
 
 
 def _tab_out_of_range(tab_index: int, count: int) -> LookupError:

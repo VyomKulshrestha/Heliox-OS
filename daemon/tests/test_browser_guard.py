@@ -328,3 +328,80 @@ async def test_a_step_to_an_approved_address_lets_the_session_reach_that_host(mo
     Executor._approve_browser_address(public)
 
     assert browser._pending_approvals == {"nas": ("192.168.1.20",)}
+
+
+# ── The quiet line for a page's own refused requests ────────────────
+
+
+class _NoisyPage:
+    """A page whose loading makes the guard refuse ``count`` of its own requests to a local address."""
+
+    def __init__(self, guard: browser_guard.BrowserGuard, count: int, reason: str) -> None:
+        self.guard, self.count, self.reason = guard, count, reason
+        self.main_frame = object()
+
+    def on(self, *_args) -> None:
+        return None
+
+    def remove_listener(self, *_args) -> None:
+        return None
+
+    async def goto(self, url: str, **_options):
+        from pilot.system.outbound import OutboundRefused
+
+        for _ in range(self.count):
+            self.guard._refuse(OutboundRefused("192.168.1.1" if "network" in self.reason else "127.0.0.1", self.reason))
+        return type("Response", (), {"status": 200, "request": None})()
+
+    async def title(self) -> str:
+        return "Shop"
+
+
+@pytest.mark.parametrize(
+    ("count", "reason", "line"),
+    [
+        (
+            3,
+            "on this computer",
+            "While it loaded, the page tried to reach an address on this computer 3 times; I stopped those.",
+        ),
+        (
+            1,
+            "on this computer",
+            "While it loaded, the page tried to reach an address on this computer once; I stopped it.",
+        ),
+        (
+            2,
+            "on the local network",
+            "While it loaded, the page tried to reach an address on this computer or your own network 2 times; I "
+            "stopped those.",
+        ),
+    ],
+)
+async def test_a_pages_refused_requests_become_one_quiet_notice(monkeypatch, count, reason, line) -> None:
+    guard = browser_guard.BrowserGuard()
+    page = _NoisyPage(guard, count, reason)
+    monkeypatch.setattr(browser, "_guard", guard)
+
+    async def get_page(_tab_index: int = -1):
+        return page
+
+    monkeypatch.setattr(browser, "_get_page", get_page)
+
+    output = await browser.browser_navigate("https://shop.example/")
+
+    assert output.notice == line
+    assert line not in str(output)  # a notice is shown in the window and kept in the receipt, never spoken
+
+
+async def test_a_page_with_no_refused_requests_has_no_notice(monkeypatch) -> None:
+    guard = browser_guard.BrowserGuard()
+    monkeypatch.setattr(browser, "_guard", guard)
+
+    async def get_page(_tab_index: int = -1):
+        return _NoisyPage(guard, 0, "on this computer")
+
+    monkeypatch.setattr(browser, "_get_page", get_page)
+
+    output = await browser.browser_navigate("https://shop.example/")
+    assert getattr(output, "notice", "") == ""
