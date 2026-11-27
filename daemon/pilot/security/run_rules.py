@@ -6,10 +6,10 @@ out:
 - ``CODE_RUNNERS``: every action type that runs code or a command, with what runs it and the rule it is under.
   Code a model or a plan wrote runs without an approval card only inside a backend that isolates it (a container with
   no network, ``pilot.system.sandbox_exec.backend_isolates``). Anywhere else the step asks every time
-  (``Action.is_irreversible``, which no setting skips), its card says it runs with the person's own access, and a
+  (``Action.asks_every_time``, which no setting skips), its card says it runs with the person's own access, and a
   background job may not run it: the autonomous and self-healing profiles deny it, and a step that runs a command
-  under another type counts as ``shell_command`` for those deny lists (``counts_as``). A trigger's stored steps were
-  approved when the person made the trigger and run as stored. Code a model writes when the step runs
+  under another type counts as ``shell_command`` for those deny lists (``counts_as``). A trigger's stored steps are
+  judged as their maker's own when the trigger is made and again at every fire (``AgentGateway.stored_step_reason``). Code a model writes when the step runs
   (``code_generate_and_run``) cannot be shown on a card, so without isolation it is refused for every source.
 - ``pilot.security.autorun_places``: places the system runs or loads files from by itself. A write there asks every
   time and counts as ``schedule_create`` (a command left for the system to run later), which background jobs may not
