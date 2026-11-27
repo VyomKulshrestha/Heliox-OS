@@ -11,6 +11,7 @@ under them before it runs.
 from __future__ import annotations
 
 import contextvars
+from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
 from pilot.actions import ActionType, PermissionTier
@@ -42,9 +43,9 @@ STORED_PLAN_SOURCES = (
 # name: MCP's profile is the one with the longest deny list among them.
 LEGACY_SOURCE = InvocationSource.MCP
 
-# Where a background job came from, when that place has a profile of its own: the job runs under the autonomous
-# profile narrowed by this one too. Any other job source (a trigger, a schedule, a phone, a recording, a proactive
-# suggestion, the window) adds nothing: the autonomous profile is theirs.
+# Where a job's words came from, when that place has a profile of its own: the job runs under its origin's ceiling
+# (``job_ceiling``) narrowed by this one too. Any other job source (a trigger, a schedule, a phone, a recording, a
+# proactive suggestion, the window) adds nothing.
 JOB_ORIGIN_SOURCES = {
     "voice": InvocationSource.VOICE,
     "gesture": InvocationSource.GESTURE,
@@ -145,6 +146,119 @@ def job_scope(
     origin = JOB_ORIGIN_SOURCES.get(str(job_source or "").strip().lower())
     narrower = [as_override(profile_for(config, origin))] if origin is not None and origin != invocation_source else []
     return source_scope(config, invocation_source, *narrower, override)
+
+
+class JobOrigin(StrEnum):
+    """Who started a job, recorded once where the job is born from which entry made it (never from its text).
+
+    A job may do what the one who started it could do directly; nothing started by text may do more than read harmless
+    things. ``job_ceiling`` turns an origin into the gateway source and scope its plans run under."""
+
+    TYPED = "typed"  # the person at the window: autonomous_submit, a job continued from the window
+    SPOKEN = "spoken"  # the person speaking (a voice workflow)
+    GESTURE = "gesture"  # the person's gesture workflow
+    PHONE = "phone"  # the person, from a paired phone
+    SUGGESTION = "suggestion"  # the person accepted a suggestion Heliox made; its words are Heliox's
+    MAKER = "maker"  # a trigger, scheduled run or recording: whoever made it (its stored source and scope)
+    STRICT = "strict"  # text Heliox read, a job Heliox started by itself, or an origin nobody can establish
+
+
+# The gateway source each origin's plans run under (MAKER: the maker's stored one).
+ORIGIN_SOURCES: dict[JobOrigin, InvocationSource] = {
+    JobOrigin.TYPED: InvocationSource.INTERACTIVE,
+    JobOrigin.SUGGESTION: InvocationSource.INTERACTIVE,
+    JobOrigin.SPOKEN: InvocationSource.VOICE,
+    JobOrigin.PHONE: InvocationSource.VOICE,  # a remote request: the voice ceilings, nothing destructive
+    JobOrigin.GESTURE: InvocationSource.GESTURE,
+    JobOrigin.STRICT: InvocationSource.AUTONOMOUS,
+}
+
+# Jobs a person started (or set up to run): their loop may observe the screen, since that is what was asked. A STRICT
+# job's loop never does; it works only from what its allowed steps return.
+OBSERVING_ORIGINS = frozenset(
+    {
+        JobOrigin.TYPED,
+        JobOrigin.SPOKEN,
+        JobOrigin.GESTURE,
+        JobOrigin.PHONE,
+        JobOrigin.SUGGESTION,
+        JobOrigin.MAKER,
+    }
+)
+
+# Jobs whose goal is the person's own words: those words, and nothing the job reads later, decide which local
+# addresses its steps may reach (Planner.plan's person_words).
+PERSON_WORDS_ORIGINS = frozenset({JobOrigin.TYPED, JobOrigin.SPOKEN, JobOrigin.GESTURE, JobOrigin.PHONE})
+
+# Narrowest first: a job created while another runs takes the narrower of the two origins (and both scopes).
+_ORIGIN_ORDER = (
+    JobOrigin.STRICT,
+    JobOrigin.PHONE,
+    JobOrigin.GESTURE,
+    JobOrigin.SPOKEN,
+    JobOrigin.MAKER,
+    JobOrigin.SUGGESTION,
+    JobOrigin.TYPED,
+)
+
+
+def origin_of(value: Any) -> JobOrigin:
+    """The origin a job record or a caller names; anything not one of ``JobOrigin`` is STRICT."""
+    try:
+        return JobOrigin(str(value or "").strip().lower())
+    except ValueError:
+        return JobOrigin.STRICT
+
+
+def narrower_origin(first: JobOrigin, second: JobOrigin) -> JobOrigin:
+    return first if _ORIGIN_ORDER.index(first) <= _ORIGIN_ORDER.index(second) else second
+
+
+def requested_origin(name: str | None) -> JobOrigin:
+    """The origin of a job the window submits by the source it names: typed names are TYPED, "voice" SPOKEN, "phone"
+    PHONE, "gesture" GESTURE; any other name is STRICT. A name can only narrow what the window may start."""
+    key = str(name or "").strip().lower()
+    if key in TYPED_SOURCE_NAMES:
+        return JobOrigin.TYPED
+    return {"voice": JobOrigin.SPOKEN, "phone": JobOrigin.PHONE, "gesture": JobOrigin.GESTURE}.get(
+        key, JobOrigin.STRICT
+    )
+
+
+def job_ceiling(
+    config: PilotConfig | None,
+    origin: JobOrigin,
+    *,
+    job_source: str = "",
+    maker_source: str | None = None,
+    maker_scope: TaskScopeOverride | None = None,
+    override: TaskScopeOverride | None = None,
+) -> tuple[InvocationSource, TaskScopeOverride]:
+    """The gateway source and scope every plan of a job runs under, from its origin: the profile of who started it
+    (``ORIGIN_SOURCES``; for MAKER the maker's stored source and scope, ``stored_plan_scope``, the narrowest one for
+    a maker stored by an older version), narrowed by where the job's words came from (``JOB_ORIGIN_SOURCES``) and by
+    the job's own override (an approved action list, a parent job's scope). The gateway's profiles are the data."""
+    if origin == JobOrigin.MAKER:
+        source, scope = stored_plan_scope(config, maker_source or None, maker_scope)
+    else:
+        source = ORIGIN_SOURCES[origin]
+        scope = source_scope(config, source)
+    words_from = JOB_ORIGIN_SOURCES.get(str(job_source or "").strip().lower())
+    narrower = [as_override(profile_for(config, words_from))] if words_from not in {None, source} else []
+    return source, source_scope(config, source, scope, *narrower, override)
+
+
+def refused_under(
+    config: PilotConfig | None, action: Any, source: InvocationSource, scope: TaskScopeOverride | None
+) -> str:
+    """Why the gateway's rule (``ceiling_reason``) refuses ``action`` asked for directly under ``source`` narrowed by
+    ``scope``; "" when it does not. Nothing is recorded."""
+    from pilot.security.gateway import ceiling_reason
+
+    if config is not None and not config.gateway.enabled:
+        return ""
+    profile = resolve_effective_profile(profile_for(config, source), scope)
+    return ceiling_reason(action, source, profile, scope)
 
 
 def refusals(

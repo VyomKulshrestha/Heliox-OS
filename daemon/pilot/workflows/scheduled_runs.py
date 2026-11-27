@@ -60,6 +60,11 @@ class ScheduledRun:
     last_job_id: str = ""
     last_status: str = ""  # started | missed | skipped_still_running | failed_to_start
     created_at: float = 0.0
+    # Who made the schedule: the gateway source and scope of the request that created it. Every run is a MAKER job
+    # under them (pilot.security.source_scope.job_ceiling); a schedule stored without them runs under the narrowest
+    # source that could have made it.
+    created_source: str = ""
+    created_scope: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -210,6 +215,8 @@ class ScheduledRunner:
         daily_at: str = "",
         weekdays: list[int] | None = None,
         now: float | None = None,
+        created_source: str = "",
+        created_scope: dict[str, Any] | None = None,
     ) -> ScheduledRun:
         name, goal, actions, every_minutes, daily_at, days = validate_schedule(
             name=name,
@@ -229,6 +236,8 @@ class ScheduledRunner:
             daily_at=daily_at,
             weekdays=days,
             created_at=now,
+            created_source=str(created_source or ""),
+            created_scope=dict(created_scope) if created_scope else None,
         )
         run.next_run_at = next_run_after(run, now)
         await self._store.save(run)

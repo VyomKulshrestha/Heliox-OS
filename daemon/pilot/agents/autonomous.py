@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
 import json
 import logging
 import re
@@ -29,6 +30,13 @@ from typing import TYPE_CHECKING, Any, Awaitable, Callable, Coroutine
 from pilot.actions import RECONCILE_NOT_RETRY_ACTIONS, ActionPlan, ActionType
 from pilot.security.gateway import InvocationSource, TaskScopeOverride
 from pilot.security.human_control import agent_initiated
+from pilot.security.source_scope import (
+    OBSERVING_ORIGINS,
+    PERSON_WORDS_ORIGINS,
+    JobOrigin,
+    narrower_origin,
+    origin_of,
+)
 
 if TYPE_CHECKING:
     from pilot.agents.decomposer import TaskDecomposer
@@ -85,6 +93,25 @@ _FOREGROUND_INPUT_ACTIONS = frozenset(
         ActionType.KEYBOARD_HOLD,
     }
 )
+
+
+# The job whose loop is running in this task: a job submitted from inside it inherits the narrower origin and scope.
+RUNNING_JOB: contextvars.ContextVar[AutonomousJob | None] = contextvars.ContextVar("heliox_running_job", default=None)
+
+
+def combined_overrides(first: TaskScopeOverride | None, second: TaskScopeOverride | None) -> TaskScopeOverride | None:
+    """An override no wider than either: the lower tier of each family, both deny lists, root only if both allow it."""
+    if first is None or second is None:
+        return first or second
+    tiers = dict(first.max_tier or {})
+    for family, ceiling in (second.max_tier or {}).items():
+        tiers[family] = min(int(tiers.get(family, ceiling)), int(ceiling))
+    roots = [value for value in (first.allow_root, second.allow_root) if value is not None]
+    return TaskScopeOverride(
+        max_tier=tiers or None,
+        deny_action_types=sorted(set(first.deny_action_types) | set(second.deny_action_types)),
+        allow_root=all(roots) if roots else None,
+    )
 
 
 def restrict_scope_to_actions(
@@ -238,6 +265,17 @@ class AutonomousJob:
     allowed_actions: list[str] | None = None
     # Dry run as it was when the job started: turning it off mid-job must not make the rest real.
     dry_run: bool = False
+    # Who started the job (pilot.security.source_scope.JobOrigin), recorded where it was born; its ceiling follows
+    # from it (job_ceiling). Nothing the job does changes it; a record without one is STRICT.
+    origin: str = "strict"
+    # For a MAKER job: the stored source and scope of whoever made the trigger, schedule or recording.
+    maker_source: str = ""
+    maker_scope: dict[str, Any] | None = None
+    # The words the person typed or said for this job (person-started origins only): they alone decide the local
+    # addresses its steps may reach, whatever the job reads later.
+    person_words: str = ""
+    # The sentence for a step refused because of the job's origin, when one was (the job's report says it).
+    refusal: str = ""
 
     @property
     def duration_seconds(self) -> float:
@@ -262,6 +300,7 @@ class AutonomousJob:
             "resumable": self.status == JobStatus.INTERRUPTED,
             "resumed_count": self.resumed_count,
             "allowed_actions": self.allowed_actions,
+            "origin": self.origin,
         }
 
     def to_record(self) -> dict[str, Any]:
@@ -283,6 +322,11 @@ class AutonomousJob:
             "resumed_count": self.resumed_count,
             "allowed_actions": self.allowed_actions,
             "dry_run": self.dry_run,
+            "origin": self.origin,
+            "maker_source": self.maker_source,
+            "maker_scope": self.maker_scope,
+            "person_words": _persistable_text(self.person_words),
+            "refusal": self.refusal,
         }
 
     @classmethod
@@ -311,6 +355,12 @@ class AutonomousJob:
             resumed_count=int(data.get("resumed_count", 0)),
             allowed_actions=[str(item) for item in allowed] if isinstance(allowed, list) else None,
             dry_run=bool(data.get("dry_run", False)),
+            # A record from before origins were kept, or one that names none, continues as STRICT.
+            origin=origin_of(data.get("origin")).value,
+            maker_source=str(data.get("maker_source") or ""),
+            maker_scope=data.get("maker_scope") if isinstance(data.get("maker_scope"), dict) else None,
+            person_words=str(data.get("person_words") or ""),
+            refusal=str(data.get("refusal") or ""),
         )
 
 
@@ -388,15 +438,34 @@ class AutonomousExecutor:
         scope_override: TaskScopeOverride | None = None,
         session_id: str = "default",
         allowed_actions: list[str] | None = None,
+        *,
+        origin: JobOrigin | str | None = None,
+        person_words: str | None = None,
+        maker_source: str = "",
+        maker_scope: dict[str, Any] | None = None,
     ) -> AutonomousJob:
         """Submit a new autonomous job. Returns immediately with a job handle.
 
         ``allowed_actions`` limits every plan of the job to those action types: the
         gateway denies the rest through the scope override, and the goal loop refuses
         them itself as well, so the limit holds even with the gateway switched off.
+
+        ``origin`` is who started the job (``JobOrigin``), named by the entry that creates it; none is STRICT. A job
+        submitted while another job's loop runs takes the narrower origin of the two and both scopes. ``person_words``
+        are the person's own words for a person-started job (the goal when not given); other origins keep none.
+        ``maker_source`` and ``maker_scope`` are a MAKER job's stored maker.
         """
         if self._stopping:
             raise RuntimeError("Autonomous executor is stopping")
+        job_origin = origin_of(origin)
+        parent = RUNNING_JOB.get()
+        if parent is not None:
+            parent_origin = origin_of(parent.origin)
+            if narrower_origin(parent_origin, job_origin) == parent_origin and parent_origin != job_origin:
+                job_origin = parent_origin
+                maker_source, maker_scope = parent.maker_source, parent.maker_scope
+            _source, parent_scope = self.job_ceiling(parent)
+            scope_override = combined_overrides(scope_override, parent_scope)
         if allowed_actions is not None:
             allowed_actions = sorted({ActionType(name).value for name in allowed_actions})
             scope_override = restrict_scope_to_actions(scope_override, allowed_actions)
@@ -407,6 +476,7 @@ class AutonomousExecutor:
         # runs: the address cannot be used without it.
         stopped = holds_url_credential(goal)
         goal = left_out(goal)
+        words = left_out(goal if person_words is None else person_words)
         job = AutonomousJob(
             goal=goal,
             source=source,
@@ -414,6 +484,10 @@ class AutonomousExecutor:
             session_id=session_id,
             allowed_actions=allowed_actions,
             dry_run=self._dry_run_now(),
+            origin=job_origin.value,
+            maker_source=maker_source if job_origin == JobOrigin.MAKER else "",
+            maker_scope=maker_scope if job_origin == JobOrigin.MAKER else None,
+            person_words=words if job_origin in PERSON_WORDS_ORIGINS else "",
         )
         if stopped:
             job.status = JobStatus.FAILED
@@ -461,14 +535,29 @@ class AutonomousExecutor:
             logger.debug("Could not list the folders named in the goal", exc_info=True)
             return ""
 
-    def job_scope(self, job: AutonomousJob, invocation_source: InvocationSource) -> TaskScopeOverride:
-        """The gateway scope every plan of ``job`` runs under: ``invocation_source``'s profile (autonomous for a
-        background job, voice or gesture for a workflow), narrowed by where the job came from and by its own override
-        (``pilot.security.source_scope.job_scope``). The orchestrator applies it to whichever specialist carries a step;
-        the executor applies it on top of ``invocation_source``."""
-        from pilot.security.source_scope import config_of, job_scope
+    def job_ceiling(self, job: AutonomousJob) -> tuple[InvocationSource, TaskScopeOverride]:
+        """The gateway source and scope every plan of ``job`` runs under, from its origin
+        (``pilot.security.source_scope.job_ceiling``): the orchestrator applies the scope to whichever specialist
+        carries a step; the executor applies it on top of the source."""
+        from pilot.security.source_scope import config_of, job_ceiling
 
-        return job_scope(config_of(self._executor), invocation_source, job.source, job.scope_override)
+        maker_scope = TaskScopeOverride.model_validate(job.maker_scope) if job.maker_scope else None
+        return job_ceiling(
+            config_of(self._executor),
+            origin_of(job.origin),
+            job_source=job.source,
+            maker_source=job.maker_source or None,
+            maker_scope=maker_scope,
+            override=job.scope_override,
+        )
+
+    def _origin_refusal(self, job: AutonomousJob, action: Any) -> str:
+        """The report's sentence for ``action`` refused under ``job``'s origin."""
+        from pilot.failure_sentences import job_origin_refusal
+        from pilot.security.source_scope import config_of, refused_under
+
+        typing_allows = not refused_under(config_of(self._executor), action, InvocationSource.INTERACTIVE, None)
+        return job_origin_refusal(origin_of(job.origin).value, action, typing_allows=typing_allows)
 
     def _dry_run_now(self) -> bool:
         config = getattr(self._executor, "_config", None)
@@ -623,11 +712,15 @@ class AutonomousExecutor:
 
             from pilot.intelligence.experience import experience_scope
 
-            with experience_scope(session_id=job.session_id, task_id=job.job_id), self._human_control_armed():
-                if multi_step:
-                    await self._execute_multi_step(job, decomposition)
-                else:
-                    await self._execute_single_step(job)
+            running = RUNNING_JOB.set(job)
+            try:
+                with experience_scope(session_id=job.session_id, task_id=job.job_id), self._human_control_armed():
+                    if multi_step:
+                        await self._execute_multi_step(job, decomposition)
+                    else:
+                        await self._execute_single_step(job)
+            finally:
+                RUNNING_JOB.reset(running)
 
             # Stage 3: Summarize results
             successes = sum(1 for s in job.steps if s.status == "success")
@@ -640,6 +733,8 @@ class AutonomousExecutor:
             else:
                 job.status = JobStatus.FAILED
                 job.result_summary = "All steps failed."
+            if job.refusal:
+                job.result_summary = job.refusal  # the one sentence: a step this job's origin may not run
 
         except asyncio.CancelledError:
             if self._stopping and job.status != JobStatus.CANCELLED:
@@ -759,26 +854,36 @@ class AutonomousExecutor:
         method exposes the same observe/act/verify loop to persisted voice and
         gesture workflows without duplicating its control logic.
         """
+        origin = {
+            InvocationSource.VOICE: JobOrigin.SPOKEN,
+            InvocationSource.GESTURE: JobOrigin.GESTURE,
+            InvocationSource.INTERACTIVE: JobOrigin.TYPED,
+        }.get(invocation_source, JobOrigin.STRICT)
         job = AutonomousJob(
             goal=goal,
             source=invocation_source.value,
             scope_override=scope_override,
             session_id=session_id,
+            origin=origin.value,
+            person_words=goal if origin in PERSON_WORDS_ORIGINS else "",
         )
         step = JobStep(index=0, title="Execute", description=goal, status="running")
         self._warm_reviewer()
         # Same takeover rule as background jobs: the person's physical input pauses the workflow.
-        with self._human_control_armed():
-            await self._execute_goal_loop(
-                job,
-                step,
-                goal,
-                invocation_source=invocation_source,
-                plan_id_prefix=plan_id_prefix,
-                on_round_complete=on_round_complete,
-                memory_task_id=memory_task_id,
-                guidance=guidance,
-            )
+        running = RUNNING_JOB.set(job)
+        try:
+            with self._human_control_armed():
+                await self._execute_goal_loop(
+                    job,
+                    step,
+                    goal,
+                    plan_id_prefix=plan_id_prefix,
+                    on_round_complete=on_round_complete,
+                    memory_task_id=memory_task_id,
+                    guidance=guidance,
+                )
+        finally:
+            RUNNING_JOB.reset(running)
         return step
 
     async def _execute_multi_step(self, job: AutonomousJob, decomposition: Any) -> None:
@@ -1093,7 +1198,7 @@ class AutonomousExecutor:
         step: JobStep,
         goal: str,
         *,
-        invocation_source: InvocationSource = InvocationSource.AUTONOMOUS,
+        invocation_source: InvocationSource | None = None,
         plan_id_prefix: str = "",
         on_round_complete: Callable[[str, ActionPlan, list[Any], Any, bool], Coroutine[Any, Any, None]] | None = None,
         memory_task_id: str | None = None,
@@ -1101,7 +1206,27 @@ class AutonomousExecutor:
         initial_progress: list[str] | None = None,
         guidance: list[str] | None = None,
     ) -> None:
-        """Observe, act, verify, and re-plan until a step's real goal is complete."""
+        """Observe, act, verify, and re-plan until a step's real goal is complete.
+
+        Every plan runs under the job's origin (``job_ceiling``); ``invocation_source``, when given, can only narrow
+        it further. A job no person started (``OBSERVING_ORIGINS``) never observes the screen here: it works only
+        from what its allowed steps return. A step its origin refuses is refused before any approval card, and the
+        job's report says so in one sentence."""
+        from pilot.security.gateway import POLICY_DENIALS, denied_by_policy
+        from pilot.security.source_scope import as_override, config_of, profile_for, refused_under
+
+        job_origin = origin_of(job.origin)
+        observes = job_origin in OBSERVING_ORIGINS
+
+        def ceiling() -> tuple[InvocationSource, TaskScopeOverride]:
+            source, scope = self.job_ceiling(job)
+            if invocation_source is not None and invocation_source != source:
+                scope = combined_overrides(
+                    scope, as_override(profile_for(config_of(self._executor), invocation_source))
+                )
+            return source, scope  # type: ignore[return-value]
+
+        person_words = job.person_words if job_origin in PERSON_WORDS_ORIGINS else ""
         progress: list[str] = list(initial_progress or [])
         guidance_seen = 0
         last_receipt = ""
@@ -1120,6 +1245,8 @@ class AutonomousExecutor:
                     for note in guidance[guidance_seen:]:
                         goal = f"{goal}\nThe person added while you worked: {note}"
                         progress.append(f"The person added: {note}")
+                        if job_origin in PERSON_WORDS_ORIGINS:
+                            person_words = f"{person_words}\n{note}".strip()  # the person's own words too
                     guidance_seen = len(guidance)
                 if not await self._wait_for_desktop_control(job, progress):
                     step.error = "The person kept control of the desktop; the task stopped waiting."
@@ -1130,12 +1257,23 @@ class AutonomousExecutor:
                 if vision_disabled and desktop_task:
                     step.error = "Screen vision was disabled during an interactive task."
                     break
-                if target_window and not await self._focus_target_window(target_window):
-                    progress.append(f"Could not re-focus target window {target_window!r}; re-observing the desktop.")
-                screen_ctx, fresh_evidence, fresh_content, completion_evidence = await self._observe_screen_context(
-                    target_window,
-                    include_visible_text=interactive_task,
-                )
+                if not observes:
+                    # Nobody started this job: no screen description, no OCR, no accessibility tree, no window text.
+                    screen_ctx, fresh_evidence, fresh_content, completion_evidence = (
+                        "The screen is not observed for this job: work only from what its steps return.",
+                        "",
+                        "",
+                        "",
+                    )
+                else:
+                    if target_window and not await self._focus_target_window(target_window):
+                        progress.append(
+                            f"Could not re-focus target window {target_window!r}; re-observing the desktop."
+                        )
+                    screen_ctx, fresh_evidence, fresh_content, completion_evidence = await self._observe_screen_context(
+                        target_window,
+                        include_visible_text=interactive_task,
+                    )
                 directive = self._round_directive(goal, round_index, progress)
                 planner_kwargs: dict[str, Any] = {
                     "screen_context": f"{screen_ctx}\n\n{directive}",
@@ -1145,6 +1283,8 @@ class AutonomousExecutor:
                 }
                 if specialist_context:
                     planner_kwargs["specialist_context"] = specialist_context
+                # Only the person's own words for this job decide its local addresses, never what it read since.
+                planner_kwargs["person_words"] = person_words
                 # Read fresh each round, so later rounds see what earlier ones changed.
                 folder_context = await self._request_folder_context(job.goal)
                 if folder_context:
@@ -1227,11 +1367,24 @@ class AutonomousExecutor:
                     if plan_id_prefix
                     else f"autonomous-{job.job_id}:{step.index}:{round_index}"
                 )
+                # The job's origin bounds every path below, read again each round so a saved profile change holds.
+                round_source, scope = ceiling()
+                refused = [
+                    action
+                    for action in plan.actions
+                    if refused_under(config_of(self._executor), action, round_source, scope)
+                ]
+                if refused:
+                    # Refused because of who started the job, whatever anyone answers: no card, nothing runs.
+                    job.refusal = self._origin_refusal(job, refused[0])
+                    step.error = job.refusal
+                    progress.append(f"Round {round_index + 1}: {job.refusal}")
+                    break
                 review = None
                 if self._reviewer is not None:
                     try:
                         review = await self._reviewer.review_plan(
-                            job, plan, invocation_source, plan_id, untrusted_context="\n".join(output_chunks[-2:])
+                            job, plan, round_source, plan_id, untrusted_context="\n".join(output_chunks[-2:])
                         )
                     except Exception:
                         logger.warning("Plan review failed; deterministic approval rules still apply", exc_info=True)
@@ -1264,8 +1417,6 @@ class AutonomousExecutor:
                     step.error = failure
                     break
                 on_call_start, on_call_complete = self._tool_call_reporter(job, step, round_index)
-                # The job's own source bounds every path below, read again each round so a saved profile change holds.
-                scope = self.job_scope(job, invocation_source)
                 with agent_initiated():
                     if job.dry_run:
                         # Simulate through the executor: the orchestrator's specialists would read
@@ -1275,7 +1426,7 @@ class AutonomousExecutor:
                             on_action_start=on_call_start,
                             on_action_complete=on_call_complete,
                             plan_id=plan_id,
-                            invocation_source=invocation_source,
+                            invocation_source=round_source,
                             scope_override=scope,
                             user_confirmed=user_confirmed,
                             dry_run=True,
@@ -1289,7 +1440,7 @@ class AutonomousExecutor:
                             plan_id=plan_id,
                             scope_override=scope,
                             user_confirmed=user_confirmed,
-                            source=invocation_source,
+                            source=round_source,
                         )
                     else:
                         results = await self._executor.execute(
@@ -1297,7 +1448,7 @@ class AutonomousExecutor:
                             on_action_start=on_call_start,
                             on_action_complete=on_call_complete,
                             plan_id=plan_id,
-                            invocation_source=invocation_source,
+                            invocation_source=round_source,
                             scope_override=scope,
                             user_confirmed=user_confirmed,
                         )
@@ -1351,9 +1502,13 @@ class AutonomousExecutor:
                 failure = "; ".join(errors) or verification_details or "verification failed"
                 progress.append(f"Round {round_index + 1} failed verification: {failure}")
                 step.error = failure
-                from pilot.security.gateway import denied_by_policy
-
                 if denied_by_policy(results):
+                    refused_step = next(
+                        (r.action for r in results if not r.success and r.skip_reason in POLICY_DENIALS), None
+                    )
+                    if refused_step is not None:
+                        job.refusal = self._origin_refusal(job, refused_step)
+                        step.error = job.refusal
                     break  # Heliox's own rules refused a step: another round would only be refused again
                 if settle_instead_of_retrying(results, list(getattr(verification, "failed_actions", []))):
                     # The person settles it; another round could add a second event or type into another window.

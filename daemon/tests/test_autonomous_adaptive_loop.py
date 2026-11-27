@@ -27,6 +27,7 @@ from pilot.agents.autonomous import (
 )
 from pilot.agents.decomposer import Subtask, SubtaskStatus, TaskDecomposer, TaskDecomposition
 from pilot.agents.multi_agent import MultiAgentRouter
+from pilot.security.gateway import InvocationSource
 
 
 def _autonomous(*, plans, results, verifications, screen_vision=None, memory=None) -> AutonomousExecutor:
@@ -132,6 +133,7 @@ async def test_failed_dependency_skips_downstream_subtask() -> None:
 
     autonomous._execute_goal_loop = AsyncMock(side_effect=execute_step)
     job = AutonomousJob(
+        origin="typed",  # the person asked for this desktop task at the window
         goal=decomposition.goal,
         total_steps=2,
         steps=[
@@ -174,6 +176,7 @@ async def test_verified_dependency_output_reaches_downstream_agent() -> None:
 
     autonomous._execute_goal_loop = AsyncMock(side_effect=execute_step)
     job = AutonomousJob(
+        origin="typed",  # the person asked for this desktop task at the window
         goal=decomposition.goal,
         total_steps=2,
         steps=[
@@ -216,6 +219,7 @@ async def test_decomposer_assignment_reaches_autonomous_planner_context() -> Non
 
     autonomous._execute_goal_loop = AsyncMock(side_effect=execute_step)
     job = AutonomousJob(
+        origin="typed",  # the person asked for this desktop task at the window
         goal=decomposition.goal,
         total_steps=1,
         steps=[JobStep(index=0, title="Find", description="Find the source")],
@@ -256,6 +260,7 @@ async def test_desktop_goal_reobserves_after_open_and_requires_completion_eviden
 
     step = await autonomous.execute_goal(
         "Open Hermes",
+        invocation_source=InvocationSource.VOICE,
         on_round_complete=on_round_complete,
         memory_task_id="workflow-1",
     )
@@ -309,7 +314,9 @@ async def test_prior_action_success_cannot_substitute_for_fresh_completion_evide
         verifications=[VerificationResult(passed=True, details=["application opened"])],
         screen_vision=screen,
     )
-    job = AutonomousJob(goal="Open Hermes", steps=[JobStep(index=0, title="Execute", description="Open")])
+    job = AutonomousJob(
+        origin="typed", goal="Open Hermes", steps=[JobStep(index=0, title="Execute", description="Open")]
+    )
 
     await autonomous._execute_single_step(job)
 
@@ -335,7 +342,7 @@ async def test_disabled_screen_vision_is_not_restarted_by_autonomous_task():
         verifications=[],
         screen_vision=screen,
     )
-    job = AutonomousJob(goal="Open Hermes", steps=[JobStep(index=0, title="Execute", description="")])
+    job = AutonomousJob(origin="typed", goal="Open Hermes", steps=[JobStep(index=0, title="Execute", description="")])
 
     await autonomous._execute_single_step(job)
 
@@ -353,7 +360,7 @@ async def test_disabled_screen_vision_blocks_desktop_actions():
         verifications=[],
         screen_vision=screen,
     )
-    job = AutonomousJob(goal="Open Hermes", steps=[JobStep(index=0, title="Execute", description="")])
+    job = AutonomousJob(origin="typed", goal="Open Hermes", steps=[JobStep(index=0, title="Execute", description="")])
 
     await autonomous._execute_single_step(job)
 
@@ -388,6 +395,7 @@ async def test_stale_screen_text_cannot_satisfy_exact_goal_when_target_text_is_f
     )
     autonomous._read_target_window_text = AsyncMock(return_value="unrelated text")
     job = AutonomousJob(
+        origin="typed",  # the person asked for this desktop task at the window
         goal="Open Hermes and type exactly SECRET in Hermes",
         steps=[JobStep(index=0, title="Execute", description="Open and type")],
     )
@@ -411,7 +419,9 @@ async def test_action_success_without_goal_completion_is_not_reported_as_done():
         results=[[opened]],
         verifications=[VerificationResult(passed=True, details=["application opened"])],
     )
-    job = AutonomousJob(goal="Complete a task in Hermes", steps=[JobStep(index=0, title="Execute", description="")])
+    job = AutonomousJob(
+        origin="typed", goal="Complete a task in Hermes", steps=[JobStep(index=0, title="Execute", description="")]
+    )
 
     await autonomous._execute_single_step(job)
 
@@ -463,6 +473,7 @@ async def test_exact_text_completion_rejects_case_mismatch_and_replans():
     )
     autonomous._read_target_window_text = AsyncMock(return_value="HELIOX AUTONOMY LIVE TEST")
     job = AutonomousJob(
+        origin="typed",  # the person asked for this desktop task at the window
         goal=("Open Notepad and type exactly HELIOX AUTONOMY LIVE TEST into the blank document. Do not save it."),
         steps=[JobStep(index=0, title="Execute", description="")],
     )
@@ -503,6 +514,7 @@ async def test_window_title_cannot_prove_exact_text_was_typed():
         screen_vision=screen,
     )
     job = AutonomousJob(
+        origin="typed",  # the person asked for this desktop task at the window
         goal="Open Hermes and type exactly SECRET in Hermes",
         steps=[JobStep(index=0, title="Execute", description="Open and type")],
     )
@@ -551,6 +563,7 @@ async def test_fresh_screen_can_verify_goal_was_already_complete():
         screen_vision=screen,
     )
     job = AutonomousJob(
+        origin="typed",  # the person asked for this desktop task at the window
         goal="Complete record in Hermes",
         steps=[JobStep(index=0, title="Execute", description="Complete record")],
     )
@@ -575,7 +588,9 @@ async def test_non_desktop_action_completes_after_postcondition_verification():
         results=[[result]],
         verifications=[VerificationResult(passed=True, details=["verified"])],
     )
-    job = AutonomousJob(goal="Show system info", steps=[JobStep(index=0, title="Execute", description="")])
+    job = AutonomousJob(
+        origin="typed", goal="Show system info", steps=[JobStep(index=0, title="Execute", description="")]
+    )
 
     await autonomous._execute_single_step(job)
 
@@ -596,7 +611,9 @@ async def test_autonomous_plan_routes_through_specialist_orchestrator_when_avail
     )
     orchestrator = SimpleNamespace(execute_plan=AsyncMock(return_value=[result]))
     autonomous.set_orchestrator(orchestrator)
-    job = AutonomousJob(goal="Show system info", steps=[JobStep(index=0, title="Execute", description="")])
+    job = AutonomousJob(
+        origin="typed", goal="Show system info", steps=[JobStep(index=0, title="Execute", description="")]
+    )
 
     await autonomous._execute_single_step(job)
 
@@ -615,7 +632,7 @@ async def test_elevated_autonomous_plan_fails_closed_without_approval_handler():
     )
     plan = ActionPlan(actions=[action], explanation="Run a command")
     autonomous = _autonomous(plans=[plan], results=[], verifications=[])
-    job = AutonomousJob(goal="Run whoami", steps=[JobStep(index=0, title="Execute", description="")])
+    job = AutonomousJob(origin="typed", goal="Run whoami", steps=[JobStep(index=0, title="Execute", description="")])
 
     await autonomous._execute_single_step(job)
 
@@ -640,7 +657,7 @@ async def test_elevated_autonomous_plan_executes_only_after_explicit_approval():
     )
     approval = AsyncMock(return_value=True)
     autonomous.set_approval_handler(approval)
-    job = AutonomousJob(goal="Run whoami", steps=[JobStep(index=0, title="Execute", description="")])
+    job = AutonomousJob(origin="typed", goal="Run whoami", steps=[JobStep(index=0, title="Execute", description="")])
 
     await autonomous._execute_single_step(job)
 
@@ -686,7 +703,7 @@ async def test_failed_verification_is_fed_into_next_adaptive_round():
         ],
         screen_vision=screen,
     )
-    job = AutonomousJob(goal="Complete task", steps=[JobStep(index=0, title="Execute", description="")])
+    job = AutonomousJob(origin="typed", goal="Complete task", steps=[JobStep(index=0, title="Execute", description="")])
 
     await autonomous._execute_single_step(job)
 
@@ -707,7 +724,7 @@ async def test_repeated_identical_plan_stops_instead_of_looping_forever():
             VerificationResult(passed=True, details=["opened"]),
         ],
     )
-    job = AutonomousJob(goal="Complete task", steps=[JobStep(index=0, title="Execute", description="")])
+    job = AutonomousJob(origin="typed", goal="Complete task", steps=[JobStep(index=0, title="Execute", description="")])
 
     await autonomous._execute_single_step(job)
 
@@ -752,7 +769,9 @@ async def test_an_autonomous_step_runs_one_round_when_its_event_must_be_reconcil
     autonomous.set_approval_handler(AsyncMock(return_value=True))
     autonomous._focus_target_window = AsyncMock(return_value=True)
     autonomous._read_target_window_text = AsyncMock(return_value="")
-    job = AutonomousJob(goal="Add the standup", steps=[JobStep(index=0, title="Execute", description="")])
+    job = AutonomousJob(
+        origin="typed", goal="Add the standup", steps=[JobStep(index=0, title="Execute", description="")]
+    )
 
     await autonomous._execute_single_step(job)
 

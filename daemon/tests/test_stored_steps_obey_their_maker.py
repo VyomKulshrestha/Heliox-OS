@@ -304,7 +304,15 @@ async def test_a_trigger_stored_as_words_fires_as_a_job_no_wider_than_its_maker(
     server = _server(_Recorder())
     await server._dispatch_reactive_trigger(made)
     kwargs = server._autonomous.submit.await_args.kwargs
-    assert kwargs["scope_override"].model_dump(mode="json") == voice.model_dump(mode="json")
+    assert (kwargs["origin"], kwargs["maker_source"]) == ("maker", "voice")
+    assert kwargs["maker_scope"] == voice.model_dump(mode="json")
+    from pilot.security.gateway import TaskScopeOverride
+    from pilot.security.source_scope import JobOrigin, job_ceiling
+
+    source, scope = job_ceiling(
+        None, JobOrigin.MAKER, maker_source="voice", maker_scope=TaskScopeOverride.model_validate(kwargs["maker_scope"])
+    )
+    assert source == InvocationSource.VOICE and scope.model_dump(mode="json") == voice.model_dump(mode="json")
 
 
 # ── A resumed plan ───────────────────────────────────────────────────

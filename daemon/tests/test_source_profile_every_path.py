@@ -230,7 +230,8 @@ async def test_a_background_job_runs_under_the_autonomous_profile_on_every_path(
     step = await _run_job(autonomous, job, InvocationSource.AUTONOMOUS)
 
     assert executor.ran == [] and step.status == "failed"
-    assert executor.refused == len(executor.calls) > 0  # every attempt reached the gateway and was refused
+    # Refused before any card or run (the job's own ceiling), or by the gateway when it got there.
+    assert executor.refused == len(executor.calls) and step.error
     assert all(source != InvocationSource.INTERACTIVE for source, _ in executor.calls)
 
 
@@ -263,7 +264,9 @@ async def test_a_jobs_own_override_narrows_it_on_every_path(orchestrator, path):
 
     step = await _run_job(autonomous, job, InvocationSource.AUTONOMOUS)
 
-    assert executor.ran == [] and step.status == "failed" and executor.refused == len(executor.calls) > 0
+    assert (
+        executor.ran == [] and step.status == "failed" and executor.refused == len(executor.calls) and bool(step.error)
+    )
 
 
 @pytest.mark.asyncio
@@ -284,7 +287,9 @@ async def test_a_job_from_a_narrower_source_runs_under_that_sources_profile_too(
 
     step = await _run_job(autonomous, job, InvocationSource.AUTONOMOUS)
 
-    assert executor.ran == [] and step.status == "failed" and executor.refused == len(executor.calls) > 0
+    assert (
+        executor.ran == [] and step.status == "failed" and executor.refused == len(executor.calls) and bool(step.error)
+    )
 
 
 @pytest.mark.asyncio
@@ -303,7 +308,7 @@ async def test_a_repair_round_runs_under_the_same_profile(orchestrator, path):
     step = await _run_job(autonomous, job, InvocationSource.AUTONOMOUS)
 
     assert executor.ran == ["step0"]  # round one ran; the repair's refused step did not
-    assert step.status == "failed" and executor.refused == len(executor.calls) - 1 > 0
+    assert step.status == "failed" and executor.refused == len(executor.calls) - 1 and bool(step.error)
 
 
 @pytest.mark.asyncio
@@ -318,7 +323,9 @@ async def test_a_voice_or_gesture_workflow_runs_under_its_profile_on_every_path(
 
     step = await autonomous.execute_goal("do it", invocation_source=source)
 
-    assert executor.ran == [] and step.status == "failed" and executor.refused == len(executor.calls) > 0
+    assert (
+        executor.ran == [] and step.status == "failed" and executor.refused == len(executor.calls) and bool(step.error)
+    )
     assert {called for called, _ in executor.calls} <= {source, InvocationSource.SYSTEM_AGENT}
 
 

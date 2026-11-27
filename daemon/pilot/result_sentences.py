@@ -1935,3 +1935,12 @@ def plan_said(results: Sequence[ActionResult], request: str = "") -> Said:
             spoken=for_ear(f"{answer.spoken} {outcome.spoken}") or answer.spoken,
         )
     return outcome
+
+
+def job_waits_sentence(goal: str) -> str:
+    """Said once when a job the person started reaches a step that needs their approval while no window is open."""
+    from pilot.reply_rules import for_screen
+
+    words = " ".join(str(goal or "").split())
+    what = f'"{for_screen(words[:80])}"' if words else "a task you started"
+    return f"{what[:1].upper() + what[1:]} is waiting for your approval. Open Heliox to answer it."

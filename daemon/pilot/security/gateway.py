@@ -52,6 +52,25 @@ if TYPE_CHECKING:
     from pilot.security.gateway_audit import AgentGatewayAuditStore
     from pilot.security.permissions import PermissionChecker
 
+# Input into whatever program is in front: typing, key presses, clicks and drags. A job no person started never sends
+# it (typing into a terminal is a command by another road); it runs in the background only as a trigger's stored step
+# the person approved (the "trigger_steps" source).
+DESKTOP_INPUT: tuple[str, ...] = tuple(
+    sorted(
+        kind.value
+        for kind in (
+            ActionType.KEYBOARD_TYPE,
+            ActionType.KEYBOARD_PRESS,
+            ActionType.KEYBOARD_HOTKEY,
+            ActionType.KEYBOARD_HOLD,
+            ActionType.MOUSE_CLICK,
+            ActionType.MOUSE_DOUBLE_CLICK,
+            ActionType.MOUSE_RIGHT_CLICK,
+            ActionType.MOUSE_DRAG,
+        )
+    )
+)
+
 # Sentinel action_index for a plan-level (not per-action) audit row, e.g. the
 # critic verdict, which evaluates the whole plan rather than one action.
 PLAN_LEVEL_AUDIT_INDEX = -1
@@ -229,14 +248,16 @@ DEFAULT_SOURCE_PROFILES: dict[str, SourceProfile] = {
             ActionFamily.SYSTEM_CONTROL.value: int(PermissionTier.USER_WRITE),
             ActionFamily.OTHER.value: int(PermissionTier.SYSTEM_MODIFY),
         },
-        # A background job plans from text Heliox read. It never reads the screen, the clipboard or the environment
-        # (pilot.security.run_rules.BACKGROUND_READS), never takes a picture of the screen, never runs a command or code
-        # nothing isolates and never leaves one for the system to run later (CODE_RUNNERS). Those run in the
-        # background only as a trigger's stored steps made by a request that may run them itself ("trigger_steps").
+        # A job no person started (pilot.security.source_scope.JobOrigin.STRICT) plans from text Heliox read. It never
+        # reads the screen, the clipboard or the environment (pilot.security.run_rules.BACKGROUND_READS), never takes a
+        # picture of the screen, never sends desktop input (DESKTOP_INPUT), never runs a command or code nothing
+        # isolates and never leaves one for the system to run later (CODE_RUNNERS). Those run in the background only as
+        # a trigger's stored steps made by a request that may run them itself ("trigger_steps").
         deny_action_types=sorted(
             {"browser_execute_js", "power_shutdown", "power_restart", "registry_write", "screenshot"}
             | set(BACKGROUND_DENIED_READS)
             | set(BACKGROUND_DENIED_RUNS)
+            | set(DESKTOP_INPUT)
         ),
         allow_root=False,
     ),
@@ -335,11 +356,12 @@ DEFAULT_SOURCE_PROFILES: dict[str, SourceProfile] = {
             ActionFamily.SYSTEM_CONTROL.value: int(PermissionTier.DESTRUCTIVE),
             ActionFamily.OTHER.value: int(PermissionTier.SYSTEM_MODIFY),
         },
-        # A health alert is a background job: the same reads and runs are refused as for "autonomous".
+        # A health alert is a background job: the same reads, runs and desktop input are refused as for "autonomous".
         deny_action_types=sorted(
             {"power_shutdown", "power_restart", "power_logout", "registry_write", "browser_execute_js"}
             | set(BACKGROUND_DENIED_READS)
             | set(BACKGROUND_DENIED_RUNS)
+            | set(DESKTOP_INPUT)
         ),
         allow_root=False,
     ),
@@ -534,8 +556,8 @@ DEFAULT_SOURCE_PROFILES: dict[str, SourceProfile] = {
 # Denials fixed in code for the background sources, on top of whatever profile is saved for them: a settings file
 # written before these rules (every settings save writes each profile out) cannot leave them out.
 FIXED_DENIALS: dict[str, frozenset[str]] = {
-    "autonomous": frozenset(BACKGROUND_DENIED_READS) | frozenset(BACKGROUND_DENIED_RUNS),
-    "self_healing": frozenset(BACKGROUND_DENIED_READS) | frozenset(BACKGROUND_DENIED_RUNS),
+    "autonomous": frozenset(BACKGROUND_DENIED_READS) | frozenset(BACKGROUND_DENIED_RUNS) | frozenset(DESKTOP_INPUT),
+    "self_healing": frozenset(BACKGROUND_DENIED_READS) | frozenset(BACKGROUND_DENIED_RUNS) | frozenset(DESKTOP_INPUT),
 }
 
 

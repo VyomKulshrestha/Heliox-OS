@@ -225,7 +225,12 @@ class RecordedWorkflowStore:
         capture_manual: bool = False,
         manual_consent: bool = False,
         goal: str = "",
+        created_source: str = "",
+        created_scope: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
+        """``created_source`` and ``created_scope``: the gateway source and scope of the request that started the
+        recording. A replay is a MAKER job under them (pilot.security.source_scope.job_ceiling), limited to the action
+        types the recording holds (``recording_actions``)."""
         if consent is not True:
             raise ValueError("Explicit recording consent is required")
         if capture_manual and manual_consent is not True:
@@ -253,6 +258,8 @@ class RecordedWorkflowStore:
                 "omitted_actions": 0,
                 "overlap_warning": False,
                 "visual_gaps": 0,
+                "created_source": str(created_source or ""),
+                "created_scope": dict(created_scope) if created_scope else None,
             }
             self._manual_feature = None
             self._manual_event_generation = 0
@@ -768,6 +775,9 @@ class RecordedWorkflowStore:
                 str(index) for index, step in enumerate(record["steps"]) if step["action_type"] == "manual_text"
             ],
             "schedule": record.get("schedule"),
+            # A recording stored without its maker replays under the narrowest source that could have made it.
+            "created_source": str(record.get("created_source") or ""),
+            "created_scope": record.get("created_scope") if isinstance(record.get("created_scope"), dict) else None,
             "feedback_count": len(record.get("feedback", [])),
             "feedback_visual_sample_count": sum(
                 len(item.get("visual_samples", [])) for item in record.get("feedback", [])
@@ -993,6 +1003,17 @@ class RecordedWorkflowStore:
             if due:
                 self._write(records)
             return due
+
+
+def recording_actions(workflow: dict[str, Any]) -> list[str]:
+    """The action types a replay may use: those its recording holds (typed text is a keyboard_type step)."""
+    kinds = {
+        ActionType.KEYBOARD_TYPE.value if step.get("action_type") == "manual_text" else str(step.get("action_type"))
+        for step in workflow.get("steps", [])
+        if isinstance(step, dict)
+    }
+    known = {action.value for action in ActionType}
+    return sorted(kinds & known)
 
 
 def workflow_prompt(workflow: dict[str, Any], *, text_values: dict[str, str] | None = None) -> str:

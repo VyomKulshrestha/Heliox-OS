@@ -209,6 +209,9 @@ async def test_accept_handler_uses_guarded_autonomous_pipeline(tmp_path):
     server._autonomous.submit.assert_awaited_once_with(
         suggestion.action_command,
         source="proactive",
+        session_id=f"suggestion:{suggestion.suggestion_id}",
+        origin="suggestion",  # the typed ceiling and cards; the words are Heliox's, not the person's
+        person_words="",
     )
     assert result["status"] == "executing"
 

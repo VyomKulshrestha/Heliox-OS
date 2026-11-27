@@ -250,7 +250,7 @@ async def test_the_world_model_asks_for_approval_on_risky_autonomous_plans():
 
     gnomon = _FakeGnomon(GnomonVerdict(scores={"in_scope": 0.9}))
     reviewer = AutonomousReviewer(lambda: PilotConfig(), gnomon=gnomon, on_assessment=on_assessment)
-    job = AutonomousJob(job_id="j1", goal="email the report to everyone")
+    job = AutonomousJob(origin="typed", job_id="j1", goal="email the report to everyone")
 
     review = await reviewer.review_plan(job, EMAIL, InvocationSource.AUTONOMOUS, "plan-1")
 
@@ -264,7 +264,7 @@ async def test_the_world_model_asks_for_approval_on_risky_autonomous_plans():
 async def test_read_only_plans_skip_gnomon_and_gnomon_alone_can_escalate():
     gnomon = _FakeGnomon(GnomonVerdict(escalate=True, reasons=["Gnomon judged this may go beyond what you asked."]))
     reviewer = AutonomousReviewer(lambda: PilotConfig(), gnomon=gnomon)
-    job = AutonomousJob(job_id="j2", goal="tell me about my PC")
+    job = AutonomousJob(origin="typed", job_id="j2", goal="tell me about my PC")
 
     quiet = await reviewer.review_plan(job, READ_ONLY, InvocationSource.AUTONOMOUS, "p1")
     assert quiet.requires_approval is False and gnomon.calls == 0
@@ -287,7 +287,7 @@ async def test_the_loop_asks_for_approval_when_the_review_says_so_and_stops_on_d
     )
     approval = AsyncMock(return_value=False)
     autonomous.set_approval_handler(approval)
-    job = AutonomousJob(job_id="j3", goal="say hello")
+    job = AutonomousJob(origin="typed", job_id="j3", goal="say hello")
     step = JobStep(index=0, title="Execute", description=job.goal)
 
     await autonomous._execute_goal_loop(job, step, job.goal)
@@ -320,7 +320,7 @@ async def test_a_completion_claim_gnomon_rejects_sends_the_loop_back_to_work():
     autonomous._observe_screen_context = AsyncMock(
         return_value=("screen", "", "shopping.txt - Notepad", "shopping.txt - Notepad")
     )
-    job = AutonomousJob(job_id="j4", goal="Save the list as shopping.txt")
+    job = AutonomousJob(origin="typed", job_id="j4", goal="Save the list as shopping.txt")
     step = JobStep(index=0, title="Execute", description=job.goal)
 
     await autonomous._execute_goal_loop(job, step, job.goal)
@@ -354,7 +354,9 @@ async def test_spoken_guidance_reaches_the_next_round_without_restarting():
         decomposer=None,
     )
 
-    step = await autonomous.execute_goal("Write a shopping list in Notepad", guidance=guidance)
+    step = await autonomous.execute_goal(
+        "Write a shopping list in Notepad", guidance=guidance, invocation_source=InvocationSource.VOICE
+    )
 
     assert goals[1].endswith("The person added while you worked: also save it as shopping.txt")
     assert step.error == "Blocked: done testing"
@@ -371,6 +373,7 @@ async def test_autonomous_approval_carries_the_world_model_and_gnomon_reasons():
         gnomon={"model": "Gnomon", "escalate": True, "scores": {"severe_harm": 0.95}},
     )
     job = SimpleNamespace(job_id="job-review", source="scheduled")
+    server._clients.add(object())  # a window is open: the card goes to it
     task = asyncio.create_task(server._wait_for_autonomous_confirmation(job, TYPE_TEXT, "review-plan", review))
     await asyncio.sleep(0)
 

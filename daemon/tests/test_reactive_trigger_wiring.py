@@ -64,15 +64,15 @@ async def test_server_routes_trigger_through_guarded_autonomous_executor() -> No
 
     await server._dispatch_reactive_trigger(trigger)
 
-    from pilot.security.source_scope import legacy_scope
-
-    # A trigger that recorded no maker: its job runs no wider than the narrowest source that could have made it.
-    _legacy, scope = legacy_scope(server.config)
+    # A trigger that recorded no maker: its job is a MAKER job with none, which runs no wider than the narrowest source
+    # that could have made it (pilot.security.source_scope.job_ceiling).
     server._autonomous.submit.assert_awaited_once_with(
         "show system status",
         source="trigger",
         session_id="trigger:trigger-1",
-        scope_override=scope,
+        origin="maker",
+        maker_source="",
+        maker_scope=None,
     )
     server._broadcast_notification.assert_awaited_once_with(
         "trigger_dispatched",

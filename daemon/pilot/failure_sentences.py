@@ -566,3 +566,29 @@ def is_final(action: object, error: str, request: str = "", *, platform: str | N
         return True
     thing, _folder = _thing(action, error)
     return bool(thing) and thing != "it" and thing.casefold() in str(request or "").casefold()
+
+
+# A spoken request whose steps a typed one may run after its approval card (a voice cannot approve). The same sentence
+# answers a spoken or phone job refused a step that typing would allow.
+SPOKEN_REFUSAL = "I can't do that from a spoken request; type it and I'll ask you first."
+
+
+def job_origin_refusal(origin: str, action: object, *, typing_allows: bool) -> str:
+    """The one sentence a job's report gives for a step refused because of who started the job
+    (pilot.security.source_scope.JobOrigin): a job no person started reads harmless things only; a spoken or phone job
+    asked for something a typed request may do after its card; anything else plainly."""
+    kind = getattr(getattr(action, "action_type", None), "value", "") or "that step"
+    step = kind.replace("_", " ")
+    if origin == "strict":
+        return (
+            f"I didn't run the {step} step: you didn't start this job yourself, so it only reads harmless things. "
+            "Ask me directly and I'll do it with you."
+        )
+    if origin in {"spoken", "phone"} and typing_allows:
+        return SPOKEN_REFUSAL
+    if origin == "maker":
+        return (
+            f"I didn't run the {step} step: whoever set this up couldn't do that directly, so this job can't either. "
+            "Asking again won't change it."
+        )
+    return f"I didn't run the {step} step: my safety rules don't allow it for this job. Asking again won't change it."

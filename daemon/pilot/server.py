@@ -8479,6 +8479,9 @@ class PilotServer:
                 source="phone",
                 session_id="phone",
                 allowed_actions=list(PHONE_READ_ONLY_ACTIONS) if read_only else None,
+                # The person, from a paired phone: the voice ceilings, the read-only list on top for such requests.
+                origin="phone",
+                person_words=request.text,
             )
         except Exception as exc:
             request.status = "failed"
@@ -13203,12 +13206,15 @@ class PilotServer:
             )
             return
 
-        _source, scope = self._trigger_scope(trigger)
+        maker_scope = getattr(trigger, "created_scope", None)
         job = await self._autonomous.submit(
             trigger.action_command,
             source="trigger",
             session_id=f"trigger:{trigger.id}",
-            scope_override=scope,  # never wider than whoever made the trigger
+            # Whoever made the trigger: its stored source and scope (the narrowest one for a trigger stored without).
+            origin="maker",
+            maker_source=str(getattr(trigger, "created_source", "") or ""),
+            maker_scope=maker_scope if isinstance(maker_scope, dict) else None,
         )
         self.__dict__.setdefault("_trigger_jobs", {})[job.job_id] = trigger.id
         await self._broadcast_notification(
@@ -13465,6 +13471,7 @@ class PilotServer:
             source="neural",
             scope_override=scope_override,
             session_id=task.session_id,
+            origin="strict",  # the neural path: a job no typed or spoken request started
         )
         return job.to_dict()
 
@@ -13493,6 +13500,10 @@ class PilotServer:
             if escalated and review.summary()
             else "An autonomous task reached an action that requires explicit approval."
         )
+        if not self._clients:
+            # Nobody is at the keyboard: the card waits for the person (nothing is approved by its timeout), and the
+            # person is told once, as a waiting trigger fire is; a window that connects meanwhile shows it.
+            await self._job_waits_told_once(job)
 
         pending = PendingConfirmation(
             plan_id=plan_id, event=asyncio.Event(), plan=plan, announces_close=True, waiter_task=asyncio.current_task()
@@ -13504,8 +13515,8 @@ class PilotServer:
         for index in required:
             pin(plan.actions[index])  # a new or changed skill runs only with the code this card shows
         try:
-            await self._broadcast_notification(
-                "confirm_required",
+            await self._broadcast_job_card(
+                plan_id,
                 {
                     "task_id": job.job_id,
                     "plan_id": plan_id,
@@ -13530,13 +13541,51 @@ class PilotServer:
         except BaseException:
             self._pending_confirms.pop(plan_id, None)
             raise
-        decision = await self._consume_confirmation(pending)
+        try:
+            decision = await self._consume_confirmation(pending)
+        finally:
+            self.__dict__.setdefault("_waiting_job_cards", {}).pop(plan_id, None)
         if decision.expired:
             logger.warning("Autonomous confirmation timed out for plan %s", plan_id)
             return False
 
         approved = decision.approved_indices if decision.approved_indices is not None else required
         return decision.confirmed and required.issubset(approved)
+
+    async def _broadcast_job_card(self, plan_id: str, payload: dict[str, Any]) -> None:
+        """Show a job's approval card, and keep it so a window that connects while it waits shows it too."""
+        self.__dict__.setdefault("_waiting_job_cards", {})[plan_id] = payload
+        await self._broadcast_notification("confirm_required", payload)
+
+    async def _job_waits_told_once(self, job: Any) -> None:
+        """Tell the person, once per job, that it waits for their approval (the watcher notice, shown and spoken)."""
+        told: set[str] = self.__dict__.setdefault("_jobs_told_waiting", set())
+        if job.job_id in told:
+            return
+        told.add(job.job_id)
+        from pilot.result_sentences import job_waits_sentence
+
+        sentence = job_waits_sentence(getattr(job, "goal", ""))
+        self._note_work_said(sentence)
+        await self._deliver_watch({"id": f"job-waits:{job.job_id}", "text": sentence, "kind": "job"})
+
+    def _show_waiting_job_cards(self) -> None:
+        """A window connected: the job cards still waiting are shown in it."""
+        cards: dict[str, dict[str, Any]] = self.__dict__.setdefault("_waiting_job_cards", {})
+        for plan_id in [plan_id for plan_id in cards if plan_id not in self._pending_confirms]:
+            cards.pop(plan_id, None)
+        for payload in list(cards.values()):
+            self._spawn_window_task(self._broadcast_notification("confirm_required", payload))
+
+    def _spawn_window_task(self, work: Any) -> None:
+        tasks: set[asyncio.Task[Any]] = self.__dict__.setdefault("_notice_tasks", set())
+        try:
+            task = asyncio.get_running_loop().create_task(work)
+        except RuntimeError:
+            work.close()
+            return
+        tasks.add(task)
+        task.add_done_callback(tasks.discard)
 
     async def _publish_autonomous_assessment(self, plan_id: str, payload: dict[str, Any]) -> None:
         """Record and broadcast the world-model (and Gnomon) view of an autonomous plan."""
@@ -14027,7 +14076,8 @@ class PilotServer:
 
     def _on_window_connected(self) -> None:
         """A window connected: what came due while nobody could see or hear it goes to it now (held reminders, and
-        today's brief if its time passed with no window open)."""
+        today's brief if its time passed with no window open), and a job's approval card still waiting."""
+        self._show_waiting_job_cards()
         tasks: set[asyncio.Task[Any]] = self.__dict__.setdefault("_notice_tasks", set())
 
         async def give() -> None:
@@ -19230,6 +19280,7 @@ def handle_tool(tool_name, params):
                 capture_visual=capture_visual,
                 capture_manual=capture_manual,
                 manual_consent=manual_consent,
+                **self._window_maker(),
             )
             if capture_manual:
                 from pilot.workflows.manual_workflow_hook import ManualWorkflowHook
@@ -19358,12 +19409,14 @@ def handle_tool(tool_name, params):
                         workflow_prompt(workflow, text_values=text_values),
                         source="recorded_workflow",
                         session_id=f"recorded:{workflow['id']}",
+                        **self._replay_origin(workflow),
                     )
             else:
                 job = await submit(
                     workflow_prompt(workflow, text_values=text_values),
                     source="recorded_workflow",
                     session_id=f"recorded:{workflow['id']}",
+                    **self._replay_origin(workflow),
                 )
             self._remember_recorded_workflow_job(job.job_id, workflow["id"])
             return {"status": "submitted", "job": job.to_dict()}
@@ -19428,6 +19481,7 @@ def handle_tool(tool_name, params):
                                 workflow_prompt(workflow),
                                 source="recorded_workflow_schedule",
                                 session_id=f"recorded:{workflow['id']}",
+                                **self._replay_origin(workflow),
                             )
                             self._remember_recorded_workflow_job(job.job_id, workflow["id"])
                             await self._broadcast_notification(
@@ -19479,13 +19533,35 @@ def handle_tool(tool_name, params):
             except ValidationError as e:
                 return {"error": f"Invalid scope_override: {e}"}
 
+        from pilot.security.source_scope import requested_origin
+
         job = await self._autonomous.submit(
             goal,
             source=source,
             scope_override=scope_override,
             session_id=str(params.get("session_id") or source or "default"),
+            # The window (only it may call this): the person typing, unless the source it names is narrower.
+            origin=requested_origin(source),
+            person_words=goal,
         )
         return {"status": "submitted", "job": job.to_dict()}
+
+    def _window_maker(self) -> dict[str, Any]:
+        """The maker a schedule or recording made at the window keeps: the typed source and its scope."""
+        source, scope = self._execution_scope_for_source("text")
+        return {"created_source": source.value, "created_scope": scope.model_dump(mode="json")}
+
+    @staticmethod
+    def _replay_origin(workflow: dict[str, Any]) -> dict[str, Any]:
+        """A recording's replay: a MAKER job under whoever made the recording, limited to what the recording holds."""
+        from pilot.workflows.recorded_workflows import recording_actions
+
+        return {
+            "origin": "maker",
+            "maker_source": str(workflow.get("created_source") or ""),
+            "maker_scope": workflow.get("created_scope") or None,
+            "allowed_actions": recording_actions(workflow),
+        }
 
     async def _handle_autonomous_cancel(self, params: dict, ws: ServerConnection) -> dict:
         """Cancel a running autonomous job.
@@ -19529,6 +19605,10 @@ def handle_tool(tool_name, params):
             source="scheduled",
             session_id=f"scheduled:{run.run_id}",
             allowed_actions=run.allowed_actions,
+            # Whoever made the schedule, further limited to its approved list.
+            origin="maker",
+            maker_source=str(getattr(run, "created_source", "") or ""),
+            maker_scope=getattr(run, "created_scope", None) or None,
         )
         await self._broadcast_notification(
             "scheduled_run_dispatched", {"run_id": run.run_id, "name": run.name, "job_id": job.job_id}
@@ -19571,6 +19651,7 @@ def handle_tool(tool_name, params):
                 every_minutes=every_minutes,
                 daily_at=params.get("daily_at", ""),
                 weekdays=weekdays,
+                **self._window_maker(),
             )
         except ValueError as error:
             return {"status": "error", "message": str(error)}
@@ -20281,7 +20362,15 @@ def handle_tool(tool_name, params):
         if not action_command:
             return {"error": f"Suggestion not found: {suggestion_id}"}
 
-        job = await self._autonomous.submit(action_command, source="proactive")
+        # The person accepted it at the window: a typed request's ceiling and cards, but the words are Heliox's own,
+        # so none of them count as the person's (no local address follows from them), in a session of its own.
+        job = await self._autonomous.submit(
+            action_command,
+            source="proactive",
+            session_id=f"suggestion:{suggestion_id}",
+            origin="suggestion",
+            person_words="",
+        )
         return {"status": "executing", "action": action_command, "job": job.to_dict()}
 
     async def _handle_proactive_dismiss(self, params: dict, ws: ServerConnection) -> dict:
