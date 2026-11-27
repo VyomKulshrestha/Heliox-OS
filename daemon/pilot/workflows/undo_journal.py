@@ -450,8 +450,18 @@ class UndoJournal:
         persistent = bool(getattr(action.parameters, "persistent", False))
         journal = self._load(task_key)
         seq = self._take_seq(journal)
-        entry: dict[str, Any] = {"seq": seq, "type": action.action_type.value, "name": name, "copy_bytes": 0}
-        previous: dict[str, Any] = {"process": os.environ.get(name)}
+        from pilot.security.child_env import overlay_get, overlay_key
+
+        # A step's variable lives in its session's overlay (pilot.security.child_env), never in Heliox's environment.
+        overlay = overlay_key()
+        entry: dict[str, Any] = {
+            "seq": seq,
+            "type": action.action_type.value,
+            "name": name,
+            "copy_bytes": 0,
+            "overlay": overlay,
+        }
+        previous: dict[str, Any] = {"process": overlay_get(name, overlay)}
         if persistent and _uses_registry():
             entry["registry"] = True
             previous["registry"] = _registry_env_get(name)
@@ -530,7 +540,9 @@ class UndoJournal:
         elif action.action_type == ActionType.ENV_SET:
             name = entry["name"]
             entry["target"] = name
-            entry["post_process"] = _hash_optional(os.environ.get(name))
+            from pilot.security.child_env import overlay_get
+
+            entry["post_process"] = _hash_optional(overlay_get(name, entry.get("overlay")))
             if entry.get("registry"):
                 current = _registry_env_get(name)
                 entry["post_registry"] = _hash_optional(current[0] if current else None)
@@ -633,7 +645,10 @@ class UndoJournal:
         if previous is None:
             return "unavailable", f"The earlier value of {name} is only kept until Heliox restarts.", {}
         process_key, registry_key = f"env:{name}", f"envreg:{name}"
-        process_now = virtual[process_key] if process_key in virtual else _hash_optional(os.environ.get(name))
+        from pilot.security.child_env import overlay_get
+
+        here = _hash_optional(overlay_get(name, entry.get("overlay")))
+        process_now = virtual.get(process_key, here)
         if process_now != entry.get("post_process"):
             return "conflict", f"{name} changed after Heliox set it, so it is left as it is.", {}
         effects: dict[str, Any] = {process_key: _hash_optional(previous["process"])}
@@ -791,10 +806,9 @@ class UndoJournal:
                 profile.unlink(missing_ok=True)
             else:
                 self._restore(self._blob(task_key, entry["seq"]), profile)
-        if previous["process"] is None:
-            os.environ.pop(name, None)
-        else:
-            os.environ[name] = previous["process"]
+        from pilot.security.child_env import overlay_set
+
+        overlay_set(name, previous["process"], entry.get("overlay"))
         self._env_previous.pop((task_key, entry["seq"]), None)
 
     @staticmethod

@@ -25,10 +25,23 @@ def _validate_env_name(name: str) -> None:
         )
 
 
+def _visible() -> dict[str, str]:
+    """The environment a command of this session or task gets (pilot.security.child_env): the person's own
+    variables and the ones this session set, with secrets and Heliox's own variables left out."""
+    from pilot.security.child_env import child_environment
+
+    return child_environment()
+
+
 async def env_get(name: str) -> str:
-    """Get an environment variable value."""
+    """Get an environment variable value, as a command this session runs would see it."""
     _validate_env_name(name)
-    value = os.environ.get(name)
+    from pilot.security.child_env import leaves_out, overlay_get
+
+    if leaves_out(name) and overlay_get(name) is None:
+        return f"Environment variable '{name}' is not shown: it holds a secret or belongs to Heliox itself"
+    visible = _visible()
+    value = next((v for k, v in visible.items() if k == name or (os.name == "nt" and k.upper() == name.upper())), None)
     if value is None:
         return f"Environment variable '{name}' is not set"
     return f"{name}={value}"
@@ -41,11 +54,11 @@ async def env_set(name: str, value: str, persistent: bool = False) -> str:
     """
     _validate_env_name(name)
 
-    # Set for this process; the commands this task starts later get it, no other task's do (pilot.security.child_env).
-    os.environ[name] = value
-    from pilot.security.child_env import note_set
+    # For the commands this session (or task) starts from now on; never in Heliox's own environment
+    # (pilot.security.child_env).
+    from pilot.security.child_env import overlay_set
 
-    note_set(name, value)
+    overlay_set(name, value)
 
     if persistent:
         if CURRENT_PLATFORM == Platform.WINDOWS:
@@ -144,7 +157,7 @@ async def _append_env_to_profile(profile_path: str, name: str, value: str) -> No
 async def env_list(filter_prefix: str | None = None) -> str:
     """List environment variables, optionally filtered by prefix."""
     entries: list[str] = []
-    for k, v in sorted(os.environ.items()):
+    for k, v in sorted(_visible().items()):
         if filter_prefix and not k.upper().startswith(filter_prefix.upper()):
             continue
         # Truncate long values for readability, and say by how much

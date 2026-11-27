@@ -284,19 +284,19 @@ def test_the_step_environment_keeps_the_persons_variables_and_drops_heliox_own_a
         "HELIOX_TEST_ROOT": "/tmp/root",
         "EDITOR": "vim",
     }
-    now = {**startup, "HF_HUB_OFFLINE": "1", "EDITOR": "nano", "OTHER_TASKS_VAR": "1", "MINE": "2", "MY_TOKEN": "z"}
+    now = {**startup, "HF_HUB_OFFLINE": "1", "EDITOR": "nano"}  # Heliox's own later changes
     from pilot.security import child_env
 
-    child_env._SET_BY_TASK.clear()
-    child_env.note_set("OTHER_TASKS_VAR", "1", task="task-b")
-    child_env.note_set("MINE", "2", task="task-a")
-    child_env.note_set("MY_TOKEN", "z", task="task-a")
+    child_env._OVERLAYS.clear()
+    child_env.overlay_set("OTHER_TASKS_VAR", "1", "interactive:task-b")
+    child_env.overlay_set("MINE", "2", "interactive:task-a")
+    child_env.overlay_set("MY_TOKEN", "z", "interactive:task-a")
     try:
-        env = child_environment(now, startup=startup, task="task-a")
+        env = child_environment(now, startup=startup, task="interactive:task-a")
     finally:
-        child_env._SET_BY_TASK.clear()
+        child_env._OVERLAYS.clear()
     assert {"PATH", "HOME", "LANG", "HTTPS_PROXY", "SSH_AUTH_SOCK", "JAVA_HOME", "MINE", "MY_TOKEN"} <= set(env)
-    assert env["EDITOR"] == "vim"  # changed since start by someone else: the person's own value
+    assert env["EDITOR"] == "vim"  # changed since start by Heliox: the person's own value
     for gone in ("OPENAI_API_KEY", "GITHUB_TOKEN", "HELIOX_TEST_ROOT", "HF_HUB_OFFLINE", "OTHER_TASKS_VAR"):
         assert gone not in env
 
@@ -412,3 +412,122 @@ def test_every_call_that_opens_a_terminal_session_names_its_task_and_source() ->
                 names = {k.arg for k in node.keywords}
                 calls.append((path.name, {"task", "source"} <= names))
     assert calls and all(ok for _, ok in calls), calls
+
+
+# ── 5. Heliox's own environment ──
+
+# Start-up and Heliox's own code that writes the daemon's environment, with the reason. No step's code is here.
+OWN_ENVIRONMENT_WRITES = {
+    "pilot/real_folders.py::use_scratch_folders": "a scratch run or the test suite names its test root at start",
+    "pilot/system/gpu_paths.py::prepare_gpu_libraries": "the graphics libraries of Heliox's own model runtime",
+    "pilot/system/http_client.py::_scoped_proxy_env": "the configured proxy while a client is built, then put back",
+    "pilot/system/kokoro_tts.py::use_cached_weights_offline": "Heliox's own speech model loads offline",
+    "pilot/system/kokoro_tts.py::_allow_fetching_missing_voice": "Heliox's own speech model may fetch a voice",
+    "pilot/system/run_record.py::RunRecord.__init__": "reads and removes the previous run's exit at start",
+    "pilot/system/voice.py::_ContinuousRecorder._open_capture": "Heliox's own microphone input on Linux",
+}
+_ENV_WRITERS = {"pop", "update", "setdefault", "clear", "__setitem__", "__delitem__", "popitem"}
+
+
+def _is_environ(node: ast.AST) -> bool:
+    return isinstance(node, ast.Attribute) and node.attr == "environ" and getattr(node.value, "id", "") == "os"
+
+
+def _environment_writes() -> list[str]:
+    found: list[str] = []
+    for path in sorted(PILOT.rglob("*.py")):
+        rel = path.relative_to(PILOT.parent).as_posix()
+
+        def walk(node: ast.AST, names: list[str], rel: str = rel) -> None:
+            for child in ast.iter_child_nodes(node):
+                if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    walk(child, [*names, child.name])
+                    continue
+                hit = False
+                if isinstance(child, (ast.Assign, ast.AugAssign, ast.Delete)):
+                    targets = child.targets if isinstance(child, (ast.Assign, ast.Delete)) else [child.target]
+                    hit = any(isinstance(t, ast.Subscript) and _is_environ(t.value) for t in targets)
+                if isinstance(child, ast.Call):
+                    func = child.func
+                    if isinstance(func, ast.Attribute) and func.attr in _ENV_WRITERS and _is_environ(func.value):
+                        hit = True
+                    if isinstance(func, ast.Attribute) and func.attr in {"putenv", "unsetenv"}:
+                        hit = getattr(func.value, "id", "") == "os"
+                if hit:
+                    found.append(f"{rel}::{'.'.join(names) or '<module>'}")
+                walk(child, names)
+
+        walk(ast.parse(path.read_text(encoding="utf-8")), [])
+    return found
+
+
+def test_no_step_writes_the_daemons_own_environment() -> None:
+    writes = set(_environment_writes())
+    assert writes - set(OWN_ENVIRONMENT_WRITES) == set(), "a step's variables go in its overlay (child_env)"
+    assert set(OWN_ENVIRONMENT_WRITES) - writes == set()
+
+
+def _child_has(name: str, value: str) -> bool:
+    from pilot.security.child_env import child_environment
+
+    return child_environment().get(name) == value
+
+
+@pytest.mark.asyncio
+async def test_env_set_lives_in_the_overlay_and_reaches_only_its_own_sessions_processes() -> None:
+    import os
+
+    from pilot.intelligence.experience import experience_scope
+    from pilot.security import child_env
+    from pilot.system import environment
+
+    child_env._OVERLAYS.clear()
+    try:
+        with experience_scope(session_id="chat-1", task_id="t1"):
+            said = await environment.env_set("MY_SETTING", "on")
+            assert "(session only)" in said
+            assert _child_has("MY_SETTING", "on")
+            assert (await environment.env_get("MY_SETTING")) == "MY_SETTING=on"
+        assert "MY_SETTING" not in os.environ
+        with experience_scope(session_id="chat-2", task_id="t2"):
+            assert not _child_has("MY_SETTING", "on")
+    finally:
+        child_env._OVERLAYS.clear()
+
+
+@pytest.mark.asyncio
+async def test_env_get_and_env_list_leave_out_secrets_and_heliox_own(monkeypatch) -> None:
+    from pilot.system import environment
+
+    seen = {"HOME": "/home/p", "OPENAI_API_KEY": "sk-x", "HELIOX_TEST_ROOT": "/t"}
+    monkeypatch.setattr("pilot.security.child_env._STARTUP", dict(seen))
+    monkeypatch.setattr("pilot.security.child_env.os.environ", dict(seen))
+    assert "not shown" in await environment.env_get("OPENAI_API_KEY")
+    listed = await environment.env_list()
+    assert "HOME=/home/p" in listed and "sk-x" not in listed and "HELIOX_TEST_ROOT" not in listed
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "PYTHONPATH", "NODE_OPTIONS", "BASH_ENV", "PROMPT_COMMAND",
+     "GIT_SSH_COMMAND", "GIT_ASKPASS", "GIT_CONFIG_COUNT", "HTTPS_PROXY", "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE"],
+)  # fmt: skip
+def test_a_variable_that_steers_later_programs_asks_every_time_and_says_what_it_changes(name: str) -> None:
+    from pilot.actions import EnvParams
+
+    step = Action(action_type=ActionType.ENV_SET, target=name, parameters=EnvParams(name=name, value="x"))
+    assert step.asks_every_time and step.permission_tier >= PermissionTier.SYSTEM_MODIFY
+    assert "it changes" in step.asks_every_time_reason
+
+
+def test_the_daemons_proxy_comes_from_its_start_or_its_settings_never_from_later_changes(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from pilot.system.http_client import proxy_for
+
+    monkeypatch.setattr("pilot.security.child_env._STARTUP", {"HTTPS_PROXY": "http://start:3128"})
+    monkeypatch.setenv("HTTPS_PROXY", "http://later:9999")
+    plain = SimpleNamespace(proxy=SimpleNamespace(http=None, https=None, no_proxy=None))
+    assert proxy_for(plain, "https", "example.com") == "http://start:3128"
+    configured = SimpleNamespace(proxy=SimpleNamespace(http=None, https="http://set:8080", no_proxy=None))
+    assert proxy_for(configured, "https", "example.com") == "http://set:8080"

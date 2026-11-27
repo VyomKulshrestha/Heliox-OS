@@ -127,16 +127,47 @@ AUTORUN_REGISTRY_KEYS = (
     "/control/session manager/environment",
 )
 
-# Variables that decide which program or library a later start loads.
-LOADER_VARIABLES = frozenset(
-    {
-        "PATH", "PATHEXT", "COMSPEC", "PSMODULEPATH", "PYTHONPATH", "PYTHONSTARTUP", "PYTHONHOME", "PYTHONUSERBASE",
-        "NODE_OPTIONS", "NODE_PATH", "LD_PRELOAD", "LD_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH",
-        "BASH_ENV", "ENV", "ZDOTDIR", "PROMPT_COMMAND", "GIT_SSH", "GIT_SSH_COMMAND", "GIT_EXEC_PATH", "EDITOR",
-        "VISUAL", "PAGER", "SHELL", "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "PERL5OPT", "RUBYOPT", "SSH_ASKPASS",
-        "SUDO_ASKPASS",
-    }
-)  # fmt: skip
+# Variables that decide which program or library a later start loads, or where its connections go, with what each
+# changes (said on the card). Names are compared in upper case; a prefix entry ends with "*".
+STEERING_VARIABLES: dict[str, str] = {
+    **dict.fromkeys(("PATH", "PATHEXT", "COMSPEC", "SHELL", "EDITOR", "VISUAL", "PAGER"), "which program runs"),
+    **dict.fromkeys(("LD_PRELOAD", "LD_LIBRARY_PATH", "LD_*", "DYLD_*"), "which libraries every program loads"),
+    **dict.fromkeys(
+        (
+            "PYTHONPATH", "PYTHONSTARTUP", "PYTHONHOME", "PYTHONUSERBASE", "NODE_OPTIONS", "NODE_PATH", "PERL5OPT",
+            "PERL5LIB", "RUBYOPT", "RUBYLIB", "BASH_ENV", "ENV", "ZDOTDIR", "PROMPT_COMMAND", "PSMODULEPATH",
+            "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS",
+        ),
+        "the code an interpreter runs when it starts",
+    ),
+    **dict.fromkeys(
+        ("GIT_SSH", "GIT_SSH_COMMAND", "GIT_ASKPASS", "GIT_EXEC_PATH", "GIT_CONFIG_*", "SSH_ASKPASS", "SUDO_ASKPASS"),
+        "a program git or sudo runs, or the settings git uses",
+    ),
+    **dict.fromkeys(
+        ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "FTP_PROXY"),
+        "where programs send their network traffic",
+    ),
+    **dict.fromkeys(
+        ("SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "NODE_EXTRA_CA_CERTS",
+         "GIT_SSL_CAINFO", "PIP_CERT"),
+        "which certificates programs trust for secure connections",
+    ),
+}  # fmt: skip
+
+
+def steering_change(name: str) -> str:
+    """What setting ``name`` changes for the programs started later, or "" for an ordinary variable."""
+    upper = name.strip().upper()
+    if upper in STEERING_VARIABLES:
+        return STEERING_VARIABLES[upper]
+    for key, what in STEERING_VARIABLES.items():
+        if key.endswith("*") and upper.startswith(key[:-1]):
+            return what
+    return ""
+
+
+LOADER_VARIABLES = frozenset(name for name in STEERING_VARIABLES if not name.endswith("*"))
 
 
 def opens_a_command(action: Any) -> bool:
@@ -244,8 +275,9 @@ def asks_every_time_reason(action: Any, *, type_lines: bool = True) -> str:
         return ""
     if kind == A.ENV_SET:
         name = str(getattr(action.parameters, "name", "") or "").strip()
-        if name.upper() in LOADER_VARIABLES:
-            return f"Programs started later read {name} to decide what they run or load, so this changes what runs."
+        changes = steering_change(name)
+        if changes:
+            return f"Programs this conversation starts later read {name}: it changes {changes}."
         if bool(getattr(action.parameters, "persistent", False)):
             return "This variable is kept after a restart: every program started later sees it."
         return ""
@@ -282,9 +314,7 @@ def lands_in_autorun_place(action: Any) -> bool:
 
     if action.action_type == A.ENV_SET:
         params = action.parameters
-        return bool(getattr(params, "persistent", False)) or str(getattr(params, "name", "")).upper() in (
-            LOADER_VARIABLES
-        )
+        return bool(getattr(params, "persistent", False)) or bool(steering_change(str(getattr(params, "name", ""))))
     return any((found := autorun_finding(path)) is not None and not found.launcher for path in write_targets(action))
 
 

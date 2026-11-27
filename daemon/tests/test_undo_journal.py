@@ -593,25 +593,35 @@ def _env_action(name: str, value: str, persistent: bool = False) -> Action:
     )
 
 
-@pytest.mark.asyncio
-async def test_session_environment_variable_is_put_back_or_removed(journal, monkeypatch):
-    monkeypatch.setenv("HELIOX_UNDO_A", "before")
-    monkeypatch.delenv("HELIOX_UNDO_B", raising=False)
+@pytest.fixture
+def overlay():
+    """The variables steps set live in an overlay, never in Heliox's environment (pilot.security.child_env)."""
+    from pilot.security import child_env
 
-    await _run(journal, _env_action("HELIOX_UNDO_A", "after"), lambda: os.environ.__setitem__("HELIOX_UNDO_A", "after"))
-    await _run(journal, _env_action("HELIOX_UNDO_B", "new"), lambda: os.environ.__setitem__("HELIOX_UNDO_B", "new"))
+    child_env._OVERLAYS.clear()
+    yield child_env
+    child_env._OVERLAYS.clear()
+
+
+@pytest.mark.asyncio
+async def test_session_environment_variable_is_put_back_or_removed(journal, overlay):
+    overlay.overlay_set("HELIOX_UNDO_A", "before")
+
+    await _run(journal, _env_action("HELIOX_UNDO_A", "after"), lambda: overlay.overlay_set("HELIOX_UNDO_A", "after"))
+    await _run(journal, _env_action("HELIOX_UNDO_B", "new"), lambda: overlay.overlay_set("HELIOX_UNDO_B", "new"))
 
     result = await _undo(journal)
 
     assert result["undone"] == 2
-    assert os.environ["HELIOX_UNDO_A"] == "before"
-    assert "HELIOX_UNDO_B" not in os.environ
+    assert overlay.overlay_get("HELIOX_UNDO_A") == "before"
+    assert overlay.overlay_get("HELIOX_UNDO_B") is None
+    assert "HELIOX_UNDO_A" not in os.environ  # a step's variable never reaches Heliox's own environment
     stored = next((journal._root).rglob("journal.json")).read_text(encoding="utf-8")
     assert "before" not in stored  # earlier values stay in memory only
 
 
 @pytest.mark.asyncio
-async def test_persistent_variable_restores_the_registry_value_and_its_type(journal, monkeypatch):
+async def test_persistent_variable_restores_the_registry_value_and_its_type(journal, monkeypatch, overlay):
     registry = {"HELIOX_UNDO_R": ("C:/old", 2)}
     monkeypatch.setattr("pilot.workflows.undo_journal._uses_registry", lambda: True)
     monkeypatch.setattr("pilot.workflows.undo_journal._registry_env_get", lambda name: registry.get(name))
@@ -622,7 +632,7 @@ async def test_persistent_variable_restores_the_registry_value_and_its_type(jour
     monkeypatch.delenv("HELIOX_UNDO_R", raising=False)
 
     def set_both():
-        os.environ["HELIOX_UNDO_R"] = "C:\new"
+        overlay.overlay_set("HELIOX_UNDO_R", "C:\new")
         registry["HELIOX_UNDO_R"] = ("C:\new", 1)
 
     await _run(journal, _env_action("HELIOX_UNDO_R", "C:\new", persistent=True), set_both)
@@ -630,11 +640,11 @@ async def test_persistent_variable_restores_the_registry_value_and_its_type(jour
 
     assert result["undone"] == 1
     assert registry["HELIOX_UNDO_R"] == ("C:/old", 2)
-    assert "HELIOX_UNDO_R" not in os.environ
+    assert overlay.overlay_get("HELIOX_UNDO_R") is None
 
 
 @pytest.mark.asyncio
-async def test_persistent_variable_restores_the_shell_profile(journal, monkeypatch, tmp_path):
+async def test_persistent_variable_restores_the_shell_profile(journal, monkeypatch, tmp_path, overlay):
     profile = tmp_path / ".bashrc"
     profile.write_text("alias ll='ls -l'\n", encoding="utf-8")
     monkeypatch.setattr("pilot.workflows.undo_journal._uses_registry", lambda: False)
@@ -642,22 +652,21 @@ async def test_persistent_variable_restores_the_shell_profile(journal, monkeypat
     monkeypatch.delenv("HELIOX_UNDO_P", raising=False)
 
     def set_both():
-        os.environ["HELIOX_UNDO_P"] = "1"
+        overlay.overlay_set("HELIOX_UNDO_P", "1")
         profile.write_text(profile.read_text(encoding="utf-8") + "export HELIOX_UNDO_P=1\n", encoding="utf-8")
 
     await _run(journal, _env_action("HELIOX_UNDO_P", "1", persistent=True), set_both)
     await _undo(journal)
 
     assert profile.read_text(encoding="utf-8") == "alias ll='ls -l'\n"
-    assert "HELIOX_UNDO_P" not in os.environ
+    assert overlay.overlay_get("HELIOX_UNDO_P") is None
 
 
 @pytest.mark.asyncio
-async def test_environment_undo_is_unavailable_after_a_restart(tmp_path, monkeypatch):
-    monkeypatch.delenv("HELIOX_UNDO_C", raising=False)
+async def test_environment_undo_is_unavailable_after_a_restart(tmp_path, overlay):
     first = UndoJournal(tmp_path / "undo-store", config=UndoConfig())
-    await _run(first, _env_action("HELIOX_UNDO_C", "x"), lambda: os.environ.__setitem__("HELIOX_UNDO_C", "x"))
-    monkeypatch.delenv("HELIOX_UNDO_C", raising=False)
+    await _run(first, _env_action("HELIOX_UNDO_C", "x"), lambda: overlay.overlay_set("HELIOX_UNDO_C", "x"))
+    overlay.overlay_set("HELIOX_UNDO_C", None)
 
     restarted = UndoJournal(tmp_path / "undo-store", config=UndoConfig())
     preview = await restarted.preview("task-1")

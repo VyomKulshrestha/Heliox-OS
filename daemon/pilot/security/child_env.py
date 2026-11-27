@@ -15,12 +15,12 @@ Left out:
   variables, and a command the person approved has no need of them;
 - Heliox's own variables (``HELIOX_*``, ``PILOT_*``, the test markers, ``VIRTUAL_ENV`` of Heliox's own Python) and
   the folders of Heliox's own Python on PATH;
-- any variable changed in this process since it started, unless it is a proxy setting or the current task set it
-  with an env_set step (``note_set``): one task's variables never reach another task's commands, and Heliox's own
-  later changes (a graphics library folder on PATH, an offline switch) never reach the person's.
+- any variable changed in this process since it started, unless it is a proxy setting: Heliox's own later changes (a
+  graphics library folder on PATH, an offline switch) never reach the person's commands.
 
-A variable the current task set itself is kept even when its name looks like a secret: the person approved setting
-it for the commands that follow.
+Added: the variables the current session or task set with env_set steps (``overlay_set``), kept whatever their names
+(the person approved setting them). A step never writes the daemon's own environment: one session's or task's
+variables reach only the processes it starts, and nothing a step sets steers the daemon's own connections.
 """
 
 from __future__ import annotations
@@ -53,10 +53,16 @@ PROXY_NAMES = frozenset(
     for name in (base, base.lower())
 )
 
-# The environment this process started with, before Heliox or any task changed it.
+# The environment this process started with, before Heliox changed anything in it.
 _STARTUP: dict[str, str] = dict(os.environ)
-# Variables a task set with an env_set step: name -> (task, value).
-_SET_BY_TASK: dict[str, tuple[str, str]] = {}
+# Variables steps set (env_set), per overlay (``overlay_key``): name -> value. A step never writes the daemon's own
+# environment; its variables live here and reach only the processes its own session or task starts.
+_OVERLAYS: dict[str, dict[str, str]] = {}
+
+
+def startup_environment() -> dict[str, str]:
+    """The environment this process started with (the daemon's own clients read proxies and certificates from it)."""
+    return dict(_STARTUP)
 
 
 def current_task() -> str:
@@ -70,9 +76,45 @@ def current_task() -> str:
         return ""
 
 
+def overlay_key() -> str:
+    """Whose variables a step sets and reads: the source of the request or job, and its session (a typed or spoken
+    conversation keeps them for that conversation, as env_set has always promised "for this session"), else its task.
+    A background job's variables never reach a person's session, nor the other way round."""
+    session = ""
+    source = ""
+    try:
+        from pilot.intelligence.experience import get_experience_context
+
+        session = get_experience_context().session_id
+    except Exception:
+        pass
+    try:
+        from pilot.security.source_scope import CREATING
+
+        creating = CREATING.get()
+        source = creating[0].value if creating else ""
+    except Exception:
+        pass
+    return f"{source or 'unknown'}:{session or current_task()}"
+
+
+def overlay_get(name: str, key: str | None = None) -> str | None:
+    return _OVERLAYS.get(overlay_key() if key is None else key, {}).get(_key(name))
+
+
+def overlay_set(name: str, value: str | None, key: str | None = None) -> None:
+    """Set (or with None remove) ``name`` in an overlay: never in the daemon's own environment."""
+    chosen = overlay_key() if key is None else key
+    values = _OVERLAYS.setdefault(chosen, {})
+    if value is None:
+        values.pop(_key(name), None)
+    else:
+        values[_key(name)] = value
+
+
 def note_set(name: str, value: str, task: str | None = None) -> None:
-    """An env_set step set ``name``: later commands of the same task get it; no other task's do."""
-    _SET_BY_TASK[name.upper() if os.name == "nt" else name] = (current_task() if task is None else task, value)
+    """An env_set step set ``name`` (``task`` names the overlay; the current one by default)."""
+    overlay_set(name, value, task)
 
 
 def _key(name: str) -> str:
@@ -118,30 +160,40 @@ def child_environment(
     task: str | None = None,
 ) -> dict[str, str]:
     """The environment for a process a step starts (the rules in this module's docstring). ``base`` is the
-    environment now (``os.environ``), ``startup`` the one this process started with, ``task`` the current task."""
+    environment now (``os.environ``), ``startup`` the one this process started with, ``task`` the overlay whose
+    variables apply (the current one by default)."""
     now = dict(os.environ if base is None else base)
     began = _STARTUP if startup is None else dict(startup)
-    task = current_task() if task is None else task
-    own = {name for name, (setter, _value) in _SET_BY_TASK.items() if setter == task and task}
+    overlay = _OVERLAYS.get(overlay_key() if task is None else task, {})
     started_keys = {_key(name): name for name in began}
     result: dict[str, str] = {}
     for name, value in now.items():
         key = _key(name)
-        if key in own:
-            result[name] = value
-            continue
         if leaves_out(name):
             continue
         original_name = started_keys.get(key)
         original = began.get(original_name) if original_name is not None else None
         if value != original and name.upper() not in PROXY_NAMES:
             if original is None:
-                continue  # set since start by Heliox or by another task
+                continue  # set since start by Heliox itself
             value = original  # changed since start: the person's own value
         result[name] = value
     for path_name in [name for name in result if name.upper() == "PATH"]:
         result[path_name] = _without_own_python(result[path_name])
+    # The variables this session or task set: kept whatever their names (the person approved setting them).
+    existing = {_key(name): name for name in result}
+    for key, value in overlay.items():
+        result[existing.get(key, key)] = value
     return result
 
 
-__all__ = ["child_environment", "current_task", "leaves_out", "note_set"]
+__all__ = [
+    "child_environment",
+    "current_task",
+    "leaves_out",
+    "note_set",
+    "overlay_get",
+    "overlay_key",
+    "overlay_set",
+    "startup_environment",
+]

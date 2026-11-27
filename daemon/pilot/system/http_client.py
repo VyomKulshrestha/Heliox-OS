@@ -39,10 +39,22 @@ def _scoped_proxy_env(config: PilotConfig) -> Generator[None, None, None]:
                 os.environ[key] = value
 
 
+def _startup_proxies() -> dict[str, str]:
+    """``scheme -> proxy`` from the *_PROXY variables this process started with (lower-case names win, as urllib's)."""
+    from pilot.security.child_env import startup_environment
+
+    found: dict[str, str] = {}
+    for name, value in sorted(startup_environment().items(), key=lambda item: item[0].islower()):
+        if value and name.lower().endswith("_proxy"):
+            found[name.lower()[: -len("_proxy")]] = value
+    return found
+
+
 def proxy_for(config: object, scheme: str, host: str) -> str | None:
     """The proxy a request to ``scheme://host`` goes through: the configured proxy, else HTTP_PROXY, HTTPS_PROXY and
     ALL_PROXY, unless NO_PROXY names the host. None when it goes direct."""
-    proxies = dict(urllib.request.getproxies_environment())
+    # The proxies the daemon started with, never ones a step or anything later set (pilot.security.child_env).
+    proxies = _startup_proxies()
     configured = getattr(config, "proxy", None)
     for key, field in (("http", "http"), ("https", "https"), ("no", "no_proxy")):
         value = getattr(configured, field, None)
