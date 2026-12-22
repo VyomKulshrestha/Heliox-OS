@@ -2326,11 +2326,8 @@ class PilotServer:
         # preview and commit can consume one consistent voice/gesture/gaze
         # safety snapshot rather than racing three independent buffers.
 
-        # The backend gesture listener is intentionally disabled because it
-        # would contend with the frontend MediaPipe engine for the webcam.
-        # Do not import pilot.system.gesture here: importing that disabled
-        # backend eagerly loads MediaPipe/TensorFlow and can delay daemon
-        # readiness by tens of seconds even though no listener is started.
+        # Gestures are recognised in the window by the frontend MediaPipe
+        # engine, which owns the webcam; the daemon has no gesture listener.
         logger.info("Local gesture listener disabled in favor of frontend UI MediaPipe engine")
 
         # Reasoning Event Emitter — thought visualization telemetry

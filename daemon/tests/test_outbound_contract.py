@@ -74,7 +74,6 @@ ALLOWED = {
     ("live/grounded.py", "httpx.AsyncClient"): "the local Ollama model at the configured base address",
     ("system/vision.py", "create_httpx_client"): "the vision model provider or local Ollama the person configured",
     ("system/speech_models.py", "urllib.request.urlopen"): "fixed https addresses from the speech model catalogue",
-    ("system/gesture.py", "urllib.request.urlretrieve"): "one fixed https address of the hand model",
     ("system/voice_fetch.py", "socket.create_connection"): "a reachability probe of the fixed model hub host",
     ("mcp_server.py", "websockets.connect"): "the MCP bridge to this daemon's own local socket",
     ("network/peer_connection.py", "websockets.connect"): "a device the person paired",
