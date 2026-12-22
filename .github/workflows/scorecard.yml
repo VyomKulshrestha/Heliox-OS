@@ -1,8 +1,9 @@
 name: "OpenSSF Scorecard"
 
 # OpenSSF Scorecard's supply-chain checks on the default branch (https://scorecard.dev), shaped as the action's own
-# example asks: no workflow-level env, defaults or write permissions, and only approved actions in the job. Results
-# go to the repository's code-scanning page and to the public Scorecard API. It checks; it changes nothing and is not a
+# example asks: no workflow-level env, defaults or write permissions, only approved actions in the job, and every
+# action pinned to a full commit SHA (the action publishes full version tags only; there is no v2 tag). Results go to
+# the repository's code-scanning page and to the public Scorecard API. It checks; it changes nothing and is not a
 # required check.
 
 on:
@@ -29,12 +30,12 @@ jobs:
       id-token: write
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Run the analysis
-        uses: ossf/scorecard-action@v2
+        uses: ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5 # v2.6.0
         with:
           results_file: results.sarif
           results_format: sarif
@@ -42,7 +43,7 @@ jobs:
 
       - name: Keep the results
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: scorecard-sarif
           path: results.sarif
@@ -50,6 +51,6 @@ jobs:
 
       - name: Send the results to code scanning
         if: always()
-        uses: github/codeql-action/upload-sarif@v4
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: results.sarif
