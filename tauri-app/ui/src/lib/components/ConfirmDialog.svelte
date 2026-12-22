@@ -310,6 +310,8 @@
               </label>
               {#if isPlainLine(action)}
                 <span class="setting-target">{action.target}</span>
+              {:else if action.says}
+                <span class="step-says">{action.says}</span>
               {:else}
                 <strong>{action.action_type}</strong> on
                 <code>{action.target}</code>
@@ -327,6 +329,10 @@
                 <span class="undo-tag can-undo" title={action.undo.reason}>{$_("undo.badge_undoable")}</span>
               {:else if action.undo?.kind === "not_undoable"}
                 <span class="undo-tag" title={action.undo.reason}>{$_("undo.badge_not_undoable")}</span>
+              {/if}
+              {#if action.says && !isPlainLine(action)}
+                <!-- The step as Heliox will run it, under the sentence: its action type and its full target. -->
+                <span class="step-raw"><strong>{action.action_type}</strong> on <code>{action.target}</code></span>
               {/if}
             </div>
             {#if isPlainLine(action) && action.description}
@@ -488,6 +494,31 @@
     align-items: center;
     gap: 6px;
     flex-wrap: wrap;
+  }
+
+  /* The row's main line: what the step will do, in the daemon's words. */
+  .step-says {
+    font-weight: 600;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+  }
+
+  /* Under it, muted: the action type and its target as they will run. Its own line, lined up with the sentence. */
+  .step-raw {
+    flex: 1 0 100%;
+    padding-left: 23px;
+    font-size: 11px;
+    color: var(--text-muted);
+    overflow-wrap: anywhere;
+  }
+
+  .step-raw strong {
+    font-weight: 500;
+  }
+
+  .confirm-list .step-raw code {
+    font-size: 11px;
+    color: var(--text-secondary);
   }
 
   .action-detail {

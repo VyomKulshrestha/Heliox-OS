@@ -39,6 +39,9 @@ export interface PlanAction {
   description?: string;
   /** A "setting_change" line: the setting it changes ("security.root_enabled"). */
   setting?: string;
+  /** What the step will do, in plain words, from its parameters and what was measured before the card ("Delete the
+   * folder drafts in launch (14 files, 2.3 GB)."). The row's main line; the action type and target go under it. */
+  says?: string;
   /** What the step does on this computer, when its type and target undersell it ("Upgrade every installed package"). */
   effect?: string;
   /** For a command, script or tool step: the read-only check Heliox will make afterwards, or why it makes none. */

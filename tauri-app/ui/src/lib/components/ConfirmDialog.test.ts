@@ -58,6 +58,62 @@ describe("ConfirmDialog", () => {
   });
 });
 
+describe("ConfirmDialog step sentences", () => {
+  const drafts = {
+    action_type: "file_delete",
+    target: "C:\\Users\\ann\\Desktop\\launch\\drafts",
+    requires_root: false,
+    destructive: true,
+    irreversible: false,
+    index: 3,
+    parameters: { path: "C:\\Users\\ann\\Desktop\\launch\\drafts" },
+    undo: { kind: "undoable" as const, reason: "Heliox keeps what it needs to put this back." },
+    says: "Delete the folder drafts in launch (4 files, 8.8 KB).",
+  };
+
+  it("shows what the step will do as the row's main line, with the action and target under it", () => {
+    const { container } = render(ConfirmDialog, { actions: [drafts], onconfirm: vi.fn(), ondeny: vi.fn() });
+    const row = container.querySelector(".confirm-list > li .confirm-row");
+    const sentence = screen.getByText("Delete the folder drafts in launch (4 files, 8.8 KB).");
+    expect(sentence.className).toContain("step-says");
+    const raw = row?.querySelector(".step-raw");
+    expect(raw?.textContent?.replace(/\s+/g, " ").trim()).toBe(
+      "file_delete on C:\\Users\\ann\\Desktop\\launch\\drafts",
+    );
+    // The sentence comes first; the action type and target stay in the row, where the screen readers of the row
+    // (and scripts that read it) find them.
+    expect(sentence.compareDocumentPosition(raw!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(row?.querySelector("strong")?.textContent).toBe("file_delete");
+    expect(row?.querySelector("code")?.textContent).toBe("C:\\Users\\ann\\Desktop\\launch\\drafts");
+    expect(screen.getByText("DESTRUCTIVE")).toBeTruthy();
+    expect(screen.getByText("Can undo")).toBeTruthy();
+  });
+
+  it("keeps the action type and target as the main line when the daemon sent no sentence", () => {
+    const { container } = render(ConfirmDialog, {
+      actions: [{ ...drafts, says: undefined }],
+      onconfirm: vi.fn(),
+      ondeny: vi.fn(),
+    });
+    expect(container.querySelector(".step-says")).toBeNull();
+    expect(container.querySelector(".step-raw")).toBeNull();
+    expect(container.querySelector(".confirm-row > strong")?.textContent).toBe("file_delete");
+  });
+
+  it("keeps a setting change's own line even if a sentence came with it", () => {
+    const setting = {
+      ...drafts,
+      action_type: "setting_change",
+      target: "Let Heliox act as administrator",
+      description: "the refusal of actions that need root",
+      says: "Not shown.",
+    };
+    render(ConfirmDialog, { actions: [setting], onconfirm: vi.fn(), ondeny: vi.fn() });
+    expect(screen.getByText("Let Heliox act as administrator")).toBeTruthy();
+    expect(screen.queryByText("Not shown.")).toBeNull();
+  });
+});
+
 describe("ConfirmDialog review notes", () => {
   it("shows why an autonomous plan needs approval and what Gnomon said", () => {
     render(ConfirmDialog, {
