@@ -1,11 +1,13 @@
 """The logs at their real size limits, not the small ones test_log_bounds.py uses: pilot.log rolls at 10 MB and keeps
-three old files (40 MB in all), the Gnomon worker's log at 5 MB with one old file (10 MB), and a rollover never holds
-up the line being logged for long. On Windows, a pilot.log another process holds open cannot be renamed: logging
-goes on, into the same file."""
+three old files (40 MB in all), the Gnomon worker's log at 5 MB with one old file (10 MB), and a rollover is renames
+and one new file, never a copy, so the line being logged never waits on 40 MB moving. On Windows, a pilot.log another
+process holds open cannot be renamed: logging goes on, into the same file."""
 
 from __future__ import annotations
 
 import logging
+import os
+import shutil
 import subprocess
 import sys
 import time
@@ -26,19 +28,64 @@ def _logger(handler: logging.Handler, name: str) -> logging.Logger:
     return log
 
 
-def test_the_daemon_log_at_its_real_size_holds_40_mb_and_never_stalls_a_line(tmp_path):
+def test_the_daemon_log_at_its_real_size_holds_40_mb_and_a_rollover_is_renames_and_a_new_file(tmp_path, monkeypatch):
     limit, backups = server_module.LOG_MAX_BYTES, server_module.LOG_BACKUPS
     assert (limit, backups) == (10 * 1024 * 1024, 3)  # what RELIABILITY.md states
     handler = server_module._bounded_log_handler(tmp_path / "pilot.log")
     handler.setFormatter(logging.Formatter("%(asctime)s [%(name)s] %(levelname)s: %(message)s"))
+
+    # Every file-system call a rollover makes is counted, so the test proves what a line waits on during one (renames,
+    # removals of the oldest file, one new file) without timing a shared runner's disk.
+    rollovers: list[dict[str, list]] = []  # one entry per rollover, filled while it runs
+    in_rollover = False
+    opens_outside_rollover = 0
+
+    def counted(kind: str, real):
+        def call(*args, **kwargs):
+            if in_rollover:
+                rollovers[-1][kind].append(args)
+            return real(*args, **kwargs)
+
+        return call
+
+    for kind, owner, name in (
+        ("renames", os, "rename"),
+        ("renames", os, "replace"),
+        ("removes", os, "remove"),
+        ("removes", os, "unlink"),
+        ("copies", shutil, "copyfile"),
+        ("copies", shutil, "copyfileobj"),
+        ("copies", shutil, "copy"),
+        ("copies", shutil, "copy2"),
+    ):
+        monkeypatch.setattr(owner, name, counted(kind, getattr(owner, name)))
+
+    real_open, real_rollover = handler._open, handler.doRollover
+
+    def open_new_file():
+        nonlocal opens_outside_rollover
+        if in_rollover:
+            rollovers[-1]["opens"].append(())
+        else:
+            opens_outside_rollover += 1
+        return real_open()
+
+    def rollover():
+        nonlocal in_rollover
+        rollovers.append({"renames": [], "removes": [], "copies": [], "opens": []})
+        in_rollover = True
+        try:
+            real_rollover()
+        finally:
+            in_rollover = False
+
+    handler._open = open_new_file
+    handler.doRollover = rollover
     log = _logger(handler, "test.log_bounds_real")
-    slowest = 0.0
     written = 0
     try:
         while written < limit * (backups + 1.5):  # past the whole bound: the oldest file must go
-            began = time.perf_counter()
             log.info("line %08d %s", written, LINE)
-            slowest = max(slowest, time.perf_counter() - began)
             written += len(LINE) + 60
     finally:
         log.removeHandler(handler)
@@ -47,7 +94,16 @@ def test_the_daemon_log_at_its_real_size_holds_40_mb_and_never_stalls_a_line(tmp
     assert [path.name for path in files] == ["pilot.log", "pilot.log.1", "pilot.log.2", "pilot.log.3"]
     assert all(path.stat().st_size <= limit for path in files)
     assert sum(path.stat().st_size for path in files) <= limit * (backups + 1)
-    assert slowest < 1.0, f"a line took {slowest:.2f} s (a rollover is a rename and a new file)"
+
+    assert len(rollovers) == 4  # 45 MB of lines in 10 MB files
+    for number, made in enumerate(rollovers, start=1):
+        assert made["copies"] == []  # no line ever waits on copying a file
+        assert len(made["opens"]) == 1  # one new, empty pilot.log
+        assert 1 <= len(made["renames"]) <= backups  # pilot.log.2 to .3, .1 to .2, pilot.log to .1
+        assert len(made["removes"]) == max(number - backups, 0)  # only the oldest file, once all three exist
+        source, dest = (str(part) for part in made["renames"][-1][:2])
+        assert (source, dest) == (handler.baseFilename, handler.baseFilename + ".1")
+    assert opens_outside_rollover == 0  # the file is opened once at the start, never again per line
 
 
 def test_the_worker_log_at_its_real_size_keeps_one_old_file(tmp_path):
