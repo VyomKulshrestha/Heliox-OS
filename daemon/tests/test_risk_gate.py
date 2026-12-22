@@ -73,7 +73,9 @@ def test_learned_prediction_cannot_weaken_deterministic_warning(tmp_path, monkey
     )
 
     gate = RiskGate(weights_path=str(weights))
-    risk, reasons = gate.evaluate_plan(_plan(ActionType.FILE_WRITE), PilotConfig())
+    # A download of unknown size: the rule table's share is a guess the learned model's zero cannot erase. (A file
+    # write is judged only by its measured size, so it is not the example here.)
+    risk, reasons = gate.evaluate_plan(_plan(ActionType.DOWNLOAD_FILE), PilotConfig())
 
     assert risk == pytest.approx(0.8)
     assert any("disk usage" in reason for reason in reasons)

@@ -717,6 +717,7 @@ class RiskGate:
                     config,
                     baseline_disk_usage=simulated.disk_usage_fraction,
                     plan_start_disk_usage=snapshot.disk_usage_fraction,
+                    writes_measured=True,  # a file write's growth is the size lookahead's, never the guess
                 )
                 if risk > action_risk or not action_reasons:
                     action_risk = risk
@@ -869,7 +870,10 @@ class RiskGate:
 
             # The lookahead never lowers predicted usage: freed space is not
             # credited, so a delete cannot hide a later fill in the plan.
-            disk_after = max(simulated.disk_usage_fraction, *(outcome.disk_usage_after for outcome in candidates))
+            # A file write's growth is only what the lookahead measured (system_volume_fraction below), never the
+            # rule table's guess, so a guessed write does not fill the drive for the steps after it.
+            guessed = [] if action.action_type == ActionType.FILE_WRITE else candidates
+            disk_after = max([simulated.disk_usage_fraction, *(outcome.disk_usage_after for outcome in guessed)])
             system_volume_fraction = lookahead.system_volume_fraction()
             if system_volume_fraction is not None:
                 disk_after = max(disk_after, system_volume_fraction)

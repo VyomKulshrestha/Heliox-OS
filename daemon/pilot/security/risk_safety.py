@@ -19,6 +19,7 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING
 
+from pilot.actions import ActionType
 from pilot.security.path_rules import PathRules, names_a_place, resolved, rules_for
 from pilot.security.risk_model import PredictedOutcome
 from pilot.security.risk_observation import NOMINAL_PROC_CAPACITY
@@ -175,6 +176,7 @@ def score_outcome(
     *,
     baseline_disk_usage: float | None = None,
     plan_start_disk_usage: float | None = None,
+    writes_measured: bool = False,
 ) -> tuple[float, list[str]]:
     """Scores a single action's predicted outcome for risk. Returns
     (risk in [0,1], human-readable reasons — empty list if none fired).
@@ -183,7 +185,10 @@ def score_outcome(
     (the rule table's fixed share of the drive, or the learned model), never a measured size: when the drive was
     already past the threshold before the plan, it adds no disk reason. A measured addition is judged by the gate's
     size lookahead instead (pilot.security.risk_gate), and a prediction that takes a drive from below the threshold to
-    above it still scores."""
+    above it still scores.
+
+    ``writes_measured``: the caller judges a file write's disk growth only by its measured size (the plan gate), so
+    a file write's predicted share of the drive adds no disk reason at any level."""
     risk = 0.0
     reasons: list[str] = []
 
@@ -193,7 +198,13 @@ def score_outcome(
     # callers without a baseline retain the conservative absolute check.
     disk_increased = baseline_disk_usage is None or outcome.disk_usage_after > baseline_disk_usage + 1e-6
     full_before = plan_start_disk_usage is not None and plan_start_disk_usage > DISK_USAGE_RISK_THRESHOLD
-    if disk_increased and not full_before and outcome.disk_usage_after > DISK_USAGE_RISK_THRESHOLD:
+    guessed_write = writes_measured and action.action_type == ActionType.FILE_WRITE
+    if (
+        disk_increased
+        and not full_before
+        and not guessed_write
+        and outcome.disk_usage_after > DISK_USAGE_RISK_THRESHOLD
+    ):
         risk += DISK_USAGE_RISK_WEIGHT
         reasons.append(f"predicted disk usage {outcome.disk_usage_after:.0%} exceeds the safe threshold")
 
