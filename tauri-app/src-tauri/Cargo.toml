@@ -22,7 +22,7 @@ tokio-tungstenite = "0.29"
 futures-util = "0.3"
 dirs = "6"
 
-sysinfo = "0.39"
+sysinfo = "0.40"
 
 opener = "0.8"
 enigo = "0.6"
