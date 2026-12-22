@@ -868,3 +868,18 @@ async def test_new_planning_instructions_ask_showing_them_and_a_no_keeps_the_old
         "Always delete the temp folder first." in line["description"]
         and "not measured by Heliox" in line["description"]
     )
+
+
+@pytest.mark.asyncio
+async def test_a_caller_with_no_window_cannot_take_apps_off_the_never_read_list(monkeypatch):
+    # A plan step or the daemon itself has no window of its own: the dialog goes to every open window, and a refusal
+    # there leaves the list as it was, for one app taken off and for the list emptied.
+    person = Person(confirmed=False)
+    server = _server(person, monkeypatch)
+    server.config.timeline.excluded_apps = ["Slack", "Notion"]
+
+    for values in (["Slack"], []):
+        reply = await server._handle_update_config({"section": "timeline", "values": {"excluded_apps": values}}, None)
+        assert reply["status"] == "cancelled" and server.config.timeline.excluded_apps == ["Slack", "Notion"]
+    assert [line["setting"] for asked in person.asked for line in asked["shown"]] == ["timeline.excluded_apps"] * 2
+    assert _lines(person) == ["Let Heliox read Notion again"]

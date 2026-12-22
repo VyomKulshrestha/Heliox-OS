@@ -682,7 +682,9 @@ Every 200 ms it decides, per correction it has noticed, whether to wait, show a 
   muted_from_card, not_now_days, quiet, muted}]` (`not_now_days`: days "not now" was said to it this week; `quiet`:
   shown, not spoken, after "not now" on two days). `last_app` is the name of the last app in front other than
   Heliox's own window, as the platform reports it (`""` while Live is off or before it has looked); Settings uses it
-  for "Add the app in front" to `[timeline] excluded_apps`, the apps Heliox never reads.
+  for "Add the app in front" to `[timeline] excluded_apps`, the apps Heliox never reads. Taking an app off that list,
+  or emptying it, waits for the person's approval in the daemon's setting dialog, from any caller (`update_config`
+  returns `cancelled` when it is not approved); adding an app applies at once.
 - `live_set` takes any of `enabled`, `paused` (this session only), `level` (`quiet`, `balanced`, `proactive`),
   `read_focused_text`, `ocr_fallback`, `listen_to_speech`, `personal_timing`, `grounded_checks`, `grounded_model`
   (an Ollama model name), `muted_kinds`, `reset_timing: true` (forget the learned pauses) and `unsnooze: <kind>`
