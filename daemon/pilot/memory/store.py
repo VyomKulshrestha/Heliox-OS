@@ -324,18 +324,23 @@ class MemoryStore:
 
             await db.commit()
 
-        # B. Update ChromaDB
+        # B. Update ChromaDB: the macro embedding goes in before the granular ones are deleted, so a
+        # vector-store failure part way leaves extra embeddings, never none. SQLite stays as committed.
         if self._chroma_collection is not None:
-            # Delete the granular embeddings
-            await asyncio.to_thread(self._chroma_collection.delete, ids=old_chroma_ids)
-
-            # Add the new macro embedding
-            await asyncio.to_thread(
-                self._chroma_collection.add,
-                documents=[macro_summary],
-                metadatas=[{"timestamp": now, "is_macro": True}],
-                ids=[macro_id_str],
-            )
+            try:
+                await asyncio.to_thread(
+                    self._chroma_collection.add,
+                    documents=[macro_summary],
+                    metadatas=[{"timestamp": now, "is_macro": True}],
+                    ids=[macro_id_str],
+                )
+                await asyncio.to_thread(self._chroma_collection.delete, ids=old_chroma_ids)
+            except Exception:
+                logger.warning(
+                    "Memory pruning: the vector store update failed; %d granular embeddings may remain",
+                    len(old_chroma_ids),
+                    exc_info=True,
+                )
 
     async def record_note(self, user_input: str, explanation: str, *, session_id: str = "default") -> None:
         """One activity-log line that ran nothing (e.g. an interrupted task the person chose to leave): shown in
