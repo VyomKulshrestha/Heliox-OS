@@ -631,7 +631,7 @@
         <div class="input-row">
           <PresenceLine mode={$presence} />
           <CommandHistory onReplay={handleReplay} />
-          <VoiceControl />
+          <VoiceControl stage={$session.messages.length === 0 && !$session.loading} />
           <CommandInput prefill={prefillText} />
           <div
             class="gesture-control-host"

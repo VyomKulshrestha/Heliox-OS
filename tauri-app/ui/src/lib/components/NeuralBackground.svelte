@@ -1,3 +1,15 @@
+<script lang="ts" module>
+  /** Nodes in proportion to the window's area, so near nodes are linked at every size: 24 at about 900 by 600, up
+   * to 44 from about 1200 by 900. Counted when the size changes, never per frame. */
+  const MIN_NODES = 24;
+  const MAX_NODES = 44;
+  const AREA_PER_NODE = (900 * 600) / MIN_NODES;
+
+  export function nodeCount(width: number, height: number): number {
+    return Math.max(MIN_NODES, Math.min(MAX_NODES, Math.round((width * height) / AREA_PER_NODE)));
+  }
+</script>
+
 <script lang="ts">
   /**
    * NeuralBackground: the node network and hex grid behind the conversation. At rest it is one still frame and no
@@ -24,9 +36,8 @@
     pulseSpeed: number;
   }
 
-  /** Fewer nodes than before and no per-node gradient: a frame stays cheap on a computer without a graphics card. */
-  const NODE_COUNT = 24;
-  const CONNECTION_DIST = 120;
+  /** Links are drawn between nodes nearer than this; no per-node gradient, so a frame stays cheap without a GPU. */
+  const CONNECTION_DIST = 150;
   /** How quickly the network eases into a state and out of it: out of a state it is still within about half a second. */
   const EASE_MS = 160;
   let nodes: Node[] = [];
@@ -46,7 +57,7 @@
 
   function initNodes(w: number, h: number) {
     nodes = [];
-    for (let i = 0; i < NODE_COUNT; i++) {
+    for (let i = 0, count = nodeCount(w, h); i < count; i++) {
       nodes.push({
         x: Math.random() * w,
         y: Math.random() * h,
@@ -84,14 +95,15 @@
     ctx.clearRect(0, 0, w, h);
     const lift = 0.5 + 0.5 * intensity;
 
-    ctx.lineWidth = 0.5;
+    // Faint but visible in the still frame: the links are what make it a network rather than dust.
+    ctx.lineWidth = 0.75;
     for (let i = 0; i < nodes.length; i++) {
       for (let j = i + 1; j < nodes.length; j++) {
         const dx = nodes[i].x - nodes[j].x;
         const dy = nodes[i].y - nodes[j].y;
         const distSq = dx * dx + dy * dy;
         if (distSq >= CONNECTION_DIST * CONNECTION_DIST) continue;
-        const alpha = (1 - Math.sqrt(distSq) / CONNECTION_DIST) * 0.14 * lift;
+        const alpha = (1 - Math.sqrt(distSq) / CONNECTION_DIST) * 0.32 * lift;
         ctx.strokeStyle = `rgba(${colour}, ${alpha})`;
         ctx.beginPath();
         ctx.moveTo(nodes[i].x, nodes[i].y);
@@ -170,7 +182,8 @@
       canvas.width = parent.clientWidth;
       canvas.height = parent.clientHeight;
     }
-    if (nodes.length === 0 && nodesEl) initNodes(nodesEl.width, nodesEl.height);
+    // A new size that calls for another number of nodes lays them out again; otherwise the same nodes stay.
+    if (nodesEl && nodes.length !== nodeCount(nodesEl.width, nodesEl.height)) initNodes(nodesEl.width, nodesEl.height);
     drawGrid();
     drawNodes();
   }

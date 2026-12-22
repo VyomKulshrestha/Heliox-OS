@@ -71,7 +71,7 @@ export async function seedFinishedTask(page: Page, options: { undone?: boolean }
   const undone = options.undone ?? true;
   const at = 1716768000000;
   const all = [
-    { type: "user", text: "Move the screenshots on the desktop into the invented archive folder", timestamp: at },
+    { type: "user", text: "Move the screenshots on the desktop into the archive folder", timestamp: at },
     {
       type: "result",
       text: "Moved 60 screenshots into **C:\\Archive\\Screens 2024**.",

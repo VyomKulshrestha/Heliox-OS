@@ -14,8 +14,9 @@ for (const motion of ["normal", "reduce"] as const) {
 
     test.beforeEach(async ({ page }) => {
       await page.emulateMedia({ colorScheme: "dark", reducedMotion: motion === "reduce" ? "reduce" : "no-preference" });
-      await gotoApp(page);
+      await gotoApp(page, { connected: true });
       await expect(page.locator("html")).not.toHaveClass(/light-mode/);
+      await expect(page.locator(".service-strip")).not.toContainText("Daemon unavailable");
     });
 
     test("the reviewers stop a plan in one readable strip", async ({ page }) => {

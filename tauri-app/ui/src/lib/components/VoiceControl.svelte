@@ -21,6 +21,9 @@
   import { daemonStarting, LISTENING_STARTS_LINE } from "../stores/startup";
   import { voicePresence } from "../stores/presence";
 
+  /** The conversation is empty: the words being heard are the centre of the window, so they show large. */
+  let { stage = false }: { stage?: boolean } = $props();
+
   // ── State ──
   let isListening = $state(false);
   let isSpeaking = $state(false);
@@ -791,7 +794,10 @@
 
   <!-- Transcript Preview -->
   {#if interimTranscript || transcript || holding || preparingVoice || warmingEars || inCall || deviceNotice}
-    <div class="transcript-preview" aria-live="polite">
+    <div class="transcript-preview" class:stage aria-live="polite">
+      {#if stage && (transcript || interimTranscript)}
+        <span class="said-state" data-testid="said-state">{transcript ? "Heard" : "Listening"}</span>
+      {/if}
       {#if transcript}
         <span class="final">{transcript}</span>
       {/if}
@@ -1096,6 +1102,36 @@
   .transcript-preview .interim {
     color: var(--accent);
     font-style: italic;
+  }
+
+  /* On the empty conversation the words are read from across a desk: 20 px, upright, the state word small beside
+     them. With a conversation on screen the preview stays the small caption above. */
+  .transcript-preview.stage {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 12px;
+    bottom: calc(100% + 20px);
+    max-width: min(720px, calc(100vw - 48px));
+    padding: 12px 18px;
+    font-size: var(--text-xl);
+    line-height: 1.35;
+  }
+
+  .transcript-preview.stage .interim {
+    color: var(--text-primary);
+    font-style: normal;
+  }
+
+  .transcript-preview.stage .holding {
+    font-size: var(--text-sm);
+  }
+
+  .said-state {
+    flex: none;
+    font-size: var(--text-xs);
+    font-weight: 600;
+    color: var(--accent);
   }
 
   .voice-error {

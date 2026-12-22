@@ -269,7 +269,9 @@ export async function mockTauriIpc(page: Page): Promise<void> {
 
         // The answers that make every Settings panel show its rows, only for the tests that ask (gotoApp's
         // everyPanel, everyPanel.ts): the screenshot tests keep the page as it was without them.
-        const canned = (window as any).__mock_every_panel__?.[request.method];
+        const canned =
+          (window as any).__mock_every_panel__?.[request.method] ??
+          (window as any).__mock_connected__?.[request.method];
         if (canned !== undefined) {
           setTimeout(() => {
             this.onmessage?.({
@@ -699,8 +701,29 @@ export async function gotoApp(
     modelProvider?: string;
     /** Real animation frames, counted in window.__raf_requests__, for the tests that check nothing moves at rest. */
     liveFrames?: boolean;
+    /** The daemon answers the service strip's status requests as a running daemon with its default config does, so
+     * the strip shows its connected line instead of "Daemon unavailable". */
+    connected?: boolean;
   } = {},
 ): Promise<void> {
+  if (options.connected) {
+    await page.addInitScript(() => {
+      (window as any).__mock_connected__ = {
+        // pilot.config NarrationConfig defaults, as _handle_narration_status sends them.
+        narration_status: {
+          status: "ok",
+          enabled: false,
+          narrate_steps: true,
+          interrupt_on_risk: true,
+          proactive_review_enabled: true,
+          live_corrections_enabled: true,
+          follow_up_enabled: true,
+        },
+        // Gnomon before its first task: loaded on demand.
+        autonomy_review_status: { status: "ok", gnomon: { state: "cold" } },
+      };
+    });
+  }
   if (options.riskGateStatusMissing) {
     await page.addInitScript(() => {
       (window as any).__mock_risk_gate_status_missing__ = true;

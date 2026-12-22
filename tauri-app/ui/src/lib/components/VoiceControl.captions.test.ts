@@ -53,6 +53,24 @@ describe("VoiceControl live captions", () => {
     expect(screen.queryByText("Open chrome and search for flights")).toBeNull();
   });
 
+  it("shows the words large, upright and with their state on the empty conversation", async () => {
+    const { container } = render(VoiceControl, { stage: true });
+    emit("voice_partial", { text: "Back up the demo project" });
+    await tick();
+    const preview = container.querySelector(".transcript-preview") as HTMLElement;
+    expect(preview.classList.contains("stage")).toBe(true);
+    expect(screen.getByTestId("said-state").textContent).toBe("Listening");
+    expect(screen.getByText("Back up the demo project")).toBeTruthy();
+  });
+
+  it("keeps the small caption with a conversation on screen", async () => {
+    const { container } = render(VoiceControl);
+    emit("voice_partial", { text: "Back up the demo project" });
+    await tick();
+    expect(container.querySelector(".transcript-preview")?.classList.contains("stage")).toBe(false);
+    expect(screen.queryByTestId("said-state")).toBeNull();
+  });
+
   it("says the voice is getting ready while it loads, and stops saying so once it speaks", async () => {
     render(VoiceControl);
     emit("voice_status", { status: "voice_loading", message: "Getting my voice ready…" });
