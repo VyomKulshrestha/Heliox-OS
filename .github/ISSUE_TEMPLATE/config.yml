@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security problem privately
+    url: https://github.com/VyomKulshrestha/Heliox-OS/security/advisories/new
+    about: Never in a public issue. SECURITY.md says what to include and what happens next.
+  - name: Add a catch pack, skill, plugin or other extension
+    url: https://github.com/VyomKulshrestha/Heliox-OS/blob/main/docs/EXTENDING.md
+    about: How each kind of extension works, with a minimal example.

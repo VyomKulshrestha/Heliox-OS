@@ -15,6 +15,7 @@ Closes #<issue_number>
 - [ ] Performance improvement
 - [ ] Refactor (no functional change)
 - [ ] Marketplace plugin submission
+- [ ] Catch pack, face or other data-only extension ([docs/EXTENDING.md](../docs/EXTENDING.md))
 
 ---
 

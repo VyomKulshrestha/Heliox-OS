@@ -1,6 +1,6 @@
 """The co-adaptation and approval documentation must describe what the code does.
 
-Each test pins a runtime behaviour (or reads it from the code) and checks that SECURITY.md, IPC_MESSAGE_FORMATS.md,
+Each test pins a runtime behaviour (or reads it from the code) and checks that docs/SECURITY_DESIGN.md, IPC_MESSAGE_FORMATS.md,
 docs/COADAPTATION.md and docs/INTELLIGENCE_EVALUATION.md state it, so a change on either side fails here.
 """
 
@@ -102,7 +102,7 @@ async def test_voice_listener_denial_does_not_override_an_unconsumed_approval_as
     assert (await durable.get_approval("plan-1")).status == ApprovalStatus.APPROVED
     assert await _decisions(ledger) == ["approved"]
 
-    security = _doc("SECURITY.md")
+    security = _doc("docs/SECURITY_DESIGN.md")
     assert "a typed or spoken denial all deny" not in security
     assert "The always-on voice listener does not use that helper." in security
     assert "the spoken denial does not override it" in security
@@ -143,7 +143,7 @@ async def test_degraded_erasure_keeps_the_key_pending_until_the_keyring_returns_
     assert pk not in h.keys and not pending_file.exists()
 
     pending_name = f"`{store_module.PENDING_ERASURE_FILE}`"
-    security = _doc("SECURITY.md")
+    security = _doc("docs/SECURITY_DESIGN.md")
     assert "`key_destroyed: false` and `pending: true`" in security
     assert pending_name in security
     assert "Heliox retries it at every daemon start, `co_adaptation_status` read and prune" in security
@@ -187,7 +187,7 @@ async def test_expiry_erases_lazily_within_the_documented_prune_interval(tmp_pat
         await h.svc.close()
 
     hours = service_module.PRUNE_INTERVAL_S // 3600
-    for name in ("SECURITY.md", "docs/COADAPTATION.md", "IPC_MESSAGE_FORMATS.md"):
+    for name in ("docs/SECURITY_DESIGN.md", "docs/COADAPTATION.md", "IPC_MESSAGE_FORMATS.md"):
         text = _doc(name)
         assert f"every {hours} hours" in text, name
         assert f"up to {hours} hours" in text, name
@@ -294,9 +294,9 @@ def test_manual_recording_docs_name_only_the_titles_the_check_matches(monkeypatc
     monkeypatch.setattr(sys, "platform", "linux")
     linux_skips = manual_workflow_hook._is_heliox_foreground()
 
-    security = _between(_doc("SECURITY.md"), "## Manual workflow recording", " ## ")
+    security = _between(_doc("docs/SECURITY_DESIGN.md"), "## Manual workflow recording", " ## ")
     ipc = _between(_doc("IPC_MESSAGE_FORMATS.md"), "manual-input recording skips", "### ")
-    for name, text in (("SECURITY.md", security), ("IPC_MESSAGE_FORMATS.md", ipc)):
+    for name, text in (("docs/SECURITY_DESIGN.md", security), ("IPC_MESSAGE_FORMATS.md", ipc)):
         assert f'"{desktop_title}"' in text, name
         assert '"Heliox OS"' not in text, name  # no Heliox page or window carries this title
         if not browser_matches:

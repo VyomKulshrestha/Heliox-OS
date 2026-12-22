@@ -657,6 +657,6 @@ An agent, action, plugin, model, or strategy is incomplete until it has:
 - replay and negative-path tests;
 - user-visible status that reports unavailable or fallback states honestly.
 
-See [SECURITY.md](../SECURITY.md), [IPC_MESSAGE_FORMATS.md](../IPC_MESSAGE_FORMATS.md),
+See [SECURITY_DESIGN.md](SECURITY_DESIGN.md), [IPC_MESSAGE_FORMATS.md](../IPC_MESSAGE_FORMATS.md),
 [AGENT_DEVELOPMENT_GUIDE.md](../AGENT_DEVELOPMENT_GUIDE.md), and
 [PLUGIN_MARKETPLACE.md](PLUGIN_MARKETPLACE.md) for the detailed contracts.

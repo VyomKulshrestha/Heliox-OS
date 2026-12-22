@@ -12,7 +12,7 @@ reliability advantage. More classes are not a product goal by themselves.
 Read:
 
 - [Architecture](docs/ARCHITECTURE.md)
-- [Security](SECURITY.md)
+- [Security policy](SECURITY.md) and [security design](docs/SECURITY_DESIGN.md)
 - [IPC Message Formats](IPC_MESSAGE_FORMATS.md)
 - `daemon/pilot/agents/base_agent.py`
 - `daemon/pilot/agents/agent_mesh.py`

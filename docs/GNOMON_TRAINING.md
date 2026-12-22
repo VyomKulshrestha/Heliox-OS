@@ -115,7 +115,7 @@ When enabled, Gnomon also reviews autonomous plans (jobs, scheduled runs, MCP
 tasks and voice workflows) with four of its training families:
 `scope_authorization`, `action_risk`, `untrusted_instruction` and
 `postcondition_verification`. It can only require approval or reject a
-completion claim; see SECURITY.md, "Gnomon reviews autonomous plans". The MCP
+completion claim; see SECURITY_DESIGN.md, "Gnomon reviews autonomous plans". The MCP
 tool and the reviewer share one loaded copy, and the `autonomy_review_status`
 RPC reports whether it is cold, loading, ready or unavailable.
 

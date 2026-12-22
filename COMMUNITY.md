@@ -12,13 +12,6 @@ We use [GitHub Discussions](https://github.com/VyomKulshrestha/Heliox-OS/discuss
 - **🐛 Bug Reports** — For complex OS-specific bugs that need community input
 - **📢 Announcements** — Release notes and important updates
 
-### How to Enable GitHub Discussions
-
-1. Go to your repo **Settings** → **General**
-2. Scroll to **Features** section
-3. Check ✅ **Discussions**
-4. Click **Set up discussions**
-
 ## 🔌 Sharing Plugins
 
 Created a cool plugin? Share it with the community:
@@ -30,7 +23,8 @@ Created a cool plugin? Share it with the community:
    `plugins/registry.json` entry in a reviewed pull request
 
 See the [Plugin Marketplace guide](docs/PLUGIN_MARKETPLACE.md) for the package,
-hash, capability, CI, and moderation contract.
+hash, capability, CI, and moderation contract, and [Extending Heliox](docs/EXTENDING.md)
+for catch packs, skills, MCP servers, faces and model providers.
 
 ## 📜 Code of Conduct
 

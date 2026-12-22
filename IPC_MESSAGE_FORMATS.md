@@ -248,7 +248,7 @@ boundary, as before), **and** cancels the currently tracked interactive
 execution task — cascading all the way down to a mid-flight shell
 subprocess's `proc.kill()` — **and** interrupts every live PTY session
 (`pty_exec` can't be stopped by task cancellation alone; see
-`PtySession.interrupt()`). See **Mid-flight Cancellation** in `SECURITY.md`
+`PtySession.interrupt()`). See **Mid-flight Cancellation** in `docs/SECURITY_DESIGN.md`
 for the full design and known scope limits.
 
 Returns immediately — cancellation propagates asynchronously. The in-flight
@@ -969,7 +969,7 @@ Verify the HMAC hash-chain integrity of the permission audit log — detects whe
 
 ### Agent Gateway (source-scoped permissions, dry-run, audit)
 
-Source-scoped permission floors for shell/browsing/system-control actions, layered alongside the tier-based `PermissionChecker` (see SECURITY.md's "Agent Gateway" section for the full threat model and design). `pilot.security.gateway.AgentGateway.authorize()` is checked inside `Executor.execute()` before dispatch; these RPCs are read-only observability plus a policy editor, not the enforcement point itself.
+Source-scoped permission floors for shell/browsing/system-control actions, layered alongside the tier-based `PermissionChecker` (see docs/SECURITY_DESIGN.md's "Agent Gateway" section for the full threat model and design). `pilot.security.gateway.AgentGateway.authorize()` is checked inside `Executor.execute()` before dispatch; these RPCs are read-only observability plus a policy editor, not the enforcement point itself.
 
 #### `list_gateway_events`
 List recent tamper-evident Agent Gateway audit events.
@@ -2702,7 +2702,7 @@ Update narration config. Persists via `config.save()`.
 
 #### Notifications
 - `execution_narration` — non-blocking, fired around each action's start/completion. Payload: `{ "text": "...", "plan_id": "..." }`.
-- `execution_interrupt` — a plan (via the Agent Gateway's critic verdict), a single browser action (via the pre-execution target assessment), or an autonomous action's "simulate before executing" preview was flagged/surfaced before running. Payload: `{ "plan_id": "interrupt_xxxxxxxx", "reason": "...", "kind": "plan_risk"|"target_assessment"|"action_preview", "timeout_seconds": 120.0 }`; resolve via `confirm` with the same `plan_id`. When `kind == "action_preview"` (see **Simulate Before Executing** in SECURITY.md), the payload also carries a `preview` object: `{ "screenshot_base64": "...", "bbox": { "x": 10, "y": 20, "w": 80, "h": 30 } | null, "target_label": "Submit button" | null, "caption": "About to click: Save", "dom_diff": { "change_score": 0.42, "summary": "...", ... } | null }` — `bbox` is in pixel coordinates relative to the screenshot image; `dom_diff` is only present for the 5 browser action types and only when a browser session was already open.
+- `execution_interrupt` — a plan (via the Agent Gateway's critic verdict), a single browser action (via the pre-execution target assessment), or an autonomous action's "simulate before executing" preview was flagged/surfaced before running. Payload: `{ "plan_id": "interrupt_xxxxxxxx", "reason": "...", "kind": "plan_risk"|"target_assessment"|"action_preview", "timeout_seconds": 120.0 }`; resolve via `confirm` with the same `plan_id`. When `kind == "action_preview"` (see **Simulate Before Executing** in docs/SECURITY_DESIGN.md), the payload also carries a `preview` object: `{ "screenshot_base64": "...", "bbox": { "x": 10, "y": 20, "w": 80, "h": 30 } | null, "target_label": "Submit button" | null, "caption": "About to click: Save", "dom_diff": { "change_score": 0.42, "summary": "...", ... } | null }` — `bbox` is in pixel coordinates relative to the screenshot image; `dom_diff` is only present for the 5 browser action types and only when a browser session was already open.
 - `execution_interrupt_timeout` / `execution_interrupt_denied` — the interrupt-and-wait ended without confirmation (timed out, or the user chose Stop); `plan_id` matches the originating `execution_interrupt`.
 
 ---
