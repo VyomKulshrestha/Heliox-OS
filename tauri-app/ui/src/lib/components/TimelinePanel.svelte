@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { call } from "../api/daemon";
   import { settings } from "../stores/settings";
+  import ExcludedAppsList from "./ExcludedAppsList.svelte";
 
   type Span = { start: number; end: number; app: string; title: string };
   type AppTime = { app: string; seconds: number; top_titles: string[] };
@@ -93,8 +94,8 @@
       <h3 id="timeline-heading">Activity timeline</h3>
       <p>
         Records which app and window title you had in front, and when, so you can ask "what was I working on yesterday
-        afternoon?". Never pixels or screen text. Password managers and private windows are skipped, and it stays on
-        this computer for {$settings.timeline?.retention_days ?? 7} days.
+        afternoon?". Never pixels or screen text. Password managers, private windows and the apps listed below are
+        skipped, and it stays on this computer for {$settings.timeline?.retention_days ?? 7} days.
       </p>
       {#if enabled && status}
         <small
@@ -163,6 +164,10 @@
       {/if}
     {/if}
   {/if}
+
+  <div class="excluded-apps">
+    <ExcludedAppsList place="timeline" />
+  </div>
 </section>
 
 <style>
@@ -224,6 +229,10 @@
   }
   .empty {
     padding: 0 20px 14px;
+  }
+  .excluded-apps {
+    padding: 14px 20px;
+    border-top: 1px solid var(--border);
   }
   .rows {
     margin: 0;

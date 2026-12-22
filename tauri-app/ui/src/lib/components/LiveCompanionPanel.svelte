@@ -5,6 +5,7 @@
   import { settings } from "../stores/settings";
   import { NOT_CHANGED } from "../api/configSync";
   import LiveShellCheck from "./LiveShellCheck.svelte";
+  import ExcludedAppsList from "./ExcludedAppsList.svelte";
 
   type Kind = { kind: string; label: string };
   type Timing = {
@@ -307,7 +308,7 @@
       />
       <span
         >The text field you're typing in{readsFocusedText ? "" : " (not available on this system)"}. Never password
-        fields, password managers, Heliox itself, or apps you excluded from the timeline.</span
+        fields, password managers, Heliox itself, or the apps listed below.</span
       >
     </label>
     {#if cfg.read_focused_text && reader?.message}
@@ -354,6 +355,10 @@
         {cfg.grounded_model || "qwen3.5:4b"} in Ollama, on this computer, helps with paraphrases if it is installed.</span
       >
     </label>
+  </div>
+
+  <div class="block">
+    <ExcludedAppsList place="live" liveOn={cfg.enabled} />
   </div>
 
   <LiveShellCheck />
