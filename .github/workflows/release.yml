@@ -274,8 +274,9 @@ jobs:
             staging release is published only after PyPI and every platform
             installer pass their release gates.
 
-            Python 3.11+ is required. The desktop app creates its private
-            environment on first launch.
+            On first launch the desktop app sets up its own environment. It
+            shows the download sizes first and downloads a private Python when
+            the computer has no suitable one.
           generateReleaseNotes: true
           releaseDraft: true
           prerelease: true
