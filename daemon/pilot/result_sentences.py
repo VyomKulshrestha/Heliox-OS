@@ -1232,7 +1232,8 @@ def trigger_fire_sentence(trigger: Any, outcome: str, *, error: str = "", second
     """What the person is told about one fire. ``outcome``: ran, failed (``error`` is already a plain sentence),
     timeout, fault, waits (a step needs an approval nobody gave), unreadable, unavailable, job_done, job_failed, notice
     (a notice-only trigger: what happened, by the file's name), refused (a step its maker may not do), older_maker
-    (the same for a trigger stored before its maker was kept)."""
+    (the same for a trigger stored before its maker was kept), skill_waits (``error`` is the id of a skill whose code
+    the person has not approved)."""
     entry = trigger_entry(trigger)
     named = trigger_named(entry)
     lead = named[:1].upper() + named[1:] + " fired"
@@ -1256,6 +1257,11 @@ def trigger_fire_sentence(trigger: Any, outcome: str, *, error: str = "", second
         ),
         "unreadable": f"{lead}, but I could not read its stored steps, so nothing ran.",
         "refused": f"{lead}, but I did not do what it asks ({job}): that is not allowed from where the trigger was made.",
+        "skill_waits": (
+            f"{lead}, but I did not run the skill {error or 'it uses'}: Heliox now runs a skill only after you approve "
+            f"its code. Ask for {error or 'the skill'} once by typing it in the window: its code is shown on a card, "
+            "and after you approve it, this trigger runs it again."
+        ),
         "older_maker": (
             f"{lead}, but I did not do what it asks ({job}). It was made with an older version of Heliox, which did "
             "not keep who made it, and Heliox no longer runs that for a trigger without knowing. Ask for the trigger "

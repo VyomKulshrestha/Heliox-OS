@@ -1027,6 +1027,21 @@ def card_indices(plan: Any, force_all_actions: bool = False) -> list[int]:
     return [i for i, a in enumerate(plan.actions) if a.requires_confirmation or a.asks_every_time]
 
 
+def _skill_waiting_for_approval(actions: Sequence[Any]) -> str:
+    """The id of a skill a stored step runs whose code the person has not approved and the step's card never showed
+    (no pinned code: a step stored before skills asked first), or ""."""
+    from pilot.actions import ActionType
+    from pilot.skills.approval import pending_path
+
+    for action in actions:
+        if getattr(action, "action_type", None) != ActionType.SKILL_RUN:
+            continue
+        skill_id = str(getattr(action.parameters, "skill_id", "") or "")
+        if pending_path(skill_id) is not None and not str(getattr(action.parameters, "code_sha256", "") or ""):
+            return skill_id
+    return ""
+
+
 async def card_facts(actions: Sequence[Any], only: Sequence[int] | None = None) -> list[Any]:
     """What pilot.effect_facts measured about each step's target, in order (``only``: the steps the card shows; the
     others are not measured). One metadata lookup per file step at once; a folder's walk off the event loop, within
@@ -13341,6 +13356,12 @@ class PilotServer:
                 trigger, trigger_fire_sentence(trigger, "unreadable"), key=f"{trigger.id}:unreadable"
             )
             return
+        skill = _skill_waiting_for_approval(actions)
+        if skill:
+            # A stored skill step whose code the person has not approved since skills ask first: nothing runs, and
+            # the person is told once how to approve it.
+            await self._trigger_waits(trigger, what, why="skill not approved", skill=skill)
+            return
         creator, scope = self._trigger_scope(trigger)
         gateway = getattr(self, "_agent_gateway", None)
         refused = gateway.steps_reason(list(actions), creator, scope) if gateway is not None else ""
@@ -13415,7 +13436,7 @@ class PilotServer:
         )
         await self._trigger_told(trigger, sentence, key=fire_key, pending=None)
 
-    async def _trigger_waits(self, trigger: Any, what: str, *, why: str = "needs approval") -> None:
+    async def _trigger_waits(self, trigger: Any, what: str, *, why: str = "needs approval", skill: str = "") -> None:
         """A fire whose step needs an approval nobody gave: nothing runs, the trigger records the waiting fire, and the
         person is told in one sentence (again at most once an hour while it keeps firing)."""
         from pilot.result_sentences import trigger_fire_sentence
@@ -13424,7 +13445,7 @@ class PilotServer:
         previous = dict(getattr(trigger, "pending", None) or {})
         told_at = float(previous.get("told_at") or 0.0)
         retell = now - told_at >= TRIGGER_RETELL_SECONDS
-        if why in {"not allowed", "older maker"}:
+        if why in {"not allowed", "older maker", "skill not approved"}:
             retell = previous.get("why") != why  # said once, kept on the trigger across restarts
         pending = {
             "fired_at": now,
@@ -13433,8 +13454,8 @@ class PilotServer:
             "steps": what,
             "told_at": now if retell else told_at,
         }
-        outcome = {"needs approval": "waits", "older maker": "older_maker"}
-        sentence = trigger_fire_sentence(trigger, outcome.get(why, "refused"))
+        outcome = {"needs approval": "waits", "older maker": "older_maker", "skill not approved": "skill_waits"}
+        sentence = trigger_fire_sentence(trigger, outcome.get(why, "refused"), error=skill)
         await self._append_experience(
             ExperienceEventType.OUTCOME_VERIFIED,
             idempotency_key=f"task:trigger-{trigger.id}-{getattr(trigger, 'fire_count', 0)}:trigger_waits",

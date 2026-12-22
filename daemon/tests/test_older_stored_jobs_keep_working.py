@@ -8,6 +8,7 @@ the trigger store entry before ``created_source``). What is enforced:
   a typed maker's in the same way; any other trigger keeps the narrowest scope, and the person is told once, across
   restarts, that it was made with an older version and how to bring it back.
 - A record that names its maker is left as it is.
+- A stored skill step whose skill waits for approval is not run, and the person is told once how to approve it.
 """
 
 from __future__ import annotations
@@ -18,7 +19,9 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
-from pilot.actions import Action, ActionPlan, ActionResult, ActionType, FileParams
+import pytest
+
+from pilot.actions import Action, ActionPlan, ActionResult, ActionType, FileParams, SkillRunParams
 from pilot.agents.planner import Planner
 from pilot.config import PilotConfig
 from pilot.security.gateway import AgentGateway, InvocationSource, SourceProfile, TaskScopeOverride
@@ -315,3 +318,43 @@ async def test_a_trigger_that_names_its_maker_is_left_as_it_is(tmp_path, monkeyp
     engine = _engine(path, monkeypatch)
     trigger = engine.get_trigger("spoken")
     assert (trigger.created_source, trigger.created_scope) == ("voice", voice)
+
+
+# ── A stored skill step ──────────────────────────────────────────────
+
+
+@pytest.fixture
+def waiting_skill(tmp_path, monkeypatch):
+    from pilot.skills import approval
+
+    skill_file = tmp_path / "numbers.py"
+    skill_file.write_text("# a skill\n", encoding="utf-8")
+    registry = SimpleNamespace(pending={"team.numbers": str(skill_file)})
+    monkeypatch.setattr(approval, "_registry", registry)
+    return registry
+
+
+async def test_an_older_skill_step_waits_for_its_code_to_be_approved_and_is_told_once(
+    tmp_path, monkeypatch, waiting_skill
+):
+    skill = Action(
+        action_type=ActionType.SKILL_RUN, target="team.numbers", parameters=SkillRunParams(skill_id="team.numbers")
+    )
+    path = tmp_path / "triggers.json"
+    _write_store(path, _old_trigger("skill", steps=[skill], approved=True))
+    engine = _engine(path, monkeypatch)
+    recorder = _Recorder()
+    server = _server(recorder)
+    await server._dispatch_reactive_trigger(engine.get_trigger("skill"))
+    await server._dispatch_reactive_trigger(engine.get_trigger("skill"))
+    assert recorder.calls == []
+    [said] = _told(server)
+    assert said.endswith(
+        "but I did not run the skill team.numbers: Heliox now runs a skill only after you approve its code. Ask for "
+        "team.numbers once by typing it in the window: its code is shown on a card, and after you approve it, this "
+        "trigger runs it again."
+    )
+    # The person approved the skill's code by typing: it is no longer waiting, and the next fire runs it.
+    waiting_skill.pending.clear()
+    await server._dispatch_reactive_trigger(engine.get_trigger("skill"))
+    assert len(recorder.calls) == 1
