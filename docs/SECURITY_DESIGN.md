@@ -1192,6 +1192,21 @@ Voice-started workflows run under the same voice permission ceiling as
 interactive voice commands (the `voice` source profile is passed as their
 scope override), and they arm the human takeover watcher like background jobs.
 
+What a person may ask for by typing they may ask for by speaking at the
+computer; only the approval differs. A step of a spoken request (or of a job
+started by voice) that the `voice` profile does not allow outright and the
+typed ceiling does is not refused: it raises an approval card that always asks,
+and only a click or a typed confirmation in the window approves it. The `voice`
+profile stays "what a spoken request may do without a card". The gateway's one
+rule (`AgentGateway.step_reason`) applies this to the preview before a card and
+to the run-time check alike. Still refused for a spoken request, with the
+spoken-request sentence: a step that asks for administrator rights, a system
+schedule or a write the system runs later, a step to a local address or a
+local-only name, a step the voice profile denies by name, a trigger or schedule
+whose stored steps the voice ceiling refuses, and whatever the typed ceiling
+refuses. Phone requests, jobs nobody started, triggers and schedules keep their
+own ceilings.
+
 ## Gesture approval needs a visible dialog and a fresh hand
 
 A thumbs-up or palm push approves only the actions checked in the confirmation
