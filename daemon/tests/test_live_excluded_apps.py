@@ -57,8 +57,43 @@ async def save_list(server, names):
     return await server._handle_update_config({"section": "timeline", "values": {"excluded_apps": names}}, MagicMock())
 
 
+def window_dialog(server, monkeypatch, answer: list[bool]) -> list[list[str]]:
+    """The daemon's approval dialog as the window answers it (answer[0]); each question's settings are recorded."""
+    asked: list[list[str]] = []
+
+    async def dialog(plan_id, plan, ws, **kwargs):
+        asked.append([row["setting"] for row in kwargs["shown"]])
+        return answer[0], ({0} if answer[0] else set()), {0}
+
+    monkeypatch.setattr(server, "_wait_for_confirmation", dialog)
+    return asked
+
+
 @pytest.mark.asyncio
-async def test_an_app_added_in_settings_is_not_read_at_the_very_next_check(server):
+async def test_adding_an_app_never_asks(server, monkeypatch):
+    asked = window_dialog(server, monkeypatch, [False])
+    assert (await save_list(server, ["Slack"]))["status"] == "ok"
+    assert (await save_list(server, ["Slack", "Notes"]))["status"] == "ok"
+    assert asked == [] and server.config.timeline.excluded_apps == ["Slack", "Notes"]
+
+
+@pytest.mark.asyncio
+async def test_taking_an_app_off_or_emptying_the_list_is_confirmed_once_in_the_window(server, monkeypatch):
+    server.config.timeline.excluded_apps = ["Slack", "Notes"]
+    answer = [False]
+    asked = window_dialog(server, monkeypatch, answer)
+    result = await save_list(server, ["Notes"])
+    assert result["status"] == "cancelled" and asked == [["timeline.excluded_apps"]]
+    assert server.config.timeline.excluded_apps == ["Slack", "Notes"]  # declined: nothing changed
+    assert (await save_list(server, ["slack.exe", "notes"]))["status"] == "ok" and len(asked) == 1  # the same apps
+    answer[0] = True
+    assert (await save_list(server, []))["status"] == "ok" and len(asked) == 2
+    assert server.config.timeline.excluded_apps == []
+
+
+@pytest.mark.asyncio
+async def test_an_app_added_in_settings_is_not_read_at_the_very_next_check(server, monkeypatch):
+    window_dialog(server, monkeypatch, [True])  # emptying the list again is approved in the window
     first = await server._live_observe()
     assert first is not None and first.text and server._live_reader.reads == 1
 
@@ -76,7 +111,8 @@ async def test_an_app_added_in_settings_is_not_read_at_the_very_next_check(serve
 
 
 @pytest.mark.asyncio
-async def test_the_timeline_follows_the_same_saved_list(server, tmp_path):
+async def test_the_timeline_follows_the_same_saved_list(server, tmp_path, monkeypatch):
+    window_dialog(server, monkeypatch, [True])  # emptying the list again is approved in the window
     from pilot.workflows.activity_timeline import ActivityTimeline
 
     server.config.timeline.enabled = True
@@ -127,7 +163,8 @@ async def test_a_list_past_the_limits_is_refused_and_nothing_changes(server, nam
 
 
 @pytest.mark.asyncio
-async def test_fifty_names_and_a_duplicate_are_accepted_and_match_as_one(server):
+async def test_fifty_names_and_a_duplicate_are_accepted_and_match_as_one(server, monkeypatch):
+    window_dialog(server, monkeypatch, [True])  # going back to two names takes 48 off: the window approves it
     fifty = [f"app{number}" for number in range(49)] + ["Slack"]
     assert (await save_list(server, fifty))["status"] == "ok"
     assert len(server.config.timeline.excluded_apps) == 50

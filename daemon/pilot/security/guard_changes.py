@@ -369,6 +369,27 @@ def section_widenings(
             "Keep the activity timeline",
             "Heliox will record which app and window title are in front, and when, on this computer.",
         )
+        if isinstance(values.get("excluded_apps"), list):
+            # Taking an app off the list of apps Heliox never reads lets Live and the timeline read it again; adding
+            # one only narrows. Names match as the reader matches them (focused_text_policy.excluded_name).
+            from pilot.live.focused_text_policy import excluded_name
+
+            kept = {excluded_name(str(name)) for name in values["excluded_apps"]}
+            removed = [
+                str(name).strip()
+                for name in now.get("excluded_apps") or []
+                if excluded_name(str(name)) and excluded_name(str(name)) not in kept
+            ]
+            if removed:
+                names = ", ".join(removed)
+                found.append(
+                    Widening(
+                        "timeline.excluded_apps",
+                        f"Let Heliox read {names} again",
+                        f"Live and the activity timeline will be able to read the windows of {names}, on this "
+                        "computer, while they are on.",
+                    )
+                )
     elif section == "supervision":
         # What it watches counts while supervision is on: turning it on with the hook set, or the hook on while it is.
         was_on, will_be_on = bool(now.get("enabled")), _bool(values, "enabled", now.get("enabled"))
