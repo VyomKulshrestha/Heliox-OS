@@ -1401,10 +1401,13 @@ class AutonomousExecutor:
                 )
                 # The job's origin bounds every path below, read again each round so a saved profile change holds.
                 round_source, scope = ceiling()
+                # A spoken job's step that typing allows is not refused: it raises a card only the window approves.
                 refused = [
                     action
                     for action in plan.actions
-                    if refused_under(config_of(self._executor), action, round_source, scope)
+                    if refused_under(
+                        config_of(self._executor), action, round_source, scope, spoken=job_origin == JobOrigin.SPOKEN
+                    )
                 ]
                 if refused:
                     # Refused because of who started the job, whatever anyone answers: no card, nothing runs.

@@ -27,6 +27,7 @@ widen it — see `resolve_effective_profile()`.
 from __future__ import annotations
 
 import logging
+import sys
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -753,6 +754,51 @@ def ceiling_reason(
     return ""
 
 
+def allowances_for(config: PilotConfig | None, source: InvocationSource) -> dict[str, int]:
+    """The built-in per-action allowances of ``source`` (SPECIALIST_ACTION_CEILINGS), only while the person has
+    saved no profile of their own for it: a saved profile is their decision and is never widened."""
+    saved = config.gateway.source_profiles.get(source.value) if config is not None else None
+    if saved is not None and saved != DEFAULT_SOURCE_PROFILES.get(source.value):
+        return {}
+    return SPECIALIST_ACTION_CEILINGS.get(source.value, {})
+
+
+def spoken_request(source: InvocationSource) -> bool:
+    """Whether the plan being judged was asked for by a person speaking at the computer: the request's own source
+    (``source_scope.CREATING``, else ``source``) is the voice, and no job other than a spoken one is running it (a
+    trigger, a schedule or a recording made by voice runs as its maker, not as someone speaking now)."""
+    from pilot.security.source_scope import CREATING
+
+    creating = CREATING.get()
+    if (creating[0] if creating is not None else source) != InvocationSource.VOICE:
+        return False
+    autonomous = sys.modules.get("pilot.agents.autonomous")
+    job = autonomous.RUNNING_JOB.get() if autonomous is not None else None
+    return job is None or str(getattr(job, "origin", "")) == "spoken"
+
+
+def spoken_may_ask(
+    config: PilotConfig | None, action: Any, source: InvocationSource, override: TaskScopeOverride | None = None
+) -> bool:
+    """For a spoken request: whether a step the voice ceiling refuses may run after a card clicked or confirmed by
+    typing in the window. What a person may ask for by typing they may ask for by speaking; a spoken word can deny or
+    stop and never approves. The voice ceiling stays "what a spoken request may do without a card". Not for: what only
+    a typed request may do (a step that asks for administrator rights, a system schedule or a write the system runs
+    later, a step to a local address or a local-only name, whose address must be in the person's own typed words), a
+    step the voice profile or the request's scope denies by name, and what the typed ceiling refuses (``source`` is
+    the step's carrier; the voice itself is judged as a typed request)."""
+    if refused_for_source(action, InvocationSource.VOICE.value) or reaches_local_address(action):
+        return False
+    if action.action_type == ActionType.SCHEDULE_CREATE or ActionType.SCHEDULE_CREATE.value in counts_as(action):
+        return False
+    denied = set(profile_for(config, InvocationSource.VOICE).deny_action_types)
+    denied |= set(override.deny_action_types if override is not None else ())
+    if action.action_type.value in denied or counts_as(action) & denied:
+        return False
+    typed = InvocationSource.INTERACTIVE if source == InvocationSource.VOICE else source
+    return not ceiling_reason(action, typed, profile_for(config, typed), None, allowances_for(config, typed))
+
+
 def stored_steps(action: Any) -> list[Any]:
     """The steps ``action`` keeps to run later, judged as if its creator asked for each directly: a trigger's stored
     steps, and the command a system schedule will run (as a shell command)."""
@@ -832,12 +878,28 @@ class AgentGateway:
         return profile_for(self._config, source)
 
     def _allowances_for(self, source: InvocationSource) -> dict[str, int]:
-        """The built-in per-action allowances of ``source`` (SPECIALIST_ACTION_CEILINGS), only while the person has
-        saved no profile of their own for it: a saved profile is their decision and is never widened."""
-        saved = self._config.gateway.source_profiles.get(source.value)
-        if saved is not None and saved != DEFAULT_SOURCE_PROFILES.get(source.value):
-            return {}
-        return SPECIALIST_ACTION_CEILINGS.get(source.value, {})
+        return allowances_for(self._config, source)
+
+    def step_reason(
+        self,
+        action: Any,
+        source: InvocationSource,
+        scope_override: TaskScopeOverride | None,
+        *,
+        spoken: bool | None = None,
+    ) -> str:
+        """Why the gateway refuses ``action`` run by ``source`` under ``scope_override``, or "": the one rule
+        (``ceiling_reason``, and ``stored_step_reason`` for work kept for later) that the run-time check and the
+        preview before a card share. For a spoken request (``spoken``; by default ``spoken_request``) a step in the
+        band ``spoken_may_ask`` names is not refused: it needs a card, which only the window approves."""
+        profile = resolve_effective_profile(self._profile_for(source), scope_override)
+        reason = ceiling_reason(
+            action, source, profile, scope_override, self._allowances_for(source)
+        ) or self.stored_step_reason(action, source, scope_override)
+        if reason and (spoken_request(source) if spoken is None else spoken):
+            if not stored_steps(action) and spoken_may_ask(self._config, action, source, scope_override):
+                return ""
+        return reason
 
     async def authorize(
         self,
@@ -860,12 +922,11 @@ class AgentGateway:
         override_restricted = override_applied and profile != self._profile_for(source)
 
         reasons: list[str] = []
+        spoken = spoken_request(source)
         for index, action in enumerate(plan.actions):
             family = action_family(action.action_type)
             tier = int(action.permission_tier)
-            action_reason = ceiling_reason(
-                action, source, profile, scope_override, self._allowances_for(source)
-            ) or self.stored_step_reason(action, source, scope_override)
+            action_reason = self.step_reason(action, source, scope_override, spoken=spoken)
 
             if action_reason:
                 reasons.append(action_reason)
@@ -918,18 +979,18 @@ class AgentGateway:
         actions: list[Any],
         sources: list[InvocationSource],
         scope_override: TaskScopeOverride | None = None,
+        *,
+        spoken: bool | None = None,
     ) -> list[tuple[int, str]]:
         """Before an approval card: (index, reason) for each step the gateway will refuse whatever the person answers,
-        each checked under the source that will run it (``sources``, one per step). Nothing is recorded; the
-        critic is not asked (its verdict is a review, not a ceiling)."""
+        each checked under the source that will run it (``sources``, one per step), by the same rule as the run-time
+        check (``step_reason``; ``spoken`` says whether a person speaking asked for the plan). Nothing is recorded;
+        the critic is not asked (its verdict is a review, not a ceiling)."""
         if not self._config.gateway.enabled:
             return []
         found = []
         for index, (action, source) in enumerate(zip(actions, sources, strict=True)):
-            profile = resolve_effective_profile(self._profile_for(source), scope_override)
-            reason = ceiling_reason(
-                action, source, profile, scope_override, self._allowances_for(source)
-            ) or self.stored_step_reason(action, source, scope_override)
+            reason = self.step_reason(action, source, scope_override, spoken=spoken)
             if reason:
                 found.append((index, reason))
         return found

@@ -4223,7 +4223,11 @@ class PilotServer:
         self, plan: Any, invocation_source: Any, scope_override: Any, *, dry_run: bool
     ) -> list[tuple[int, str]]:
         """(index, reason) for each step the gateway will refuse under the source that will run it: the specialist the
-        orchestrator gives it to, or ``invocation_source`` when there is no orchestrator. Checked before the card."""
+        orchestrator gives it to, or ``invocation_source`` when there is no orchestrator. Checked before the card. A
+        spoken request's step that typing allows is not refused here or at run time: it needs a card the window
+        approves (``AgentGateway.step_reason``)."""
+        from pilot.security.gateway import InvocationSource
+
         gateway = getattr(self, "_agent_gateway", None)
         if gateway is None or dry_run or not plan.actions:
             return []
@@ -4231,7 +4235,9 @@ class PilotServer:
             sources = self._orchestrator.invocation_sources(plan)
         else:
             sources = [invocation_source] * len(plan.actions)
-        return gateway.preview_denials(list(plan.actions), sources, scope_override)
+        return gateway.preview_denials(
+            list(plan.actions), sources, scope_override, spoken=invocation_source == InvocationSource.VOICE
+        )
 
     async def _record_request_fault(
         self, task_id: str, interaction_id: str, exc: BaseException, answer: dict[str, Any]

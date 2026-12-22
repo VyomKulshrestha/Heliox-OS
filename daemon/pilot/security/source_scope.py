@@ -279,16 +279,25 @@ def harmless_kinds() -> list[str]:
 
 
 def refused_under(
-    config: PilotConfig | None, action: Any, source: InvocationSource, scope: TaskScopeOverride | None
+    config: PilotConfig | None,
+    action: Any,
+    source: InvocationSource,
+    scope: TaskScopeOverride | None,
+    *,
+    spoken: bool = False,
 ) -> str:
     """Why the gateway's rule (``ceiling_reason``) refuses ``action`` asked for directly under ``source`` narrowed by
-    ``scope``; "" when it does not. Nothing is recorded."""
-    from pilot.security.gateway import ceiling_reason
+    ``scope``; "" when it does not. With ``spoken`` (a person speaking asked for it) a step the voice ceiling refuses
+    and a typed request may run after its card is not refused (``gateway.spoken_may_ask``). Nothing is recorded."""
+    from pilot.security.gateway import ceiling_reason, spoken_may_ask, stored_steps
 
     if config is not None and not config.gateway.enabled:
         return ""
     profile = resolve_effective_profile(profile_for(config, source), scope)
-    return ceiling_reason(action, source, profile, scope)
+    reason = ceiling_reason(action, source, profile, scope)
+    if reason and spoken and not stored_steps(action) and spoken_may_ask(config, action, source, scope):
+        return ""
+    return reason
 
 
 def refusals(
