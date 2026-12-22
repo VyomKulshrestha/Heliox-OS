@@ -61,8 +61,9 @@ class ScheduledRun:
     last_status: str = ""  # started | missed | skipped_still_running | failed_to_start
     created_at: float = 0.0
     # Who made the schedule: the gateway source and scope of the request that created it. Every run is a MAKER job
-    # under them (pilot.security.source_scope.job_ceiling); a schedule stored without them runs under the narrowest
-    # source that could have made it.
+    # under them (pilot.security.source_scope.job_ceiling). Only the window can make a schedule, so one stored before
+    # these fields existed is a typed maker's, within what background jobs could do then
+    # (pilot.security.source_scope.window_made_before_makers); ScheduledRunStore.list records that on it once.
     created_source: str = ""
     created_scope: dict[str, Any] | None = None
 
@@ -174,12 +175,30 @@ class ScheduledRunStore:
         async with self._connect() as db, db.execute("SELECT record_json FROM scheduled_runs") as cursor:
             rows = await cursor.fetchall()
         runs = []
+        older: list[ScheduledRun] = []
         for (raw,) in rows:
             try:
-                runs.append(ScheduledRun.from_dict(json.loads(raw)))
+                data = json.loads(raw)
+                runs.append(ScheduledRun.from_dict(data))
             except (TypeError, ValueError):
                 logger.warning("Skipping unreadable scheduled run record")
+                continue
+            if "created_source" not in data:
+                older.append(runs[-1])
+        for run in older:
+            await self._record_window_maker(run)
         return sorted(runs, key=lambda run: run.created_at)
+
+    async def _record_window_maker(self, run: ScheduledRun) -> None:
+        """A schedule stored before its maker was kept: only the window could make one, so its maker is the typed
+        source, within what a background job could do then. Recorded once, so the question is not asked again."""
+        from pilot.security.source_scope import window_made_before_makers
+
+        run.created_source, run.created_scope = window_made_before_makers()
+        try:
+            await self.save(run)
+        except Exception:  # noqa: BLE001 - the run still carries its maker in memory
+            logger.warning("Could not record the maker of scheduled run %s", run.run_id, exc_info=True)
 
     async def get(self, run_id: str) -> ScheduledRun | None:
         return next((run for run in await self.list() if run.run_id == run_id), None)

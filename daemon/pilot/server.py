@@ -13348,7 +13348,8 @@ class PilotServer:
             # Its maker could not run a step now (a profile tightened since, or a trigger stored without its maker):
             # nothing runs, and the fire waits like one that needs approval.
             logger.info("Trigger %s fired; a stored step is refused under its maker's scope: %s", trigger.id, refused)
-            await self._trigger_waits(trigger, what, why="not allowed")
+            older = not str(getattr(trigger, "created_source", "") or "")
+            await self._trigger_waits(trigger, what, why="older maker" if older else "not allowed")
             return
         if any(action.requires_confirmation or action.asks_every_time for action in actions) and not getattr(
             trigger, "steps_approved", False
@@ -13423,8 +13424,8 @@ class PilotServer:
         previous = dict(getattr(trigger, "pending", None) or {})
         told_at = float(previous.get("told_at") or 0.0)
         retell = now - told_at >= TRIGGER_RETELL_SECONDS
-        if why == "not allowed":
-            retell = previous.get("why") != why  # said once: asking again will not change it
+        if why in {"not allowed", "older maker"}:
+            retell = previous.get("why") != why  # said once, kept on the trigger across restarts
         pending = {
             "fired_at": now,
             "fires": int(previous.get("fires") or 0) + 1,
@@ -13432,7 +13433,8 @@ class PilotServer:
             "steps": what,
             "told_at": now if retell else told_at,
         }
-        sentence = trigger_fire_sentence(trigger, "waits" if why == "needs approval" else "refused")
+        outcome = {"needs approval": "waits", "older maker": "older_maker"}
+        sentence = trigger_fire_sentence(trigger, outcome.get(why, "refused"))
         await self._append_experience(
             ExperienceEventType.OUTCOME_VERIFIED,
             idempotency_key=f"task:trigger-{trigger.id}-{getattr(trigger, 'fire_count', 0)}:trigger_waits",
@@ -13495,6 +13497,11 @@ class PilotServer:
         if trigger is None:
             return
         done = str(params.get("status") or "") in {"success", "partial"}
+        job = self._autonomous.get_job(job_id) if self._autonomous is not None else None
+        if not done and getattr(job, "refusal", "") and not str(getattr(trigger, "created_source", "") or ""):
+            # A trigger stored before its maker was kept, whose job a step was refused for: told once what to do.
+            await self._trigger_waits(trigger, str(getattr(trigger, "action_command", "") or ""), why="older maker")
+            return
         sentence = trigger_fire_sentence(trigger, "job_done" if done else "job_failed")
         await self._trigger_told(trigger, sentence, key=f"job-{job_id}")
 

@@ -276,7 +276,9 @@ class Trigger:
     local_hosts: list[str] = field(default_factory=list)
     # Who made the trigger: the gateway source of the request or job, and the scope it ran under (a TaskScopeOverride
     # as JSON; pilot.security.source_scope). Every fire runs the stored steps under ``trigger_steps`` narrowed by
-    # these, checked again then. "" (a store from before this field): the narrowest source that could have made it.
+    # these, checked again then. A store from before this field: stored steps the person approved on a card are a
+    # typed maker's (``_trigger_from_store``); any other trigger keeps "", the narrowest source that could have made it,
+    # until the person asks for it again.
     created_source: str = ""
     created_scope: dict[str, Any] | None = None
 
@@ -795,13 +797,20 @@ class TriggerEngine:
             logger.warning("The trigger store has version %r; it is loaded but will not be overwritten", version)
             self._store_writable = False
         self._wanted_running = data.get("engine_running") is True
+        recorded = False
         for index, entry in enumerate(data["triggers"]):
             trigger = self._trigger_from_store(entry)
             if trigger is None:
                 logger.warning("Skipped damaged trigger entry #%d in the trigger store", index)
                 continue
+            recorded = self._record_window_maker(trigger, entry) or recorded
             self._triggers[trigger.id] = trigger
         logger.info("Loaded %d trigger(s) from the trigger store", len(self._triggers))
+        if recorded:
+            try:
+                self._save()
+            except OSError:
+                logger.warning("The trigger store could not record the makers of its older triggers")
 
     @staticmethod
     def _trigger_from_store(entry: Any) -> Trigger | None:
@@ -881,6 +890,25 @@ class TriggerEngine:
             )
         except (KeyError, TypeError):
             return None
+
+    @staticmethod
+    def _record_window_maker(trigger: Trigger, entry: dict[str, Any]) -> bool:
+        """A trigger stored before its maker was kept, whose stored steps include one that needs approval and are
+        approved: the person approved exactly these steps on a card in the window (a spoken word never approves a
+        card), so its maker is the typed source, within what a trigger's stored steps could do then
+        (source_scope.window_made_before_makers). True when it was recorded."""
+        if "created_source" in entry or not trigger.steps_approved or not trigger.steps:
+            return False
+        try:
+            actions = fire_actions(trigger)
+        except ValueError:
+            return False
+        if not any(action.requires_confirmation or action.asks_every_time for action in actions):
+            return False
+        from pilot.security.source_scope import window_made_before_makers
+
+        trigger.created_source, trigger.created_scope = window_made_before_makers()
+        return True
 
     def _save(self) -> None:
         """Write the whole store atomically (a temporary file, then a rename). No store: nothing to do."""
@@ -1220,6 +1248,11 @@ async def trigger_create(
     )
     if existing is not None and steps_approved and existing.steps and not existing.steps_approved:
         existing.steps_approved = True  # the same steps, approved this time
+        _engine._save()
+    if existing is not None and not existing.created_source and created_by[0] is not None:
+        # A trigger kept from an older version, asked for again: whoever asked now is its maker.
+        existing.created_source, existing.created_scope = _creator_fields(created_by)
+        existing.pending = None
         _engine._save()
     trigger = existing or _engine.create_trigger(
         name,

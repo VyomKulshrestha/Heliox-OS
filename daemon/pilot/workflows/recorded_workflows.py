@@ -198,6 +198,8 @@ class RecordedWorkflowStore:
             raise RuntimeError("Local recordings could not be decrypted with the OS keyring key") from exc
         if not isinstance(records, list):
             raise ValueError("Invalid recorded workflow store")
+        if _record_window_makers(records):
+            self._write(records)
         return records
 
     def _write(self, records: list[dict[str, Any]]) -> None:
@@ -775,7 +777,7 @@ class RecordedWorkflowStore:
                 str(index) for index, step in enumerate(record["steps"]) if step["action_type"] == "manual_text"
             ],
             "schedule": record.get("schedule"),
-            # A recording stored without its maker replays under the narrowest source that could have made it.
+            # Who made the recording (a recording stored before makers were kept has the window's, _read).
             "created_source": str(record.get("created_source") or ""),
             "created_scope": record.get("created_scope") if isinstance(record.get("created_scope"), dict) else None,
             "feedback_count": len(record.get("feedback", [])),
@@ -1003,6 +1005,20 @@ class RecordedWorkflowStore:
             if due:
                 self._write(records)
             return due
+
+
+def _record_window_makers(records: list[Any]) -> bool:
+    """Record the maker on each recording stored before makers were kept: only the window can start a recording, so
+    it is the typed source, within what a replay could do then (source_scope.window_made_before_makers). True when a
+    record changed."""
+    from pilot.security.source_scope import window_made_before_makers
+
+    changed = False
+    for record in records:
+        if isinstance(record, dict) and "created_source" not in record:
+            record["created_source"], record["created_scope"] = window_made_before_makers()
+            changed = True
+    return changed
 
 
 def recording_actions(workflow: dict[str, Any]) -> list[str]:

@@ -568,7 +568,9 @@ class AutonomousExecutor:
         from pilot.security.source_scope import config_of, refused_under
 
         typing_allows = not refused_under(config_of(self._executor), action, InvocationSource.INTERACTIVE, None)
-        return job_origin_refusal(origin_of(job.origin).value, action, typing_allows=typing_allows)
+        return job_origin_refusal(
+            origin_of(job.origin).value, action, typing_allows=typing_allows, maker_known=bool(job.maker_source)
+        )
 
     def _dry_run_now(self) -> bool:
         config = getattr(self._executor, "_config", None)

@@ -573,7 +573,7 @@ def is_final(action: object, error: str, request: str = "", *, platform: str | N
 SPOKEN_REFUSAL = "I can't do that from a spoken request; type it and I'll ask you first."
 
 
-def job_origin_refusal(origin: str, action: object, *, typing_allows: bool) -> str:
+def job_origin_refusal(origin: str, action: object, *, typing_allows: bool, maker_known: bool = True) -> str:
     """The one sentence a job's report gives for a step refused because of who started the job
     (pilot.security.source_scope.JobOrigin): a job no person started reads harmless things only; a spoken or phone job
     asked for something a typed request may do after its card; anything else plainly."""
@@ -586,6 +586,12 @@ def job_origin_refusal(origin: str, action: object, *, typing_allows: bool) -> s
         )
     if origin in {"spoken", "phone"} and typing_allows:
         return SPOKEN_REFUSAL
+    if origin == "maker" and not maker_known:
+        return (
+            f"I didn't run the {step} step: this job comes from a trigger made with an older version of Heliox, which "
+            "did not keep who made it, and Heliox no longer runs that without knowing. Ask for the trigger again by "
+            "typing it in the window, and it will run as before."
+        )
     if origin == "maker":
         return (
             f"I didn't run the {step} step: whoever set this up couldn't do that directly, so this job can't either. "

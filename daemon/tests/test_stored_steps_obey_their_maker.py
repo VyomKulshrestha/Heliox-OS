@@ -294,7 +294,7 @@ async def test_a_trigger_stored_without_its_maker_fires_under_the_narrowest_scop
     recorder = _Recorder()
     server = _server(recorder)
     await server._dispatch_reactive_trigger(made)
-    assert recorder.calls == [] and engine.get_trigger(made.id).pending["why"] == "not allowed"
+    assert recorder.calls == [] and engine.get_trigger(made.id).pending["why"] == "older maker"
 
 
 async def test_a_trigger_stored_as_words_fires_as_a_job_no_wider_than_its_maker(engine) -> None:

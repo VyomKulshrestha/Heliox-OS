@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any
 
 from pilot.actions import ActionType, PermissionTier
 from pilot.security.gateway import (
+    ActionFamily,
     InvocationSource,
     SourceProfile,
     TaskScopeOverride,
@@ -104,6 +105,28 @@ def interaction_source(name: str | None) -> InvocationSource:
     if key == "mcp":
         return InvocationSource.MCP
     return InvocationSource.UNKNOWN
+
+
+# What every background job could do before stored jobs kept who made them (the autonomous profile a schedule or a
+# recording ran under, and the trigger_steps profile a trigger's stored steps ran under, both the same). A stored job
+# from then never runs wider than it did, and never wider than its maker may today.
+PRE_MAKER_CEILING = TaskScopeOverride(
+    max_tier={
+        ActionFamily.SHELL.value: int(PermissionTier.SYSTEM_MODIFY),
+        ActionFamily.BROWSING.value: int(PermissionTier.SYSTEM_MODIFY),
+        ActionFamily.SYSTEM_CONTROL.value: int(PermissionTier.USER_WRITE),
+        ActionFamily.OTHER.value: int(PermissionTier.SYSTEM_MODIFY),
+    },
+    deny_action_types=["browser_execute_js", "power_shutdown", "power_restart", "registry_write"],
+    allow_root=False,
+)
+
+
+def window_made_before_makers() -> tuple[str, dict[str, Any]]:
+    """(created_source, created_scope) for a stored job only a person at the window could have made, stored before
+    its maker was kept: a schedule, a recording, or a trigger whose stored steps the person approved on a card. The
+    typed source, narrowed by ``PRE_MAKER_CEILING``."""
+    return InvocationSource.INTERACTIVE.value, PRE_MAKER_CEILING.model_dump(mode="json")
 
 
 def stored_source(value: str | None) -> InvocationSource | None:
