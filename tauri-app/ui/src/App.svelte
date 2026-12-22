@@ -28,6 +28,7 @@
   import ParticleBurst from "./lib/components/ParticleBurst.svelte";
   import RunStatus from "./lib/components/RunStatus.svelte";
   import PresenceLine from "./lib/components/PresenceLine.svelte";
+  import UndoCountsCard from "./lib/components/UndoCountsCard.svelte";
   import { presence } from "./lib/stores/presenceNow";
   import AgentRunCard from "./lib/components/AgentRunCard.svelte";
   import PlanChecks from "./lib/components/PlanChecks.svelte";
@@ -39,7 +40,7 @@
   import type { Message } from "./lib/stores/session";
   import { settings } from "./lib/stores/settings";
   import { tick, onDestroy, onMount, untrack } from "svelte";
-  import { Circle, CircleCheck, CircleX, Copy, LoaderCircle, ShieldAlert } from "@lucide/svelte";
+  import { Circle, CircleAlert, CircleCheck, CircleX, Copy, LoaderCircle, ShieldAlert } from "@lucide/svelte";
   import heliosMark from "./assets/heliox-mark.webp";
   import { actionTitle } from "./lib/utils/phase";
   import type { LiveActionState, PlanAction } from "./lib/stores/session";
@@ -271,6 +272,8 @@
   // A burst marks a result or an error arriving now; a chat restored from history arrives all at once and stays still.
   let prevMsgLen = 0;
   const openedAt = Date.now();
+  /** A message that arrived while the window was open: its verified mark or its undo bar draws once. */
+  const arrivedNow = (msg: Message) => msg.timestamp >= openedAt;
   $effect(() => {
     const msgs = $session.messages;
     if (msgs.length > prevMsgLen && (msgs[msgs.length - 1]?.timestamp ?? 0) >= openedAt) {
@@ -798,13 +801,24 @@
             {@render copyControl(msg)}
           </section>
         {:else if msg.type === "result"}
-          <section class="card result-msg has-copy" aria-label={$_("result.label")}>
+          <section
+            class="card result-msg has-copy"
+            class:verified={msg.verification?.passed}
+            class:issues={msg.verification && !msg.verification.passed}
+            class:fresh={arrivedNow(msg)}
+            aria-label={$_("result.label")}
+          >
             <header class="card-head">
               <span class="card-title result-title"
                 ><CircleCheck size={14} aria-hidden="true" />{$_("result.label")}</span
               >
               {#if msg.verification}
-                <span class="chip" class:chip-ok={msg.verification.passed} class:chip-bad={!msg.verification.passed}>
+                <span class="check-mark" class:ok={msg.verification.passed} data-testid="verification-mark">
+                  {#if msg.verification.passed}
+                    <CircleCheck size={14} aria-hidden="true" />
+                  {:else}
+                    <CircleAlert size={14} aria-hidden="true" />
+                  {/if}
                   {msg.verification.passed ? $_("result.verified") : $_("result.issues")}
                 </span>
               {/if}
@@ -868,7 +882,9 @@
                     {$_("task_footer.undo", { values: { count: msg.task.undo.undoable } })}
                   </button>
                 {:else if msg.task.undo?.undone}
-                  <span class="task-note">{$_("task_footer.undone")}</span>
+                  <span class="task-note undone"
+                    ><CircleCheck size={13} aria-hidden="true" />{$_("task_footer.undone")}</span
+                  >
                 {/if}
                 {#if msg.task.receiptId}
                   <button
@@ -903,6 +919,11 @@
           </section>
         {:else if msg.type === "git_conflict" && msg.gitConflict}
           <GitConflictResolver payload={msg.gitConflict} />
+        {:else if msg.undoCounts}
+          <div class="has-copy undo-host">
+            <UndoCountsCard counts={msg.undoCounts} fresh={arrivedNow(msg)} />
+            {@render copyControl(msg)}
+          </div>
         {:else}
           <div class="system-msg has-copy">
             <div class="msg-text prose">
@@ -1538,14 +1559,76 @@
     background: var(--warning-bg);
   }
 
-  .chip-ok {
-    color: var(--success);
-    background: var(--success-bg);
+  /* "Verified" and "Issues detected": a word with its icon, no fill. A result that arrives now draws its check. */
+  .check-mark {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: var(--text-sm);
+    font-weight: 600;
+    color: var(--warning);
   }
 
-  .chip-bad {
-    color: var(--danger);
-    background: var(--danger-bg);
+  .check-mark.ok {
+    color: var(--success);
+  }
+
+  .fresh .check-mark.ok :global(svg > *) {
+    stroke-dasharray: 64;
+    stroke-dashoffset: 0;
+    animation: stroke-draw var(--dur-draw) var(--ease-out) both;
+  }
+
+  /* A 2 px rule on the card's left edge in the verdict's colour; on a result arriving now it settles from full. */
+  .result-msg {
+    position: relative;
+  }
+
+  /* Over the card's own left border, following its rounded corners. */
+  .result-msg.verified::before,
+  .result-msg.issues::before {
+    content: "";
+    position: absolute;
+    top: -1px;
+    bottom: -1px;
+    left: -1px;
+    width: var(--rule);
+    border-radius: var(--radius-md) 0 0 var(--radius-md);
+    background: var(--success);
+    opacity: 0.7;
+  }
+
+  .result-msg.issues::before {
+    background: var(--warning);
+  }
+
+  .result-msg.verified.fresh::before {
+    animation: rule-settle var(--dur-settle) var(--ease-out) both;
+  }
+
+  @keyframes stroke-draw {
+    from {
+      stroke-dashoffset: 64;
+    }
+    to {
+      stroke-dashoffset: 0;
+    }
+  }
+
+  @keyframes rule-settle {
+    from {
+      opacity: 1;
+    }
+    to {
+      opacity: 0.7;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .fresh .check-mark.ok :global(svg > *),
+    .result-msg.verified.fresh::before {
+      animation: none;
+    }
   }
 
   .plan-explanation {
@@ -1815,6 +1898,15 @@
     color: var(--text-secondary);
   }
 
+  .task-note.undone {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: var(--text-sm);
+    font-weight: 600;
+    color: var(--success);
+  }
+
   /* Copy appears on hover or keyboard focus. */
   .has-copy {
     position: relative;
@@ -1822,6 +1914,10 @@
 
   .card.has-copy {
     padding-right: 40px;
+  }
+
+  .undo-host {
+    max-width: 420px;
   }
 
   .copy-button {

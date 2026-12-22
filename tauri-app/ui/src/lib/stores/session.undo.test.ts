@@ -83,6 +83,8 @@ describe("per-task undo", () => {
     expect(state.undoPreview).toBeNull();
     expect(state.undoOffer).toBeNull();
     expect(state.messages.at(-1)?.text).toBe("Undid 1 change.");
+    // The counts travel with the message, for the card that shows them.
+    expect(state.messages.at(-1)?.undoCounts).toEqual({ undone: 1, skipped: 0, failed: 0 });
   });
 
   it("a no in Heliox's dialog undoes nothing and is not an error", async () => {

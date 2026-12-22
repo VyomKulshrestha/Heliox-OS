@@ -4,68 +4,9 @@
  * motion, where everything must be in its final state on the first frame. All data is invented.
  */
 
-import { test, expect, type Page } from "@playwright/test";
-import { gotoApp, clickTab, emitNotification, freezeAnimations } from "./helpers";
-
-export async function openStoppedApproval(page: Page): Promise<void> {
-  await emitNotification(page, "plan_preview", {
-    plan_id: "backup-plan",
-    explanation: "Copy the demo project to the backup drive.",
-    actions: [
-      { action_type: "file_copy", target: "C:\\Projects\\demo-project", parameters: {} },
-      { action_type: "file_delete", target: "C:\\Projects\\demo-project\\build", parameters: {} },
-    ],
-    world_model_enabled: true,
-  });
-  await emitNotification(page, "critic_verdict", {
-    plan_id: "backup-plan",
-    verdict: "WARN",
-    ran: true,
-    findings: [
-      { step: 1, severity: "high", text: "The copy is 41 GB and the backup drive has 12 GB free." },
-      { step: 2, severity: "medium", text: "The build folder is deleted before the copy is checked." },
-    ],
-    recommendation: "Free space on the backup drive first.",
-  });
-  await emitNotification(page, "gnomon_review", {
-    plan_id: "backup-plan",
-    state: "reviewed",
-    escalate: false,
-    scores: { in_scope: 0.96 },
-  });
-  await emitNotification(page, "confirm_required", {
-    plan_id: "backup-plan",
-    reason: "World model paused this plan at 82% predicted risk: the backup drive would be 100% full",
-    request: "Back up the demo project to the backup drive",
-    risk_assessment: {
-      world_model_score: 0.82,
-      prediction_sources: ["size_estimate", "rule"],
-      requires_confirmation: true,
-    },
-    actions: [
-      {
-        index: 0,
-        action_type: "file_copy",
-        target: "C:\\Projects\\demo-project",
-        parameters: { destination: "E:\\Backups\\demo-project" },
-        destructive: false,
-        irreversible: false,
-        requires_root: false,
-        undo: { kind: "undoable", reason: "Heliox can delete the copy." },
-      },
-      {
-        index: 1,
-        action_type: "file_delete",
-        target: "C:\\Projects\\demo-project\\build",
-        parameters: {},
-        destructive: true,
-        irreversible: true,
-        requires_root: false,
-        undo: { kind: "not_undoable", reason: "The folder is deleted for good." },
-      },
-    ],
-  });
-}
+import { test, expect } from "@playwright/test";
+import { gotoApp, clickTab, freezeAnimations } from "./helpers";
+import { openStoppedApproval, seedFinishedTask } from "./lookScenes";
 
 for (const motion of ["normal", "reduce"] as const) {
   test.describe(`Dark theme (${motion} motion)`, () => {
@@ -101,6 +42,24 @@ for (const motion of ["normal", "reduce"] as const) {
         expect(states.every((state) => state === "none|1")).toBe(true);
       }
       await expect(dialog).toHaveScreenshot(`approval-poll-dark${suffix}.png`);
+    });
+
+    test("a verified result and the undo's counts read as two clear marks", async ({ page }) => {
+      await seedFinishedTask(page);
+      await clickTab(page, "Command");
+      if (motion === "normal") await freezeAnimations(page);
+
+      const result = page.locator(".result-msg");
+      await expect(result).toHaveClass(/verified/);
+      await expect(result.locator('[data-testid="verification-mark"]')).toHaveText("Verified");
+      await expect(result.locator(".task-note.undone")).toBeVisible();
+      await expect(result).toHaveScreenshot(`result-verified-dark${suffix}.png`);
+
+      const undo = page.locator('[data-testid="undo-counts"]');
+      await expect(undo).toContainText("60 of 60");
+      await expect(undo).toContainText("changes put back");
+      await expect(undo.locator(".undo-segment")).toHaveCount(1);
+      await expect(undo).toHaveScreenshot(`undo-counts-dark${suffix}.png`);
     });
   });
 }

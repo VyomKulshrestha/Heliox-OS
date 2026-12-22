@@ -1,3 +1,4 @@
+import { undoSentences, type UndoCounts } from "../utils/undoSentences";
 import { writable, get } from "svelte/store";
 import { _ } from "svelte-i18n";
 import { call, connect, isConnected, onConnectionState, onNotification, requireOkResult } from "../api/daemon";
@@ -257,7 +258,11 @@ export interface Message {
   task?: TaskFooter;
   /** The daemon's sentence for the ear (no path, hash or raw data), read aloud instead of `text` when present. */
   spoken?: string;
+  /** An undo that ran: how many changes were put back, left alone (changed since) and could not be undone. */
+  undoCounts?: UndoCounts;
 }
+
+export type { UndoCounts };
 
 export interface TaskFooter {
   receiptId?: string;
@@ -2313,13 +2318,10 @@ function createSession() {
         undoError: "",
         undoOffer: s.undoOffer?.taskKey === preview.task_key ? null : s.undoOffer,
       }));
-      const undone = res.undone ?? 0;
-      const skipped = res.skipped ?? 0;
-      const failed = res.failed ?? 0;
-      const parts = [`Undid ${undone} change${undone === 1 ? "" : "s"}.`];
-      if (skipped) parts.push(`Left ${skipped} alone because ${skipped === 1 ? "it" : "they"} changed since.`);
-      if (failed) parts.push(`${failed} could not be undone.`);
-      addSystemMessage(parts.join(" "));
+      const undoCounts = { undone: res.undone ?? 0, skipped: res.skipped ?? 0, failed: res.failed ?? 0 };
+      const said = undoSentences(undoCounts);
+      // The text stays the same sentences (copy, export, the spoken reply); the counts draw the card.
+      addSystemMessage([said.lead, ...said.notes].join(" "), { undoCounts });
       openNextQueuedUndo();
     } catch (err) {
       const shown = Boolean(get({ subscribe }).undoPreview);
@@ -2397,10 +2399,10 @@ function createSession() {
     }));
   }
 
-  function addSystemMessage(text: string) {
+  function addSystemMessage(text: string, extra: Pick<Message, "undoCounts"> = {}) {
     update((s) => ({
       ...s,
-      messages: [...s.messages, { type: "system" as MessageType, text, timestamp: Date.now() }],
+      messages: [...s.messages, { type: "system" as MessageType, text, timestamp: Date.now(), ...extra }],
     }));
   }
 
