@@ -10,12 +10,8 @@ import { installErrorRecorder } from "./lib/errorRecorder";
 // First in the page's own code (imports run before it), so it sees the app mount.
 installErrorRecorder();
 
-const savedTheme = localStorage.getItem("theme");
-if (savedTheme === "light" || (!savedTheme && window.matchMedia("(prefers-color-scheme: light)").matches)) {
-  document.documentElement.classList.add("light-mode");
-} else {
-  document.documentElement.classList.remove("light-mode");
-}
+// The theme class is set by the settings store (stores/settings.ts) when App imports it, before the first paint: dark
+// unless the person picked light. Deciding it here as well let the page and the Light Mode switch disagree.
 
 installWaylandShortcut();
 installLinkGuard(); // a link never takes the window away from the app

@@ -1,12 +1,18 @@
 <script lang="ts">
   /**
-   * NeuralBackground — Animated neural network / data flow background.
-   * Nodes float and connect with glowing lines, creating a living
-   * JARVIS-style holographic backdrop.
+   * NeuralBackground: the node network and hex grid behind the conversation. At rest it is one still frame and no
+   * frame loop runs. It comes alive only while Heliox is listening, has just heard you, is working or is speaking,
+   * with its speed and brightness tied to that state (and to your voice while listening), then settles and stops.
+   * While Heliox waits on you it stays still, so nothing competes with your decision. Nothing runs while the window
+   * is hidden, and with reduced motion it stays still and the presence line alone carries the state.
    */
+  import { onDestroy, onMount } from "svelte";
+  import { voicePresence, type PresenceState } from "../stores/presence";
+  import { presence } from "../stores/presenceNow";
+  import { FrameLoop, pageVisible, reducedMotion, tokenRgb } from "../utils/motion";
 
-  let canvasEl: HTMLCanvasElement | undefined = $state();
-  let animId = 0;
+  let gridEl: HTMLCanvasElement | undefined = $state();
+  let nodesEl: HTMLCanvasElement | undefined = $state();
 
   interface Node {
     x: number;
@@ -18,11 +24,25 @@
     pulseSpeed: number;
   }
 
-  const NODE_COUNT = 35;
+  /** Fewer nodes than before and no per-node gradient: a frame stays cheap on a computer without a graphics card. */
+  const NODE_COUNT = 24;
   const CONNECTION_DIST = 120;
+  /** How quickly the network eases into a state and out of it: out of a state it is still within about half a second. */
+  const EASE_MS = 160;
   let nodes: Node[] = [];
-  let mouseX = -100,
-    mouseY = -100;
+  let colour = "95, 214, 234";
+  /** 0 at rest, up to 1 while working; eased towards the state's target each frame. */
+  let intensity = 0;
+
+  function targetFor(state: PresenceState, level: number): number {
+    if (state === "working" || state === "heard") return 1;
+    if (state === "speaking") return 0.6;
+    if (state === "listening") return 0.35 + 0.65 * level;
+    return 0; // idle, and waiting on you
+  }
+
+  let target = $derived(targetFor($presence, $voicePresence.level));
+  let mayMove = $derived($pageVisible && !$reducedMotion);
 
   function initNodes(w: number, h: number) {
     nodes = [];
@@ -39,157 +59,149 @@
     }
   }
 
-  function draw() {
-    if (!canvasEl) return;
-    const ctx = canvasEl.getContext("2d");
-    if (!ctx) return;
-
-    const w = canvasEl.width;
-    const h = canvasEl.height;
-    ctx.clearRect(0, 0, w, h);
-
-    // Update nodes
+  /** Moves the nodes by one frame's worth of the current intensity. */
+  function advance(dt: number) {
+    if (!nodesEl) return;
+    const w = nodesEl.width;
+    const h = nodesEl.height;
+    const speed = intensity * (dt / 16);
     for (const node of nodes) {
-      node.x += node.vx;
-      node.y += node.vy;
-      node.pulse += node.pulseSpeed;
-
-      // Bounce off edges
+      node.x += node.vx * speed * 2;
+      node.y += node.vy * speed * 2;
+      node.pulse += node.pulseSpeed * speed;
       if (node.x < 0 || node.x > w) node.vx *= -1;
       if (node.y < 0 || node.y > h) node.vy *= -1;
       node.x = Math.max(0, Math.min(w, node.x));
       node.y = Math.max(0, Math.min(h, node.y));
-
-      // Mouse repulsion
-      const dx = node.x - mouseX;
-      const dy = node.y - mouseY;
-      const dist = Math.sqrt(dx * dx + dy * dy);
-      if (dist < 80 && dist > 0) {
-        const force = ((80 - dist) / 80) * 0.5;
-        node.vx += (dx / dist) * force;
-        node.vy += (dy / dist) * force;
-      }
-
-      // Damping
-      node.vx *= 0.99;
-      node.vy *= 0.99;
     }
+  }
 
-    // Draw connections
+  function drawNodes() {
+    const ctx = nodesEl?.getContext("2d");
+    if (!nodesEl || !ctx) return;
+    const w = nodesEl.width;
+    const h = nodesEl.height;
+    ctx.clearRect(0, 0, w, h);
+    const lift = 0.5 + 0.5 * intensity;
+
+    ctx.lineWidth = 0.5;
     for (let i = 0; i < nodes.length; i++) {
       for (let j = i + 1; j < nodes.length; j++) {
         const dx = nodes[i].x - nodes[j].x;
         const dy = nodes[i].y - nodes[j].y;
-        const dist = Math.sqrt(dx * dx + dy * dy);
-        if (dist < CONNECTION_DIST) {
-          const alpha = (1 - dist / CONNECTION_DIST) * 0.12;
-          ctx.strokeStyle = `rgba(0, 200, 255, ${alpha})`;
-          ctx.lineWidth = 0.5;
-          ctx.beginPath();
-          ctx.moveTo(nodes[i].x, nodes[i].y);
-          ctx.lineTo(nodes[j].x, nodes[j].y);
-          ctx.stroke();
-
-          // Traveling data pulse on some connections
-          if (Math.random() < 0.002) {
-            const t = (Date.now() % 2000) / 2000;
-            const px = nodes[i].x + (nodes[j].x - nodes[i].x) * t;
-            const py = nodes[i].y + (nodes[j].y - nodes[i].y) * t;
-            ctx.fillStyle = `rgba(0, 255, 200, ${0.6 * (1 - t)})`;
-            ctx.beginPath();
-            ctx.arc(px, py, 1.5, 0, Math.PI * 2);
-            ctx.fill();
-          }
-        }
+        const distSq = dx * dx + dy * dy;
+        if (distSq >= CONNECTION_DIST * CONNECTION_DIST) continue;
+        const alpha = (1 - Math.sqrt(distSq) / CONNECTION_DIST) * 0.14 * lift;
+        ctx.strokeStyle = `rgba(${colour}, ${alpha})`;
+        ctx.beginPath();
+        ctx.moveTo(nodes[i].x, nodes[i].y);
+        ctx.lineTo(nodes[j].x, nodes[j].y);
+        ctx.stroke();
       }
     }
 
-    // Draw nodes
     for (const node of nodes) {
       const pulseSize = Math.sin(node.pulse) * 0.5 + 0.5;
       const r = node.radius + pulseSize * 0.8;
-
-      // Glow
-      const glow = ctx.createRadialGradient(node.x, node.y, 0, node.x, node.y, r * 3);
-      glow.addColorStop(0, `rgba(0, 200, 255, ${0.08 + pulseSize * 0.04})`);
-      glow.addColorStop(1, "rgba(0, 200, 255, 0)");
-      ctx.fillStyle = glow;
+      ctx.fillStyle = `rgba(${colour}, ${(0.06 + pulseSize * 0.04) * lift})`;
       ctx.beginPath();
-      ctx.arc(node.x, node.y, r * 3, 0, Math.PI * 2);
+      ctx.arc(node.x, node.y, r * 2.5, 0, Math.PI * 2);
       ctx.fill();
-
-      // Core
-      ctx.fillStyle = `rgba(0, 200, 255, ${0.3 + pulseSize * 0.3})`;
+      ctx.fillStyle = `rgba(${colour}, ${(0.3 + pulseSize * 0.3) * lift})`;
       ctx.beginPath();
       ctx.arc(node.x, node.y, r, 0, Math.PI * 2);
       ctx.fill();
     }
-
-    // Hex grid overlay (very subtle)
-    drawHexGrid(ctx, w, h);
-
-    animId = requestAnimationFrame(draw);
   }
 
-  function drawHexGrid(ctx: CanvasRenderingContext2D, w: number, h: number) {
+  /** The hex grid never moves: it is drawn on its own canvas when the size or the theme changes, never per frame. */
+  function drawGrid() {
+    const ctx = gridEl?.getContext("2d");
+    if (!gridEl || !ctx) return;
+    const w = gridEl.width;
+    const h = gridEl.height;
     const size = 40;
     const sqrt3 = Math.sqrt(3);
-    ctx.strokeStyle = "rgba(0, 200, 255, 0.015)";
+    ctx.clearRect(0, 0, w, h);
+    ctx.strokeStyle = `rgba(${colour}, 0.015)`;
     ctx.lineWidth = 0.5;
-
+    ctx.beginPath();
     for (let row = -1; row < h / (size * 1.5) + 1; row++) {
       for (let col = -1; col < w / (size * sqrt3) + 1; col++) {
         const x = col * size * sqrt3 + (row % 2 === 0 ? 0 : size * sqrt3 * 0.5);
         const y = row * size * 1.5;
-        drawHex(ctx, x, y, size);
+        for (let i = 0; i < 6; i++) {
+          const angle = (Math.PI / 3) * i - Math.PI / 6;
+          const hx = x + size * Math.cos(angle);
+          const hy = y + size * Math.sin(angle);
+          if (i === 0) ctx.moveTo(hx, hy);
+          else ctx.lineTo(hx, hy);
+        }
+        ctx.closePath();
       }
     }
-  }
-
-  function drawHex(ctx: CanvasRenderingContext2D, x: number, y: number, size: number) {
-    ctx.beginPath();
-    for (let i = 0; i < 6; i++) {
-      const angle = (Math.PI / 3) * i - Math.PI / 6;
-      const hx = x + size * Math.cos(angle);
-      const hy = y + size * Math.sin(angle);
-      if (i === 0) ctx.moveTo(hx, hy);
-      else ctx.lineTo(hx, hy);
-    }
-    ctx.closePath();
     ctx.stroke();
   }
 
-  function handleResize() {
-    if (!canvasEl) return;
-    const parent = canvasEl.parentElement;
-    if (!parent) return;
-    canvasEl.width = parent.clientWidth;
-    canvasEl.height = parent.clientHeight;
-    if (nodes.length === 0) initNodes(canvasEl.width, canvasEl.height);
-  }
+  const loop = new FrameLoop((dt) => {
+    const goal = mayMove ? target : 0;
+    intensity += (goal - intensity) * (1 - Math.exp(-dt / EASE_MS));
+    const settled = goal === 0 && intensity < 0.02;
+    if (settled) intensity = 0;
+    advance(dt);
+    drawNodes();
+    return !settled;
+  });
 
-  function handleMouseMove(e: MouseEvent) {
-    if (!canvasEl) return;
-    const rect = canvasEl.getBoundingClientRect();
-    mouseX = e.clientX - rect.left;
-    mouseY = e.clientY - rect.top;
-  }
-
+  // A state that moves starts the loop; the loop eases out and stops by itself once the state ends.
   $effect(() => {
-    if (canvasEl) {
-      handleResize();
-      draw();
-      window.addEventListener("resize", handleResize);
+    if (mayMove && target > 0) loop.start();
+    else if (!mayMove) {
+      loop.stop();
+      intensity = 0;
+      drawNodes();
     }
-    return () => {
-      cancelAnimationFrame(animId);
-      window.removeEventListener("resize", handleResize);
-    };
+  });
+
+  function resize() {
+    for (const canvas of [gridEl, nodesEl]) {
+      const parent = canvas?.parentElement;
+      if (!canvas || !parent) continue;
+      canvas.width = parent.clientWidth;
+      canvas.height = parent.clientHeight;
+    }
+    if (nodes.length === 0 && nodesEl) initNodes(nodesEl.width, nodesEl.height);
+    drawGrid();
+    drawNodes();
+  }
+
+  function retint() {
+    colour = tokenRgb("--accent");
+    drawGrid();
+    drawNodes();
+  }
+
+  let themeObserver: MutationObserver | null = null;
+  onMount(() => {
+    colour = tokenRgb("--accent");
+    resize();
+    window.addEventListener("resize", resize);
+    if (typeof MutationObserver !== "undefined") {
+      themeObserver = new MutationObserver(retint);
+      themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+    }
+  });
+
+  onDestroy(() => {
+    loop.stop();
+    themeObserver?.disconnect();
+    if (typeof window !== "undefined") window.removeEventListener("resize", resize);
   });
 </script>
 
-<div class="neural-bg" onmousemove={handleMouseMove} role="presentation">
-  <canvas bind:this={canvasEl} class="neural-canvas"></canvas>
+<div class="neural-bg" role="presentation">
+  <canvas bind:this={gridEl} class="neural-canvas"></canvas>
+  <canvas bind:this={nodesEl} class="neural-canvas"></canvas>
 </div>
 
 <style>
@@ -201,17 +213,15 @@
     z-index: 0;
   }
 
-  .neural-bg:hover {
-    pointer-events: auto;
-  }
-
   .neural-canvas {
+    position: absolute;
+    inset: 0;
     width: 100%;
     height: 100%;
     display: block;
   }
 
-  /* The particles are a dark-theme effect; on the light theme they read as dust, so they stay faint. */
+  /* The network is a dark-theme effect; on the light theme it reads as dust, so it stays faint. */
   :global(:root.light-mode) .neural-bg {
     opacity: 0.3;
   }

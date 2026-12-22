@@ -58,7 +58,10 @@ export async function mockTauriIpc(page: Page): Promise<void> {
       convertFileSrc: (src: string) => src,
     };
 
-    // Stub requestAnimationFrame and cancelAnimationFrame to freeze canvas animations
+    // Stub requestAnimationFrame and cancelAnimationFrame to freeze canvas animations. The real ones are kept for
+    // the tests that count frame requests (gotoApp's liveFrames).
+    (window as any).__real_raf__ = window.requestAnimationFrame.bind(window);
+    (window as any).__real_caf__ = window.cancelAnimationFrame.bind(window);
     (window as any).requestAnimationFrame = () => 999;
     (window as any).cancelAnimationFrame = () => {};
 
@@ -690,7 +693,13 @@ export async function emitNotification(page: Page, method: string, params: Recor
  */
 export async function gotoApp(
   page: Page,
-  options: { riskGateStatusMissing?: boolean; everyPanel?: boolean; modelProvider?: string } = {},
+  options: {
+    riskGateStatusMissing?: boolean;
+    everyPanel?: boolean;
+    modelProvider?: string;
+    /** Real animation frames, counted in window.__raf_requests__, for the tests that check nothing moves at rest. */
+    liveFrames?: boolean;
+  } = {},
 ): Promise<void> {
   if (options.riskGateStatusMissing) {
     await page.addInitScript(() => {
@@ -703,6 +712,18 @@ export async function gotoApp(
     }, everyPanelReplies());
   }
   await mockTauriIpc(page);
+  if (options.liveFrames) {
+    await page.addInitScript(() => {
+      const w = window as any;
+      w.__raf_requests__ = 0;
+      w.requestAnimationFrame = (callback: FrameRequestCallback) => {
+        // Only the app's own requests: Playwright's actionability checks request frames from its injected script.
+        if (/\/(src|assets)\//.test(new Error().stack ?? "")) w.__raf_requests__ += 1;
+        return w.__real_raf__(callback);
+      };
+      w.cancelAnimationFrame = (id: number) => w.__real_caf__(id);
+    });
+  }
 
   // Pre-seed localStorage so the SetupWizard is skipped
   const seed = { provider: options.modelProvider ?? "ollama", extra: options.everyPanel ? EVERY_PANEL_SETTINGS : {} };

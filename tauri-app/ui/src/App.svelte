@@ -268,10 +268,12 @@
     return $_("chat.greeting_night");
   }
 
+  // A burst marks a result or an error arriving now; a chat restored from history arrives all at once and stays still.
   let prevMsgLen = 0;
+  const openedAt = Date.now();
   $effect(() => {
     const msgs = $session.messages;
-    if (msgs.length > prevMsgLen) {
+    if (msgs.length > prevMsgLen && (msgs[msgs.length - 1]?.timestamp ?? 0) >= openedAt) {
       const last = msgs[msgs.length - 1];
       if (last.type === "result") particleBurst?.confirmBurst();
       else if (last.type === "error") particleBurst?.errorBurst();

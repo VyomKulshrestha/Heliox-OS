@@ -27,7 +27,12 @@ test.describe("Settings Panel", () => {
   });
 
   test("full settings panel matches baseline (dark mode)", async ({ page }) => {
+    // Dark is the default whatever the OS uses; emulating a dark OS as well keeps the test's name true either way.
+    await page.emulateMedia({ colorScheme: "dark" });
     const panel = page.locator(".settings-panel");
+    await expect(page.locator("html")).not.toHaveClass(/light-mode/);
+    const lightSwitch = page.locator(".setting-row").filter({ hasText: "Light Mode" }).locator(".toggle");
+    await expect(lightSwitch).not.toHaveClass(/active/);
     await expect(panel).toBeVisible();
     await expect(panel).toHaveScreenshot("settings-full-dark.png", {
       fullPage: false,

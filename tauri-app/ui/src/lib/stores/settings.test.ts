@@ -237,28 +237,29 @@ describe("settings daemon synchronization", () => {
     await vi.waitFor(() => expect(get(settingsLoadErrors)).toEqual(["config.toml: Invalid value (line 4)"]));
   });
 
-  it("follows the OS theme until the person picks one", async () => {
-    let listener: ((event: { matches: boolean }) => void) | undefined;
+  it("starts dark whatever the OS uses, and keeps the person's choice", async () => {
     Object.defineProperty(window, "matchMedia", {
       configurable: true,
-      value: vi.fn(() => ({
-        matches: false,
-        addEventListener: (_: string, handler: (event: { matches: boolean }) => void) => (listener = handler),
-      })),
+      value: vi.fn(() => ({ matches: true, addEventListener: vi.fn() })), // an OS in light mode
     });
     daemonMocks.call.mockResolvedValue({});
 
     const { settings } = await import("./settings");
     await vi.waitFor(() => expect(daemonMocks.call).toHaveBeenCalledWith("get_config"));
     expect(get(settings).theme).toBe("dark");
+    expect(document.documentElement.classList.contains("light-mode")).toBe(false);
     expect(JSON.parse(localStorage.getItem("heliox_settings") || "{}").theme).toBeUndefined();
 
-    listener?.({ matches: true });
+    await settings.updateSection("", { theme: "light" });
     expect(get(settings).theme).toBe("light");
+    expect(document.documentElement.classList.contains("light-mode")).toBe(true);
+    expect(localStorage.getItem("heliox_theme")).toBe("light");
 
-    await settings.updateSection("", { theme: "dark" });
-    listener?.({ matches: true });
-    expect(get(settings).theme).toBe("dark");
-    expect(localStorage.getItem("heliox_theme")).toBe("dark");
+    // Opened again: the choice is kept.
+    vi.resetModules();
+    const again = await import("./settings");
+    expect(get(again.settings).theme).toBe("light");
+    await again.settings.updateSection("", { theme: "dark" });
+    expect(document.documentElement.classList.contains("light-mode")).toBe(false);
   });
 });

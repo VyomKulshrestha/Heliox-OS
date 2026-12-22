@@ -351,7 +351,7 @@ export type SettingsSaveResult = {
 };
 
 const SETTINGS_CACHE_KEY = "heliox_settings";
-/** Set only when the person picks a theme; while absent the UI follows the OS. */
+/** Set only when the person picks a theme; while absent the window is dark. */
 const THEME_KEY = "heliox_theme";
 
 /** Problems the daemon hit reading config.toml; while non-empty it refuses to save. */
@@ -382,22 +382,14 @@ function createSettings() {
   let current = defaultSettings;
   subscribe((value) => (current = value));
 
-  // Helper utility to detect system-level operating system dark/light mode preference
-  function getSystemTheme(): "light" | "dark" {
-    if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
-      return window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
-    }
-    return "dark";
-  }
-
   function manualTheme(): "light" | "dark" | null {
     try {
       const stored = localStorage.getItem(THEME_KEY);
       if (stored === "light" || stored === "dark") return stored;
-      // Older builds kept the theme inside the settings cache and rewrote it on every load,
-      // so it cannot tell a choice from the OS default. Keep it only where it differs from the OS.
+      // Older builds kept the theme inside the settings cache. It is kept as the person's choice: it is what they
+      // saw, and a light one may well have been picked.
       const legacy = readJson(SETTINGS_CACHE_KEY)?.theme;
-      if ((legacy === "light" || legacy === "dark") && legacy !== getSystemTheme()) {
+      if (legacy === "light" || legacy === "dark") {
         localStorage.setItem(THEME_KEY, legacy);
         return legacy;
       }
@@ -405,6 +397,11 @@ function createSettings() {
       /* ignore */
     }
     return null;
+  }
+
+  /** The person's choice when they made one; dark otherwise, whatever the OS uses. */
+  function startingTheme(): "light" | "dark" {
+    return manualTheme() ?? "dark";
   }
 
   /** Read the daemon's saved config, which is the only source of truth for daemon-backed settings. */
@@ -430,7 +427,7 @@ function createSettings() {
     const cached = readJson(SETTINGS_CACHE_KEY);
     update((s) => {
       const merged = cached ? mergeSettings(s, cached as Partial<PilotSettings>) : { ...s };
-      merged.theme = manualTheme() ?? getSystemTheme();
+      merged.theme = startingTheme();
       return merged;
     });
     await reloadFromDaemon();
@@ -523,15 +520,6 @@ function createSettings() {
     }
   });
 
-  // Follow the OS theme until the person picks one.
-  if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
-    window.matchMedia("(prefers-color-scheme: light)").addEventListener?.("change", (e) => {
-      if (!manualTheme()) {
-        update((s) => ({ ...s, theme: e.matches ? "light" : "dark" }));
-      }
-    });
-  }
-
   /** Reset to the defaults. "cancelled" when the reset took a protection away and the person did not approve it. */
   async function reset(): Promise<"reset" | "cancelled" | "failed"> {
     try {
@@ -553,7 +541,7 @@ function createSettings() {
     }
     // The daemon keeps some sections (server, restrictions) and its own defaults, so show
     // what it saved rather than the UI's copy of the defaults.
-    set({ ...defaultSettings, theme: getSystemTheme(), hotkey: current.hotkey });
+    set({ ...defaultSettings, theme: "dark", hotkey: current.hotkey });
     await reloadFromDaemon();
     return "reset";
   }
