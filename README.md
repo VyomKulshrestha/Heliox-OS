@@ -50,7 +50,7 @@ a local model. What each step does, and which check proves it on which system, i
 [Contributing](CONTRIBUTING.md) · [Roadmap](ROADMAP.md) · [Governance](GOVERNANCE.md)
 
 <p align="center">
-  <img src="./docs/assets/heliox-command-center-dark.png" alt="Heliox OS command centre in dark mode: a request and its answer, the microphone and gesture controls, and the command box" width="900">
+  <img src="./docs/assets/heliox-approval-card-dark.png" alt="Heliox OS approval card in dark mode: three reviewers answer Flagged, Stopped and Clear above two steps, each saying what it will do and how much it touches, with Deny and Approve buttons" width="900">
 </p>
 
 ## What Heliox is
