@@ -1,4 +1,59 @@
-# Heliox OS — AI System Control Agent
+# Heliox OS
+
+**Tell Heliox what you want done on your computer. It shows the plan, has it checked before it acts, and can put
+things back afterwards.**
+
+You can type to it or talk to it, and it answers out loud. With the live companion turned on, it speaks up the second
+before you send a mistake.
+
+## What you can check in a minute
+
+- **The plan comes before anything runs.** Each step gets a permission tier and a risk score in code, and risky
+  steps wait for you to press Approve. Three reviewers can look at a plan: a second model checks it against your words
+  (before it runs whenever a step could do harm), a safety reviewer reads the plans the risk score marks as dangerous,
+  and an optional local model, Gnomon, can ask for one more check. A reviewer can stop a plan or ask for your
+  approval; none can remove an approval a step needs. ([How a plan is checked](docs/SECURITY_DESIGN.md),
+  [the reviewers in the code path](docs/INTERACTION_MODEL.md#handing-over-to-the-planner))
+- **"Can undo" or "Can't undo" on each step of the approval card, before you approve.** Afterwards, Undo on the task
+  puts back the files, clipboard, environment variables, volume and brightness Heliox changed, and leaves alone
+  anything you changed since. ([Per-task undo](docs/SECURITY_DESIGN.md))
+- **A signed receipt for every task that ran actions**, which anyone can check with one command from the daemon
+  package (`pip install pilot-daemon`): `python -m pilot.workflows.task_receipts verify receipt.json`.
+  ([Signed task receipts](docs/SECURITY_DESIGN.md))
+- **Your own model, and speech on your computer.** Use your own key (OpenAI, Gemini, Claude, OpenRouter or Meta), an
+  existing Codex or Claude subscription, or a local model through Ollama or the built-in llama.cpp runner. Speech
+  recognition and Heliox's voices run on your computer. ([Model providers](docs/EXTENDING.md#model-provider))
+
+Heliox can take 162 kinds of action ([capabilities.json](capabilities.json)). From your last word to the first sound of
+its answer took 1.48 to 2.10 s (median, depending on the voice) and 2.00 to 4.33 s on the slowest turn, measured on one
+laptop with synthetic questions and Claude Haiku 5.5 as the talk model on 24 November 2026
+([how it was measured](docs/INTERACTION_MODEL.md#3-measured)).
+
+## Install
+
+Download from the [latest release](https://github.com/VyomKulshrestha/Heliox-OS/releases/latest):
+
+| System | Download | Then |
+| --- | --- | --- |
+| Windows 10 and 11 | `Heliox-OS_<version>_x64-setup.exe` | Run it. The installer is not code-signed yet, so SmartScreen shows "Windows protected your PC": choose More info, then Run anyway. With Smart App Control on, Windows 11 blocks it. |
+| macOS 10.15 or later | `Heliox-OS_<version>_aarch64.dmg` (Apple Silicon) or `_x64.dmg` (Intel) | Drag Heliox-OS to Applications. The app is not notarised yet, so the first time macOS says it cannot verify it: open System Settings > Privacy & Security and press Open Anyway. |
+| Linux (x86_64) | `.deb`, `.rpm` or `.AppImage` | `sudo apt install ./Heliox-OS_<version>_amd64.deb`, or `sudo dnf install ./Heliox-OS-<version>-1.x86_64.rpm`, or make the AppImage executable and run it. |
+
+On first run the app shows what it will download, with sizes, before it downloads anything: the core is about 450 MB
+on Windows, 430 MB on macOS and 530 MB on Linux once installed. If the computer has no Python 3.11 to 3.13, it fetches
+its own (about 110 to 160 MB) and leaves the system's alone. Then add a model key, sign in with a subscription, or pick
+a local model. What each step does, and which check proves it on which system, is in
+[docs/FIRST_RUN.md](docs/FIRST_RUN.md). To check a download against the release's checksums, see
+[docs/RELEASE_SIGNING.md](docs/RELEASE_SIGNING.md).
+
+**Make Heliox yours:** [Extending Heliox](docs/EXTENDING.md) (catch packs, skills, plugins, MCP servers, faces) ·
+[Contributing](CONTRIBUTING.md) · [Roadmap](ROADMAP.md) · [Governance](GOVERNANCE.md)
+
+<p align="center">
+  <img src="./docs/assets/heliox-command-center-dark.png" alt="Heliox OS command centre in dark mode: a request and its answer, the microphone and gesture controls, and the command box" width="900">
+</p>
+
+## What Heliox is
 
 <p align="center">
   <a href="https://github.com/VyomKulshrestha/Heliox-OS/releases"><img src="https://img.shields.io/github/v/release/VyomKulshrestha/Heliox-OS?style=for-the-badge&color=00f0ff&label=Release" alt="Latest release"></a>
@@ -10,15 +65,6 @@
 </p>
 
 <p align="center">
-  <img src="./docs/assets/heliox-command-center-dark.png" alt="Heliox OS Command Center in dark mode" width="900">
-</p>
-
-<p align="center">
-  <strong>Control your computer with natural language, voice, and opt-in gestures.</strong><br>
-  Heliox plans supported work, applies permission gates, executes it locally, and verifies the result.
-</p>
-
-<p align="center">
   <a href="https://www.helioxos.dev/"><strong>Website</strong></a> •
   <a href="https://github.com/VyomKulshrestha/Heliox-OS/releases"><strong>Download</strong></a> •
   <a href="https://www.helioxos.dev/proof.html"><strong>Evidence</strong></a> •
@@ -26,7 +72,7 @@
   <a href="docs/SPONSORING.md"><strong>Sponsor</strong></a>
 </p>
 
-## What Heliox is
+Heliox controls your computer with natural language, voice, and opt-in gestures: it plans supported work, applies permission gates, executes it locally, and verifies the result.
 
 Heliox OS is an MIT-licensed, local-first desktop agent for Windows, macOS, and Linux. It translates typed or spoken requests into validated plans, routes actions to specialist providers, asks before risky or irreversible work, and reports completion only through the guarded execution path.
 
@@ -39,7 +85,7 @@ User intent → Planner → Permission and risk gates → Specialist → Executo
                     ↘ durable task state, memory, audit, cancellation and recovery ↗
 ```
 
-Published release: **v0.16.0** · Python **3.11+** · Windows is the primary hardware-development platform.
+Published release: **v0.16.0** · Windows is the primary hardware-development platform.
 
 v0.16.0 adds a to-do list, "tell me when" watchers, repeating reminders and reminders for when an app opens, good morning and good night, habits, focus history, quick answers (sums, conversions, dates and world time), a password generator, answers about your files and downloads, a "why is my computer slow?" health check, opt-in clipboard history kept in memory, snippets and focus heads-ups. All 91 built-in commands are answered in code without a model. It builds on v0.15.0's per-task undo, signed task receipts, activity timeline and Today tab, and on v0.14.0's consented co-adaptation study, accessibility-grounded desktop control, durable autonomy, MCP tools and fail-closed approvals. Provider subscriptions, integrations, peers, hardware inputs, and host actions remain subject to their documented availability and safety boundaries.
 
@@ -217,7 +263,7 @@ Core guarantees:
 
 Some lower-tier effects—such as sending email, invoking a remote SSH command, or pushing a commit—are still irreversible and therefore require confirmation.
 
-Read [SECURITY.md](SECURITY.md) for the threat model, rollback boundaries, supervision controls, and responsible disclosure process. Read the [privacy policy](https://www.helioxos.dev/privacy.html) before enabling cloud models or integrations.
+Read [docs/SECURITY_DESIGN.md](docs/SECURITY_DESIGN.md) for the threat model, rollback boundaries and supervision controls, and [SECURITY.md](SECURITY.md) for how to report a vulnerability. Read the [privacy policy](https://www.helioxos.dev/privacy.html) before enabling cloud models or integrations.
 
 <a id="installation"></a>
 
@@ -225,18 +271,12 @@ Read [SECURITY.md](SECURITY.md) for the threat model, rollback boundaries, super
 
 ### Download the desktop application
 
-1. Open the [latest GitHub release](https://github.com/VyomKulshrestha/Heliox-OS/releases).
-2. Download the package for your system:
-   - Windows: `Heliox-OS_<version>_x64-setup.exe` (recommended), or `.msi`. The `.exe`'s uninstaller stops Heliox's background service and says what it leaves in your home folder. The `.msi`'s uninstall does neither: before uninstalling it, use Settings > "Remove Heliox's files", or sign out of Windows so the service stops ([FIRST_RUN.md](docs/FIRST_RUN.md#removing-helioxs-files)).
-   - macOS Apple Silicon: `Heliox-OS_<version>_aarch64.dmg`
-   - macOS Intel: `Heliox-OS_<version>_x64.dmg`
-   - Linux: `.AppImage`, `.deb`, or `.rpm`
-3. Install and open Heliox OS.
-4. Select a local model, add a provider key, or connect an eligible Codex/Claude Code subscription in Settings.
+The downloads for each system and what the first run does are at the [top of this page](#install). More detail:
 
-The desktop application requires Python 3.11 or newer and starts the local daemon automatically. First launch may take longer while Heliox creates its environment and downloads optional components. The UI continues reconnecting during initialization.
+- Windows: the setup program, `Heliox-OS_<version>_x64-setup.exe`, is the recommended download; a `.msi` is also published. The `.exe`'s uninstaller stops Heliox's background service and says what it leaves in your home folder. The `.msi`'s uninstall does neither: before uninstalling it, use Settings > "Remove Heliox's files", or sign out of Windows so the service stops ([FIRST_RUN.md](docs/FIRST_RUN.md#removing-helioxs-files)).
+- The app starts the local daemon itself. First launch takes longer while Heliox creates its environment and downloads the parts you chose; the window keeps reconnecting during setup.
 
-Windows installers are not yet production-signed. The SignPath test workflow is validated, but Windows may continue to show reputation warnings until the production certificate is issued and connected to the release workflow.
+Windows installers are not yet production-signed. The SignPath test workflow is validated, but Windows may continue to show reputation warnings until the production certificate is issued and connected to the release workflow ([what signing needs](docs/RELEASE_SIGNING.md)). The macOS app is not notarised yet.
 
 ### Build from source
 
@@ -472,7 +512,7 @@ Kokoro, Pocket TTS, gaze, gesture tracking, and the learned-risk model are CPU-c
 
 | Problem                                     | First check                                                                                                    |
 | ------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| Daemon remains offline                      | Confirm Python 3.11+, inspect `~/.local/state/heliox-os/pilot.log`, and ensure port 8785 is free               |
+| Daemon remains offline                      | Confirm first-run setup finished, inspect `~/.local/state/heliox-os/pilot.log`, and ensure port 8785 is free   |
 | Provider key is rejected                    | Re-enter it through Settings and confirm the OS credential store is available; Heliox does not use `.env` keys |
 | Voice or camera is unavailable              | Grant OS/WebView permission, select the correct device, and close other applications using that hardware       |
 | Installed application is not found          | Use its installed display name; missing or ambiguous application matches fail visibly                          |
@@ -484,7 +524,7 @@ Open a [bug report](https://github.com/VyomKulshrestha/Heliox-OS/issues/new/choo
 
 - [Architecture](docs/ARCHITECTURE.md)
 - [MCP interfaces and local-host setup](docs/MCP.md)
-- [Security policy and threat model](SECURITY.md)
+- [Security policy](SECURITY.md) and [security design](docs/SECURITY_DESIGN.md)
 - [Windows signing](docs/WINDOWS_SIGNING.md)
 - [Gesture and gaze control](GESTURES.md)
 - [Plugin marketplace](docs/PLUGIN_MARKETPLACE.md)
@@ -498,7 +538,9 @@ Open a [bug report](https://github.com/VyomKulshrestha/Heliox-OS/issues/new/choo
 - [Gnomon typed-decision model: training, gates and results](docs/GNOMON_TRAINING.md)
 - [Public decision-corpus adaptation log](docs/PUBLIC_CORPUS_ADAPTATION.md)
 - [Forensics runbook](docs/FORENSICS_RUNBOOK.md)
-- [Contributing](CONTRIBUTING.md)
+- [Extending Heliox](docs/EXTENDING.md)
+- [Contributing](CONTRIBUTING.md), [governance](GOVERNANCE.md) and [roadmap](ROADMAP.md)
+- [Checking a download, and release signing](docs/RELEASE_SIGNING.md)
 - [Website agent index](https://www.helioxos.dev/llms.txt) and [repository agent index](llms.txt)
 - [CodeMeta](codemeta.json), [citation metadata](CITATION.cff), and [machine-readable releases](releases.json)
 
