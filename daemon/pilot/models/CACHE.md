@@ -29,7 +29,7 @@ results for exact-match prompts, significantly reducing API calls and speeding u
 
 **Transparent**: Works seamlessly with existing ModelRouter, no API changes
 
-**Modular**: Can be extended with TTL, invalidation, and eviction policies
+**Expiry and size limit**: A cached reply older than 30 days (`CACHE_MAX_AGE`) is never served. When the cache opens it deletes those replies, then keeps only the newest 20,000 (`CACHE_MAX_ROWS`). Both limits are constants at the top of `cache.py`.
 
 ## Cache Key Components
 

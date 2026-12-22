@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -28,6 +28,24 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger("pilot.models.cache")
 CACHE_SCHEMA_VERSION = 1
+# A cached reply older than this is never served, and is deleted when the cache opens.
+CACHE_MAX_AGE = timedelta(days=30)
+# When the cache opens it keeps at most this many replies, the newest ones.
+CACHE_MAX_ROWS = 20_000
+
+
+def _now() -> datetime:
+    """The cache's clock: the time rows are stamped with and aged against (tests replace it)."""
+    return datetime.now(timezone.utc)
+
+
+def _stamp(moment: datetime) -> str:
+    """A time in the form SQLite's CURRENT_TIMESTAMP writes (UTC), so stored stamps compare as text."""
+    return moment.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _oldest_kept() -> str:
+    return _stamp(_now() - CACHE_MAX_AGE)
 
 
 class LLMCache:
@@ -54,6 +72,7 @@ class LLMCache:
             await self._conn.execute("PRAGMA synchronous = NORMAL")
             await self._conn.execute("PRAGMA cache_size = -64000")
             await self._create_schema()
+            await self._prune()
             self._initialized = True
             logger.debug("LLM cache initialized at %s", self._db_path)
         except Exception as e:
@@ -87,6 +106,24 @@ class LLMCache:
         await self._conn.execute("CREATE INDEX IF NOT EXISTS idx_provider ON llm_cache(provider)")
         await self._conn.execute("CREATE INDEX IF NOT EXISTS idx_model ON llm_cache(model)")
         await self._conn.commit()
+
+    async def _prune(self) -> None:
+        """Delete replies older than CACHE_MAX_AGE, then all but the newest CACHE_MAX_ROWS."""
+        if not self._conn:
+            raise RuntimeError("Cache not initialized")
+        expired = await self._conn.execute("DELETE FROM llm_cache WHERE created_at < ?", (_oldest_kept(),))
+        over = await self._conn.execute(
+            "DELETE FROM llm_cache WHERE id NOT IN "
+            "(SELECT id FROM llm_cache ORDER BY created_at DESC, id DESC LIMIT ?)",
+            (CACHE_MAX_ROWS,),
+        )
+        await self._conn.commit()
+        if expired.rowcount or over.rowcount:
+            logger.info(
+                "LLM cache: removed %d expired and %d surplus replies", max(expired.rowcount, 0), max(over.rowcount, 0)
+            )
+        await expired.close()
+        await over.close()
 
     # ── helpers ───────────────────────────────────────────────────────────────
 
@@ -168,8 +205,9 @@ class LLMCache:
                 """SELECT response FROM llm_cache
                    WHERE prompt_hash=? AND system_hash=? AND model=?
                      AND provider=? AND temperature=? AND json_mode=?
+                     AND created_at >= ?
                    LIMIT 1""",
-                (prompt_hash, system_hash, model, provider, temperature, json_mode_int),
+                (prompt_hash, system_hash, model, provider, temperature, json_mode_int, _oldest_kept()),
             )
             row = await cursor.fetchone()
             await cursor.close()
@@ -213,11 +251,11 @@ class LLMCache:
         try:
             await self._conn.execute(
                 """INSERT INTO llm_cache
-                       (prompt_hash, system_hash, model, provider, temperature, json_mode, response)
-                   VALUES (?, ?, ?, ?, ?, ?, ?)
+                       (prompt_hash, system_hash, model, provider, temperature, json_mode, response, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                    ON CONFLICT(prompt_hash, system_hash, model, provider, temperature, json_mode)
-                   DO UPDATE SET response=excluded.response, created_at=CURRENT_TIMESTAMP""",
-                (prompt_hash, system_hash, model, provider, temperature, json_mode_int, response),
+                   DO UPDATE SET response=excluded.response, created_at=excluded.created_at""",
+                (prompt_hash, system_hash, model, provider, temperature, json_mode_int, response, _stamp(_now())),
             )
             await self._conn.commit()
             logger.debug("Cached response: %s/%s (prompt: %s...)", provider, model, prompt[:30])
