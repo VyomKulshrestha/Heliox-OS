@@ -4,6 +4,7 @@
   import { invoke } from "../api/invoke";
   import { isNativeTauriRuntime } from "../hotkey";
   import { session } from "../stores/session";
+  import heliosMark from "../../assets/heliox-mark.webp";
   import {
     afterSetup,
     applyPendingVoice,
@@ -180,7 +181,7 @@
 
 {#if screen !== "hidden"}
   <div class="first-run" role="dialog" aria-modal="true" aria-labelledby="first-run-title">
-    <div class="panel">
+    <div class="panel" style:--mark="url({heliosMark})">
       {#if screen === "repair"}
         <h2 id="first-run-title">Repair Heliox</h2>
         <p>
@@ -309,7 +310,7 @@
             </li>
           {/each}
         </ul>
-        <div class="actions">
+        <div class="actions sticky">
           <span class="total"
             >Download: {formatMb(totalMb(groups, chosen, setupState?.python, platform, models, chosenModels))} in all</span
           >
@@ -380,30 +381,42 @@
 {/if}
 
 <style>
+  /* Left-aligned in the window, one column up to 640 px, with the mark beside the heading. */
   .first-run {
     position: fixed;
     inset: 0;
     z-index: 1100;
     display: grid;
-    place-items: center;
-    padding: 16px;
+    align-items: start;
+    justify-items: start;
+    padding: 32px;
     background: var(--bg-primary);
   }
 
   .panel {
     width: min(640px, 100%);
-    max-height: calc(100vh - 32px);
+    max-height: calc(100vh - 64px);
     overflow-y: auto;
-    padding: 22px 24px;
+    padding: 22px 24px 0;
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
     background: var(--bg-secondary);
-    box-shadow: var(--shadow);
   }
 
   h2 {
-    margin: 0 0 8px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 0 0 10px;
     font-size: var(--text-lg);
+  }
+
+  h2::before {
+    content: "";
+    flex: none;
+    width: 32px;
+    height: 32px;
+    background: var(--mark) center / contain no-repeat;
   }
 
   p {
@@ -426,13 +439,17 @@
     list-style: none;
   }
 
+  /* Rows divided by one rule each, no boxes. */
+  .groups {
+    gap: 0;
+  }
+
   .groups label {
     display: flex;
     gap: 10px;
     align-items: flex-start;
-    padding: 10px 12px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md, 8px);
+    padding: 10px 0;
+    border-top: 1px solid var(--border);
     cursor: pointer;
   }
 
@@ -463,7 +480,7 @@
   }
 
   .models label {
-    padding: 8px 10px;
+    padding: 8px 0;
   }
 
   .models label.disabled {
@@ -477,17 +494,31 @@
   }
 
   .group-text {
+    flex: 1;
     display: grid;
     gap: 2px;
   }
 
+  /* The name on the left and its size on the right, in the mono face, so sizes line up down the list. */
   .group-name {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
     color: var(--text-primary);
-    font-size: var(--text-sm);
+    font-size: var(--text-md);
     font-weight: 600;
   }
 
-  .size,
+  .size {
+    flex: none;
+    color: var(--text-secondary);
+    font-family: var(--font-mono);
+    font-size: var(--text-sm);
+    font-variant-numeric: tabular-nums;
+    font-weight: 400;
+  }
+
   .group-source,
   .step-detail {
     color: var(--text-muted);
@@ -498,7 +529,7 @@
   .group-gives,
   .step-message {
     color: var(--text-secondary);
-    font-size: var(--text-sm);
+    font-size: var(--text-base);
   }
 
   .step {
@@ -541,12 +572,24 @@
     gap: 10px;
     align-items: center;
     justify-content: flex-end;
+    padding-bottom: 22px;
+  }
+
+  /* While choosing, the total stays in view: the footer sticks to the bottom of the panel. */
+  .actions.sticky {
+    position: sticky;
+    bottom: 0;
+    padding: 12px 0 22px;
+    border-top: 1px solid var(--border);
+    background: var(--bg-secondary);
   }
 
   .total {
     margin-right: auto;
-    color: var(--text-secondary);
+    color: var(--text-primary);
+    font-family: var(--font-mono);
     font-size: var(--text-sm);
+    font-variant-numeric: tabular-nums;
   }
 
   button {
