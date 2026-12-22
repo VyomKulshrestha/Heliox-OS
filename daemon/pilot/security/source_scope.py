@@ -252,18 +252,30 @@ def job_ceiling(
 
 def harmless_beside_list(action: Any) -> bool:
     """Whether ``action`` may run beside a scheduled run's approved list or a recording's own steps: a read
-    (``pilot.agents.step_stakes``, an HTTP request only while its method reads) or a step with nothing at stake. The
-    job's ceiling still decides whether its maker may do it."""
+    (``pilot.agents.step_stakes``, an HTTP request only while its method reads) or a step with nothing at stake, except
+    the private reads a background job is denied (``run_rules.BACKGROUND_DENIED_READS``: the screen, the accessibility
+    tree, the clipboard, environment variables, process command lines), which run only from the list. The job's
+    ceiling still decides whether its maker may do it."""
     from pilot.agents.step_stakes import Stake, step_stake
+    from pilot.security.run_rules import BACKGROUND_DENIED_READS
 
+    action_type = getattr(getattr(action, "action_type", None), "value", "")
+    if action_type in BACKGROUND_DENIED_READS:
+        return False
     return step_stake(action) in {Stake.READ, Stake.NOTHING_AT_STAKE}
 
 
 def harmless_kinds() -> list[str]:
-    """The action types whose kind is a read or has nothing at stake (``step_stakes.stake_of``)."""
+    """The action types whose kind is a read or has nothing at stake (``step_stakes.stake_of``), without the private
+    reads a background job is denied (``run_rules.BACKGROUND_DENIED_READS``)."""
     from pilot.agents.step_stakes import Stake, stake_of
+    from pilot.security.run_rules import BACKGROUND_DENIED_READS
 
-    return sorted(kind.value for kind in ActionType if stake_of(kind) in {Stake.READ, Stake.NOTHING_AT_STAKE})
+    return sorted(
+        kind.value
+        for kind in ActionType
+        if stake_of(kind) in {Stake.READ, Stake.NOTHING_AT_STAKE} and kind.value not in BACKGROUND_DENIED_READS
+    )
 
 
 def refused_under(

@@ -314,12 +314,19 @@ async def test_a_scheduled_run_made_at_the_window_changes_things_only_from_its_l
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "kind", [ActionType.SCREENSHOT, ActionType.FILE_READ, ActionType.WINDOW_FOCUS, ActionType.BROWSER_NAVIGATE]
-)
+@pytest.mark.parametrize("kind", [ActionType.FILE_READ, ActionType.WINDOW_FOCUS, ActionType.BROWSER_NAVIGATE])
 async def test_beside_its_list_a_scheduled_run_may_read_what_its_maker_may_and_take_nothing_at_stake_steps(kind):
     job, executor = await _scheduled(_action(kind, "target"), ["file_list"])
     assert "target" in executor.ran
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("listed", [True, False])
+async def test_a_schedule_made_at_the_window_takes_a_screenshot_only_from_its_list(listed):
+    job, executor = await _scheduled(
+        _action(ActionType.SCREENSHOT, "screen"), ["screenshot"] if listed else ["file_list"]
+    )
+    assert ("screen" in executor.ran) is listed
 
 
 @pytest.mark.asyncio
@@ -335,7 +342,8 @@ async def test_a_recordings_replay_runs_helper_steps_but_no_other_change():
     assert origin["allowed_actions"] == ["open_url"] and origin["harmless_beside_list"] is True
     for kind, runs in (
         (ActionType.WINDOW_FOCUS, True),
-        (ActionType.SCREEN_FIND_TEXT, True),
+        (ActionType.FILE_READ, True),
+        (ActionType.SCREEN_FIND_TEXT, False),  # a private read: only from the recording's own steps
         (ActionType.FILE_DELETE, False),
     ):
         gateway = _gateway()
