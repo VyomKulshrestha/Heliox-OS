@@ -371,6 +371,9 @@ retention_days = 90
 [timeline]
 enabled = false              # app and window-title history for "what was I working on?"
 retention_days = 7
+# Apps Heliox never reads: never recorded here, never read by Live. Edit the list in Settings (Live companion or
+# Activity timeline); a name matches any window whose app name or title contains it, in any case, ".exe" optional.
+excluded_apps = ["1password", "bitwarden", "keepass", "lastpass", "dashlane", "keychain access"]
 
 [brief]
 enabled = false              # one summary of the day at `time`
@@ -387,6 +390,7 @@ enabled = false              # offer one gentle, code-computed nudge now and the
 enabled = false              # always-on companion: notices slips as you type or speak, says so at your pause
 level = "balanced"           # "quiet", "balanced" or "proactive"
 read_focused_text = true     # the field you're typing in (Windows); never password fields
+                             # nor the apps in [timeline] excluded_apps ("Apps Heliox never reads" in Settings)
 listen_to_speech = true      # check what you say to Heliox, too
 ocr_fallback = false         # read the screen for errors when no field is readable
 personal_timing = true       # learn how long you pause mid-sentence, so it waits for a real break
