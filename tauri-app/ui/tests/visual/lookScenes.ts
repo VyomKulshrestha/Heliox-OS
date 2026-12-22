@@ -83,7 +83,7 @@ export async function openPlainApproval(page: Page): Promise<void> {
     critic_skipped: "low_risk_heuristic",
   });
   await emitNotification(page, "gnomon_review", { plan_id: "plain-plan", state: "cold", reason: "" });
-  const copy = (index: number, name: string) => ({
+  const copy = (index: number, name: string, size: string) => ({
     index,
     action_type: "file_copy",
     target: `C:\\Users\\demo\\Documents\\${name}`,
@@ -92,12 +92,13 @@ export async function openPlainApproval(page: Page): Promise<void> {
     irreversible: false,
     requires_root: false,
     undo: { kind: "undoable", reason: "Heliox can delete the copy." },
+    says: `Copy ${name} into Invoices (${size}).`,
   });
   await emitNotification(page, "confirm_required", {
     plan_id: "plain-plan",
     reason: "Copying into a shared folder needs your approval.",
     request: "Put the two April invoices in the shared invoices folder",
-    actions: [copy(0, "invoice-0412.pdf"), copy(1, "invoice-0413.pdf")],
+    actions: [copy(0, "invoice-0412.pdf", "84 KB"), copy(1, "invoice-0413.pdf", "91 KB")],
   });
 }
 

@@ -48,6 +48,9 @@ describe("ConfirmDialog reviewers' poll", () => {
     ]);
     expect(screen.getByText("2 of 3 stopped or flagged")).toBeTruthy();
     expect(container.querySelector(".review-icon")?.classList.contains("stopped")).toBe(true);
+    // Every reviewer here ran: the safety review's and Gnomon's lines stay (the world model's is in its warning).
+    const lines = Array.from(container.querySelectorAll(".plan-checks .check")).map((line) => line.textContent ?? "");
+    expect(lines.map((line) => line.split(":")[0].trim())).toEqual(["Safety review", "Gnomon"]);
   });
 
   it("says why each reviewer did not run, with its full reason in the title, and counts only those that ran", () => {
@@ -164,6 +167,28 @@ describe("ConfirmDialog reviewers' poll", () => {
       expect(container.querySelector(".review-icon")?.classList.contains("plain")).toBe(true);
       unmount();
     }
+  });
+
+  it("a plain card says why each reviewer did not run once, in the strip: no check lines and no rule under it", () => {
+    const { container } = plain({
+      critic: skipped("low_risk_heuristic"),
+      worldModel: { enabled: false },
+      gnomon: { state: "cold" },
+    });
+    expect(container.querySelector(".plan-checks")).toBeNull();
+    expect(container.querySelectorAll(".check")).toHaveLength(0);
+  });
+
+  it("keeps the check line of every reviewer that ran, and of a review that could not run", () => {
+    const { container } = plain({
+      critic: { verdict: "WARN", ran: false, findings: [], recommendation: "" },
+      worldModel: { enabled: true, raised: true, score: 0.7 },
+      gnomon: { state: "cold" },
+    });
+    const lines = Array.from(container.querySelectorAll(".plan-checks .check")).map((line) => line.textContent ?? "");
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toContain("Safety review: Could not run, so check each step yourself.");
+    expect(lines[1]).toContain("World model: Raised risk (70%).");
   });
 
   it("with no reason from the daemon, says only that none ran, as before", () => {

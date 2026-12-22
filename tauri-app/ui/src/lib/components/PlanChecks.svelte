@@ -23,6 +23,9 @@
     stepsShownElsewhere?: number[];
     /** The confirm dialog: one line per check, with concerns and notes behind one closed "Show details". */
     compact?: boolean;
+    /** The confirm dialog: a reviewer that did not run is said by the reviewers' strip, so its line is left out;
+     * a review that failed to run keeps its line, which asks the person to check each step. */
+    hideNotRun?: boolean;
   }
 
   let {
@@ -31,7 +34,11 @@
     hideGnomon = false,
     stepsShownElsewhere = [],
     compact = false,
+    hideNotRun = false,
   }: Props = $props();
+
+  const kept = <T extends { ran: boolean; raised: boolean }>(line: T | null): T | null =>
+    line && hideNotRun && !line.ran && !line.raised ? null : line;
 
   /** Concerns listed before "Show more"; the rest, and every process note, wait behind it. */
   const SHORT_LIST = 2;
@@ -48,9 +55,9 @@
   let showMore = $state(false);
   let showMoreNotes = $state(false);
   let showDetails = $state(false);
-  let worldModel = $derived(!hideWorldModel && checks?.worldModel ? worldModelLine(checks.worldModel) : null);
-  let gnomon = $derived(checks?.gnomon ? gnomonLine(checks.gnomon, hideGnomon) : null);
-  let critic = $derived(checks?.critic ? criticLine(checks.critic, stepsShownElsewhere) : null);
+  let worldModel = $derived(kept(!hideWorldModel && checks?.worldModel ? worldModelLine(checks.worldModel) : null));
+  let gnomon = $derived(kept(checks?.gnomon ? gnomonLine(checks.gnomon, hideGnomon) : null));
+  let critic = $derived(kept(checks?.critic ? criticLine(checks.critic, stepsShownElsewhere) : null));
   // Plan card: the first concerns and notes show, the rest wait behind their own "Show more".
   let criticShown = $derived(critic ? critic.listed.slice(0, SHORT_LIST) : []);
   let criticMore = $derived(critic ? [...critic.listed.slice(SHORT_LIST), ...critic.notes] : []);

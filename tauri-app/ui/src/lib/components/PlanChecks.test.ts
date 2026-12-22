@@ -174,7 +174,9 @@ describe("ConfirmDialog checks", () => {
     });
     const group = container.querySelector(".plan-checks");
     expect(group?.textContent).toContain("World model: No machine risk predicted.");
-    expect(group?.textContent).toContain("Gnomon: Timed out, did not review this plan.");
+    // Gnomon did not run: the reviewers' strip says so ("Timed out"), and its line is left out here.
+    expect(group?.textContent).not.toContain("Gnomon:");
+    expect(container.querySelector('[data-testid="review-poll"]')?.textContent).toContain("Timed out");
   });
 
   it("does not repeat the world-model interruption or Gnomon's reasons", () => {

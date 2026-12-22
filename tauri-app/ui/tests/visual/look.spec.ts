@@ -58,6 +58,11 @@ for (const motion of ["normal", "reduce"] as const) {
         "Scored low risk in code, so no safety review was needed; world model off; Gnomon not loaded",
       );
       await expect(dialog.locator(".review-icon")).toHaveClass(/plain/);
+      await expect(dialog.locator(".plan-checks")).toHaveCount(0);
+      await expect(dialog.locator(".step-says")).toHaveText([
+        "Copy invoice-0412.pdf into Invoices (84 KB).",
+        "Copy invoice-0413.pdf into Invoices (91 KB).",
+      ]);
       await expect(dialog.locator(".confirm-actions")).not.toHaveClass(/stopped/);
       await expect(dialog).toHaveScreenshot(`approval-plain-dark${suffix}.png`);
     });

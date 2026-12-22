@@ -312,6 +312,7 @@
         hideGnomon={Boolean(gnomon?.escalate || checks?.gnomon?.escalate)}
         stepsShownElsewhere={stepsWithFindings}
         compact
+        hideNotRun
       />
 
       {#if request.trim()}
