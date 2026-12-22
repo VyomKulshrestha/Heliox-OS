@@ -1965,6 +1965,7 @@ class PilotServer:
             audit,
             skill_registry=self._skill_registry,
         )
+        self._executor.set_model_router(model_router)
         self._executor.set_experience_ledger(self._experience_ledger)
         from pilot.security.risk_gate import get_risk_gate
 

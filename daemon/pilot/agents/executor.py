@@ -203,6 +203,8 @@ class Executor:
         self._gateway = gateway
         self._snapshot_mgr = SnapshotManager(config)
         self._plugin_registry = None
+        # The model router, wired in by set_model_router; None leaves out the steps that need a model.
+        self._model: Any = None
         self._simulation_sandbox = SimulationSandbox(allowed_commands=config.restrictions.sandbox_allowed_commands)
         self._narrator: Any = None
         self._broadcast: Any = None
@@ -440,6 +442,11 @@ class Executor:
 
     def set_plugin_registry(self, plugin_registry) -> None:
         self._plugin_registry = plugin_registry
+
+    def set_model_router(self, router: Any) -> None:
+        """Wire in the model router that code_execute's automatic fix and log_analyze's contextual
+        report call. Without one, both steps still run and leave out the part that needs a model."""
+        self._model = router
 
     def set_gateway(self, gateway: AgentGateway) -> None:
         """Wire in the AgentGateway after construction — server.py builds
@@ -3042,7 +3049,9 @@ class Executor:
         # --- Auto-retry on failure: ask LLM to fix the code ---
         # The fixed code is new code nobody approved, so it runs only where the sandbox isolates it.
         execution_error = _code_execution_error(result)
-        if execution_error and isolation_available():
+        if execution_error and self._model is None:
+            logger.info("Code execution failed; no model router is connected, so the automatic fix is skipped")
+        elif execution_error and isolation_available():
             # Code failed — try to fix it with the LLM
             logger.warning("Code execution failed, attempting auto-fix via LLM")
             try:
@@ -3438,7 +3447,11 @@ class Executor:
         result_report["recommended_actions"] = [r for r in result_report["recommended_actions"] if r is not None]
 
         # 6. Optional LLM contextual analysis
-        if params.llm_contextual and self._model:
+        if params.llm_contextual and self._model is None:
+            result_report["contextual_analysis_note"] = (
+                "No language model is connected, so this report has no contextual analysis."
+            )
+        elif params.llm_contextual:
             prompt = (
                 f"You are Heliox OS Forensics Agent. Inspect the following log timeline and detected anomalies, "
                 f"and write a high-fidelity incident report describing: \n"
