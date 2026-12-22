@@ -17,6 +17,7 @@ import inspect
 import logging
 import time
 import uuid
+from collections import deque
 from contextlib import nullcontext
 from dataclasses import dataclass, field
 from enum import IntEnum
@@ -71,6 +72,9 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger("pilot.agents.orchestrator")
 
+# How many routed messages the orchestrator keeps; older ones are dropped.
+MESSAGE_LOG_LIMIT = 1000
+
 # A step whose specialist agent raised: what the person is told about that step (the exception is in the log).
 AGENT_FAULT_ERROR = "Something went wrong on my side, so I stopped this step before it finished."
 
@@ -98,7 +102,9 @@ class AgentOrchestrator:
         self._mesh = agent_mesh or AgentMesh()
         self._agents: dict[AgentRole, BaseAgent] = {}
         self._action_registry: dict[ActionType, AgentRole] = {}
-        self._message_log: list[AgentMessage] = []
+        # The newest routed messages; message_count counts every one ever routed.
+        self._message_log: deque[AgentMessage] = deque(maxlen=MESSAGE_LOG_LIMIT)
+        self._message_count = 0
         self._broadcast_fn: Callable[..., Coroutine] | None = None
         self._budget_tracker: BudgetTracker | None = None
         self._circuit_breaker: CircuitBreaker | None = None
@@ -835,6 +841,7 @@ class AgentOrchestrator:
     async def route_message(self, message: AgentMessage) -> AgentMessage | None:
         """Route a message between agents."""
         self._message_log.append(message)
+        self._message_count += 1
 
         if message.recipient == "*":
             # Broadcast to all agents
@@ -994,7 +1001,7 @@ class AgentOrchestrator:
             "total_agents": mesh_status["total_specialists"],
             "executable_agents": mesh_status["executable_specialists"],
             "registered_actions": len(self._action_registry),
-            "message_count": len(self._message_log),
+            "message_count": self._message_count,
             "mesh": mesh_status,
         }
 
