@@ -16,7 +16,7 @@ privacy contract lives, not just a design note elsewhere:
     calls either on its own -- the caller (server.py, gated by
     `config.supervision.keyboard_mouse_hook_enabled`) owns that decision.
 
-See SECURITY.md's "User Manual Supervision" section for the full privacy
+See docs/SECURITY_DESIGN.md's "User Manual Supervision" section for the full privacy
 contract and known scope limits (UAC/elevation blind spot, AV/EDR risk,
 silent hook death, Windows-only verified).
 """
@@ -155,7 +155,7 @@ class InputSupervisionHook:
         """Best-effort liveness check. Windows silently removes a hook whose
         callback is too slow, with no in-process exception -- this can only
         detect that the listener thread itself died, not a silent OS-level
-        unhook. See SECURITY.md's Known scope limits."""
+        unhook. See docs/SECURITY_DESIGN.md's Known scope limits."""
         if self._keyboard_listener is None or self._mouse_listener is None:
             return False
         keyboard_alive = getattr(self._keyboard_listener, "is_alive", lambda: False)()

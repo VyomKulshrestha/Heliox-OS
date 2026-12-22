@@ -24,7 +24,7 @@ import { companion } from "./companion";
  * on_action_preview), the payload also carries a `preview` object:
  * a real screenshot, an optional highlighted target bbox, and — for
  * browser actions — a real measured DOM diff summary. Never a generated
- * image; see SECURITY.md's Pre-Execution Target Assessment section.
+ * image; see docs/SECURITY_DESIGN.md's Pre-Execution Target Assessment section.
  */
 
 export interface ActionPreviewBbox {

@@ -204,7 +204,7 @@ class BaseAgent(ABC):
         from the other with no per-subclass override needed — every
         concrete agent gets its own gateway-audited identity instead of
         silently defaulting to the unrestricted `interactive` floor (the
-        gap this method closes — see SECURITY.md's Agent Gateway section).
+        gap this method closes — see docs/SECURITY_DESIGN.md's Agent Gateway section).
         Falls back to `UNKNOWN` for roles with no matching source (e.g.
         `ORCHESTRATOR`/`GENERAL`, which never call `Executor.execute()`
         directly)."""

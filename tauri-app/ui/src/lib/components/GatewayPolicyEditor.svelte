@@ -25,7 +25,7 @@
     "gesture",
     "self_healing",
     // One profile per AgentOrchestrator specialist role -- see
-    // SECURITY.md's "Capability-scoped multi-agent orchestration" section.
+    // docs/SECURITY_DESIGN.md's "Capability-scoped multi-agent orchestration" section.
     "system_agent",
     "code_agent",
     "comm_agent",

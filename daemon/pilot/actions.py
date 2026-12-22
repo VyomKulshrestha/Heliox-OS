@@ -1175,7 +1175,7 @@ class Action(BaseModel):
         # These actions are ALWAYS safe ΓÇö never require confirmation
         #
         # NOTE: browser actions used to all be listed here regardless of
-        # what they actually did (see the Agent Gateway feature / SECURITY.md
+        # what they actually did (see the Agent Gateway feature / docs/SECURITY_DESIGN.md
         # for the full writeup) — they're now individually classified via
         # READ_ONLY_ACTIONS (extraction/inspection), left at the default
         # USER_WRITE tier below (passive/local: hover, scroll, tab/nav

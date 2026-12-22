@@ -116,7 +116,7 @@ class InvocationSource(StrEnum):
     SELF_HEALING = "self_healing"
     # A trigger's stored steps, fixed and approved when the person made the trigger (pilot.system.triggers).
     TRIGGER_STEPS = "trigger_steps"
-    # Per-specialist-agent sources — see SECURITY.md's Agent Gateway section
+    # Per-specialist-agent sources — see docs/SECURITY_DESIGN.md's Agent Gateway section
     # for why these were added: previously only web_agent/autonomous/voice/
     # gesture/self_healing were ever explicitly declared, so ~20 other
     # sub-agent call sites (SystemAgent, CodeAgent, CommunicationAgent,
@@ -383,7 +383,7 @@ DEFAULT_SOURCE_PROFILES: dict[str, SourceProfile] = {
     # ── Per-specialist-agent profiles ──
     # Ceilings below are derived directly from each agent's own declared
     # capabilities (pilot/agents/*.py's get_capabilities()/can_handle()),
-    # not guessed — see SECURITY.md for the full accounting. Where an
+    # not guessed — see docs/SECURITY_DESIGN.md for the full accounting. Where an
     # agent's job genuinely needs broad reach (SystemAgent), the profile
     # matches "interactive"'s own ceiling: the point isn't to further
     # restrict a role whose job requires this much, it's that the action

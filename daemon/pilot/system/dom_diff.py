@@ -18,7 +18,7 @@ Key concepts
                         *already-captured* snapshot, before the action runs —
                         a lightweight, structural stand-in for a full
                         generative "predict the outcome" world model (see
-                        SECURITY.md's Pre-Execution Target Assessment section
+                        docs/SECURITY_DESIGN.md's Pre-Execution Target Assessment section
                         for why a generative visual world model wasn't used).
 
 Design goals

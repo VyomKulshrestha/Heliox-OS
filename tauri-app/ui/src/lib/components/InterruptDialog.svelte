@@ -15,7 +15,7 @@
    * for autonomous background tasks), this also renders a real screenshot
    * with the target UI element highlighted, plus a real measured DOM diff
    * summary for browser actions — never a generated image, see
-   * SECURITY.md's Pre-Execution Target Assessment section for why.
+   * docs/SECURITY_DESIGN.md's Pre-Execution Target Assessment section for why.
    */
 
   import { _ } from "svelte-i18n";

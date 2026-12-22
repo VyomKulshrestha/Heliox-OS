@@ -8,7 +8,7 @@ using the VLM element-detection pipeline this codebase already has
 fully local/offline Ollama, zero new dependency) — never a generated image.
 A truly generative "predict the future screen" model (in the spirit of
 World Labs' RTFM, NVIDIA Cosmos, or Google DeepMind's Genie) was
-deliberately not pursued here: see SECURITY.md's Pre-Execution Target
+deliberately not pursued here: see docs/SECURITY_DESIGN.md's Pre-Execution Target
 Assessment section for why — every self-hostable option in that space
 needs dedicated GPU hardware and targets photorealistic video generation,
 not "will this action hit the button I expect."

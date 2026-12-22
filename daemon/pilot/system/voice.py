@@ -1871,7 +1871,7 @@ async def _speak_impl(
         try:
             # Pocket TTS has no SAPI-style integer rate/volume knob to carry
             # the cognitive-load rate modulation above onto -- out of scope
-            # for this pass, see SECURITY.md.
+            # for this pass, see docs/SECURITY_DESIGN.md.
             await _run_local_voice("pocket_tts", spoken_text, tts_voice, output_file)
             if output_file:
                 return f"Speech saved to {output_file}"

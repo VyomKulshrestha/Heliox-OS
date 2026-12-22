@@ -85,7 +85,7 @@ export function gestureApprovalDecision(input: GestureApprovalInput): GestureApp
 /**
  * Chat lines for an approve or deny gesture, chosen from what the daemon recorded. "Approval accepted." and
  * "Approval denied." appear only when the daemon replied ok with that same decision, so the chat never says
- * denied for a plan that runs, or accepted for one that does not (SECURITY.md, spec 17.2 F6).
+ * denied for a plan that runs, or accepted for one that does not (docs/SECURITY_DESIGN.md, spec 17.2 F6).
  */
 export const GESTURE_ANSWER_MESSAGES = {
   approved: "Approval accepted.",

@@ -19,7 +19,7 @@ import re
 # Each entry is named so a match is traceable to a specific, auditable rule
 # rather than a bare boolean — mirrors risk_safety.py's DISK_USAGE_RISK_THRESHOLD/
 # FORK_BOMB_DELTA_THRESHOLD naming convention. Flat content-only matching,
-# no per-application context — see SECURITY.md's Known scope limits.
+# no per-application context — see docs/SECURITY_DESIGN.md's Known scope limits.
 RISK_PATTERNS: dict[str, re.Pattern[str]] = {
     "destructive_shell_command": re.compile(
         r"\brm\s+-rf\s+/|\bformat\s+[a-z]:|\bdd\s+if=.*of=/dev/",

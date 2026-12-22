@@ -2,7 +2,7 @@ import { writable } from "svelte/store";
 import { call, offConnectionState, offNotification, onConnectionState, onNotification } from "../api/daemon";
 
 /**
- * Human takeover of the desktop (SECURITY.md, "Human takeover of the desktop").
+ * Human takeover of the desktop (docs/SECURITY_DESIGN.md, "Human takeover of the desktop").
  *
  * - "human_control" carries who holds the desktop. While the person holds it,
  *   Heliox refuses the desktop input it starts on its own and autonomous jobs pause.
