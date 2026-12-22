@@ -271,6 +271,26 @@ def _a_healthy_computer_for_the_risk_gate(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _card_lookups_in_line(monkeypatch, request):
+    """The look before an approval card runs its lookups on threads (pilot.effect_facts.measure_card_async). Under
+    tests the lookups run in line, so a card is sent within the loop turns a test gives it, as it was when they ran on
+    the event loop. tests/test_effect_facts_off_loop.py tests the threads themselves."""
+    if request.node.module.__name__.endswith("test_effect_facts_off_loop"):
+        return
+    import asyncio
+
+    from pilot import effect_facts
+
+    async def in_line(actions, **_kwargs):
+        facts, folders = effect_facts.look_up(actions)
+        if not folders:
+            return facts
+        return await asyncio.to_thread(effect_facts.walk_folders, facts, folders)
+
+    monkeypatch.setattr(effect_facts, "measure_card_async", in_line)
+
+
+@pytest.fixture(autouse=True)
 def _world_model_outcomes_forgotten():
     """The daemon's risk gate is one per process: what one test's checks taught it (a mismatch, an approval) must not
     pause a plan in the next test (pilot.security.outcome_evidence)."""

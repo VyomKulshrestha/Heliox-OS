@@ -1044,17 +1044,14 @@ def _skill_waiting_for_approval(actions: Sequence[Any]) -> str:
 
 async def card_facts(actions: Sequence[Any], only: Sequence[int] | None = None) -> list[Any]:
     """What pilot.effect_facts measured about each step's target, in order (``only``: the steps the card shows; the
-    others are not measured). One metadata lookup per file step at once; a folder's walk off the event loop, within
-    the card's budget. Never raises."""
-    from pilot.effect_facts import NOTHING, look_up, walk_folders
+    others are not measured). Every metadata lookup and the folder walk run off the event loop, all within the card's
+    budget. Never raises."""
+    from pilot.effect_facts import NOTHING, measure_card_async
 
     shown = set(range(len(actions))) if only is None else set(only)
     steps = [action if index in shown else None for index, action in enumerate(actions)]
     try:
-        facts, folders = look_up(steps)
-        if not folders:
-            return facts
-        return await asyncio.to_thread(walk_folders, facts, folders)
+        return await measure_card_async(steps)
     except Exception:  # noqa: BLE001 - the card is shown without numbers
         logger.warning("Could not measure the card's steps", exc_info=True)
         return [NOTHING] * len(steps)
