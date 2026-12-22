@@ -1,12 +1,13 @@
 <script lang="ts">
   /**
    * The approval card's go or no-go strip: the three reviewers side by side, each answering in one word, left to
-   * right, like consoles polled before a launch. A 2 px bar over each cell carries the verdict's colour; a reviewer
-   * that did not run has a dashed grey bar, and its reason is in the cell's title. Under the strip, one line counts
-   * the answers. On open the bars draw in order (0.42 s in all); the buttons never wait for them.
+   * right, like consoles polled before a launch. A 2 px bar over each cell carries the verdict's colour. A reviewer
+   * that did not run is quiet: a muted bar, and why in a few words ("Not needed", "Off") when the daemon said why;
+   * one that failed to run has a dashed amber bar. Its full reason is in the cell's title. Under the strip, one line
+   * counts the answers. On open the bars draw in order (0.42 s in all); the buttons never wait for them.
    */
   import { _ } from "svelte-i18n";
-  import { summarisePoll, type PollCell, type Verdict } from "../utils/reviewPoll";
+  import { notRunLine, summarisePoll, type PollCell, type Verdict } from "../utils/reviewPoll";
 
   let { cells }: { cells: PollCell[] } = $props();
 
@@ -22,7 +23,7 @@
 
   let summaryText = $derived.by(() => {
     const { ran, raised } = summary;
-    if (!ran) return $_("confirm.poll_none");
+    if (!ran) return notRunLine(cells) ?? $_("confirm.poll_none");
     const values = { ran, raised, total };
     if (ran === total) return raised ? $_("confirm.poll_raised", { values }) : $_("confirm.poll_clear", { values });
     return raised ? $_("confirm.poll_raised_some", { values }) : $_("confirm.poll_clear_some", { values });
@@ -32,10 +33,17 @@
 <div class="review-poll" data-testid="review-poll" data-worst={summary.worst}>
   <ul class="poll" aria-label={$_("confirm.poll_label")}>
     {#each cells as cell, i (cell.name)}
-      <li class="cell {cell.verdict}" style:--order={i} title={cell.reason} data-verdict={cell.verdict}>
+      <li
+        class="cell {cell.verdict}"
+        class:failed={cell.failed}
+        style:--order={i}
+        title={cell.reason}
+        data-verdict={cell.verdict}
+      >
         <span class="bar" aria-hidden="true"></span>
         <span class="name">{cell.name}</span>
-        <span class="verdict">{$_(VERDICT_KEY[cell.verdict])}</span>
+        <span class="verdict">{cell.why ?? $_(VERDICT_KEY[cell.verdict])}</span>
+        {#if cell.whyDetail}<span class="why-detail">{cell.whyDetail}</span>{/if}
         <span class="sr-only">. {cell.reason}</span>
       </li>
     {/each}
@@ -107,13 +115,32 @@
     --verdict-colour: var(--danger);
   }
 
+  /* Did not run, for a stated reason: quiet, a muted bar and a muted word. */
   .did_not_run {
     --verdict-colour: var(--text-muted);
   }
 
   .did_not_run .bar {
+    background: var(--border);
+  }
+
+  .did_not_run .verdict {
+    font-weight: 500;
+  }
+
+  .why-detail {
+    font-size: var(--text-xs);
+    color: var(--text-muted);
+  }
+
+  /* Did not run because it failed: the person checks the plan themselves. */
+  .did_not_run.failed {
+    --verdict-colour: var(--warning);
+  }
+
+  .did_not_run.failed .bar {
     background: none;
-    border-top: var(--rule) dashed var(--text-muted);
+    border-top: var(--rule) dashed var(--warning);
   }
 
   .summary {

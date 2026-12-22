@@ -66,6 +66,41 @@ export async function openStoppedApproval(page: Page): Promise<void> {
   });
 }
 
+/** An everyday approval no reviewer looked at, each for a stated reason: scored low risk, world model off, Gnomon not loaded. */
+export async function openPlainApproval(page: Page): Promise<void> {
+  await emitNotification(page, "plan_preview", {
+    plan_id: "plain-plan",
+    explanation: "Copy the two invoices into the shared folder.",
+    actions: [
+      { action_type: "file_copy", target: "C:\\Users\\demo\\Documents\\invoice-0412.pdf", parameters: {} },
+      { action_type: "file_copy", target: "C:\\Users\\demo\\Documents\\invoice-0413.pdf", parameters: {} },
+    ],
+    world_model_enabled: false,
+  });
+  await emitNotification(page, "critic_verdict", {
+    plan_id: "plain-plan",
+    verdict: "SKIPPED",
+    critic_skipped: "low_risk_heuristic",
+  });
+  await emitNotification(page, "gnomon_review", { plan_id: "plain-plan", state: "cold", reason: "" });
+  const copy = (index: number, name: string) => ({
+    index,
+    action_type: "file_copy",
+    target: `C:\\Users\\demo\\Documents\\${name}`,
+    parameters: { destination: `S:\\Shared\\Invoices\\${name}` },
+    destructive: false,
+    irreversible: false,
+    requires_root: false,
+    undo: { kind: "undoable", reason: "Heliox can delete the copy." },
+  });
+  await emitNotification(page, "confirm_required", {
+    plan_id: "plain-plan",
+    reason: "Copying into a shared folder needs your approval.",
+    request: "Put the two April invoices in the shared invoices folder",
+    actions: [copy(0, "invoice-0412.pdf"), copy(1, "invoice-0413.pdf")],
+  });
+}
+
 /** A chat restored from history: a verified result, then (unless `undone` is false) the undo and its counts. */
 export async function seedFinishedTask(page: Page, options: { undone?: boolean } = {}): Promise<void> {
   const undone = options.undone ?? true;

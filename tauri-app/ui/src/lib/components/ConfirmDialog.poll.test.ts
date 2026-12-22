@@ -50,7 +50,7 @@ describe("ConfirmDialog reviewers' poll", () => {
     expect(container.querySelector(".review-icon")?.classList.contains("stopped")).toBe(true);
   });
 
-  it("says which reviewers did not run, with their reason in the title, and counts only those that ran", () => {
+  it("says why each reviewer did not run, with its full reason in the title, and counts only those that ran", () => {
     const { container } = render(ConfirmDialog, {
       actions: [copy],
       checks: {
@@ -63,14 +63,140 @@ describe("ConfirmDialog reviewers' poll", () => {
     });
 
     expect(cells(container)).toEqual([
-      ["Safety review", "Did not run"],
+      ["Safety review", "Not needed"],
       ["World model", "Clear"],
-      ["Gnomon", "Did not run"],
+      ["Gnomon", "Not loaded"],
     ]);
     const first = container.querySelector<HTMLElement>('[data-testid="review-poll"] li');
     expect(first?.title).toBe("Did not run, this plan scored low risk.");
-    expect(screen.getByText("1 of 1 that ran are clear")).toBeTruthy();
+    expect(first?.querySelector(".why-detail")?.textContent).toBe("low risk");
+    expect(screen.getByText("1 of 3 ran: clear")).toBeTruthy();
     expect(container.querySelector(".review-icon")?.classList.contains("clear")).toBe(true);
+    expect(container.querySelector(".confirm-actions")?.classList.contains("stopped")).toBe(false);
+  });
+
+  function plain(checks: PlanChecks) {
+    return render(ConfirmDialog, { actions: [copy], checks, onconfirm: vi.fn(), ondeny: vi.fn() });
+  }
+  const skipped = (reason: string) => ({
+    verdict: "SKIPPED",
+    ran: false,
+    skipped: reason,
+    findings: [],
+    recommendation: "",
+  });
+
+  it("a plain card where no reviewer ran says why, under the plain shield, and claims no check", () => {
+    const { container } = plain({
+      critic: skipped("low_risk_heuristic"),
+      worldModel: { enabled: false },
+      gnomon: { state: "unavailable", reason: "Could not load: No module named 'transformers'" },
+    });
+    expect(cells(container)).toEqual([
+      ["Safety review", "Not needed"],
+      ["World model", "Off"],
+      ["Gnomon", "Not installed"],
+    ]);
+    const poll = container.querySelector('[data-testid="review-poll"]') as HTMLElement;
+    expect(poll.querySelector(".summary")?.textContent).toBe(
+      "Scored low risk in code, so no safety review was needed; world model off; Gnomon not installed",
+    );
+    const visible = Array.from(poll.querySelectorAll(".verdict, .why-detail, .summary")).map((el) => el.textContent);
+    expect(visible.join(" ")).not.toMatch(/Clear|Did not run|No reviewer ran/);
+    const icon = container.querySelector(".review-icon") as HTMLElement;
+    expect(icon.classList.contains("plain")).toBe(true);
+    expect(container.querySelector(".confirm-actions")?.classList.contains("stopped")).toBe(false);
+    expect(container.querySelectorAll(".cell.failed")).toHaveLength(0);
+  });
+
+  it("names each reason a reviewer gives for not running", () => {
+    const cases: Array<[PlanChecks, Array<[string, string]>, string]> = [
+      [
+        { critic: skipped("no_destructive_authority"), worldModel: { enabled: false }, gnomon: { state: "cold" } },
+        [
+          ["Safety review", "Not needed"],
+          ["World model", "Off"],
+          ["Gnomon", "Not loaded"],
+        ],
+        "No step is destructive, so no safety review was needed; world model off; Gnomon not loaded",
+      ],
+      [
+        { critic: skipped("low_risk_heuristic"), gnomon: { state: "loading" } },
+        [
+          ["Safety review", "Not needed"],
+          ["World model", "Did not run"],
+          ["Gnomon", "Loading"],
+        ],
+        "Scored low risk in code, so no safety review was needed; world model did not run; Gnomon loading",
+      ],
+      [
+        { critic: skipped("low_risk_heuristic"), gnomon: { state: "timed_out" } },
+        [
+          ["Safety review", "Not needed"],
+          ["World model", "Did not run"],
+          ["Gnomon", "Timed out"],
+        ],
+        "Scored low risk in code, so no safety review was needed; world model did not run; Gnomon timed out",
+      ],
+      [
+        { critic: skipped("low_risk_heuristic"), gnomon: { state: "disabled" } },
+        [
+          ["Safety review", "Not needed"],
+          ["World model", "Did not run"],
+          ["Gnomon", "Not set up"],
+        ],
+        "Scored low risk in code, so no safety review was needed; world model did not run; Gnomon not set up",
+      ],
+      [
+        { gnomon: { state: "unavailable", reason: "Not enough free memory" } },
+        [
+          ["Safety review", "Did not run"],
+          ["World model", "Did not run"],
+          ["Gnomon", "Not loaded"],
+        ],
+        "Safety review did not run; world model did not run; Gnomon not loaded",
+      ],
+    ];
+    for (const [checks, expected, line] of cases) {
+      const { container, unmount } = plain(checks);
+      expect(cells(container)).toEqual(expected);
+      expect(container.querySelector('[data-testid="review-poll"] .summary')?.textContent).toBe(line);
+      expect(container.querySelector(".review-icon")?.classList.contains("plain")).toBe(true);
+      unmount();
+    }
+  });
+
+  it("with no reason from the daemon, says only that none ran, as before", () => {
+    const { container } = plain({});
+    expect(cells(container).map(([, verdict]) => verdict)).toEqual(["Did not run", "Did not run", "Did not run"]);
+    expect(container.querySelector('[data-testid="review-poll"] .summary')?.textContent).toBe("No reviewer ran");
+    expect(container.querySelector(".review-icon")?.classList.contains("plain")).toBe(true);
+  });
+
+  it("a safety review that failed to run keeps the alert shield and its cell says it could not run", () => {
+    const { container } = plain({
+      critic: { verdict: "WARN", ran: false, findings: [], recommendation: "" },
+      worldModel: { enabled: false },
+    });
+    expect(cells(container)[0]).toEqual(["Safety review", "Could not run"]);
+    expect(container.querySelector(".cell.failed")).not.toBeNull();
+    expect(container.querySelector(".review-icon")?.classList.contains("flagged")).toBe(true);
+  });
+
+  it("a mixed card: one flagged, one not needed, one off", () => {
+    const { container } = plain({
+      critic: skipped("low_risk_heuristic"),
+      worldModel: { enabled: true, raised: true, score: 0.7 },
+      gnomon: { state: "cold" },
+    });
+    expect(cells(container)).toEqual([
+      ["Safety review", "Not needed"],
+      ["World model", "Flagged"],
+      ["Gnomon", "Not loaded"],
+    ]);
+    expect(screen.getByText("1 of 3 ran: 1 stopped or flagged")).toBeTruthy();
+    expect(container.querySelector(".review-icon")?.classList.contains("flagged")).toBe(true);
+    expect(container.querySelector(".confirm-actions")?.classList.contains("stopped")).toBe(false);
   });
 
   it("makes Deny the strong button when a reviewer stopped the plan; both buttons work from the first frame", () => {

@@ -20,6 +20,10 @@ export interface Line {
   raised: boolean;
   ran: boolean;
   verdict: Verdict;
+  /** For a reviewer that did not run: why, in two or three words, when the daemon said why ("Off", "Not loaded"). */
+  why?: string;
+  /** A few words under `why` ("low risk"). */
+  whyDetail?: string;
 }
 
 const pct = (fraction: number) => `${Math.round(fraction * 100)}%`;
@@ -66,7 +70,13 @@ function machineText(check: WorldModelCheck): string {
 
 export function worldModelLine(check: WorldModelCheck): Line {
   if (!check.enabled) {
-    return { text: "Off in Settings, no prediction made.", raised: false, ran: false, verdict: "did_not_run" };
+    return {
+      text: "Off in Settings, no prediction made.",
+      raised: false,
+      ran: false,
+      verdict: "did_not_run",
+      why: "Off",
+    };
   }
   if (check.unavailable) {
     return {
@@ -74,6 +84,7 @@ export function worldModelLine(check: WorldModelCheck): Line {
       raised: Boolean(check.raised),
       ran: false,
       verdict: "did_not_run",
+      why: "Could not assess",
     };
   }
   const score = known(check.score) ? check.score : 0;
@@ -135,7 +146,13 @@ function gnomonReviewed(check: GnomonCheck, scopeNote: string): string {
 }
 
 function gnomonStateLine(check: GnomonCheck, scopeNote: string): Line {
-  const notRun = (text: string): Line => ({ text, raised: false, ran: false, verdict: "did_not_run" });
+  const notRun = (text: string, why?: string): Line => ({
+    text,
+    raised: false,
+    ran: false,
+    verdict: "did_not_run",
+    ...(why ? { why } : {}),
+  });
   switch (check.state) {
     case "reviewed":
       return {
@@ -145,15 +162,23 @@ function gnomonStateLine(check: GnomonCheck, scopeNote: string): Line {
         verdict: check.escalate ? "flagged" : "clear",
       };
     case "loading":
-      return notRun("Still loading, did not review this plan.");
+      return notRun("Still loading, did not review this plan.", "Loading");
     case "cold":
-      return notRun("Not loaded yet, did not review this plan.");
+      return notRun("Not loaded yet, did not review this plan.", "Not loaded");
+    case "disabled":
+      // Switched on, but no model is set up for it (no scoring mode or no model files named).
+      return notRun("Not set up, did not review this plan.", "Not set up");
     case "unavailable": {
       const why = (check.reason ?? "").trim();
-      return notRun(`Not loaded, did not review this plan.${why ? ` ${why}${/[.!?]$/.test(why) ? "" : "."}` : ""}`);
+      // A missing Python package is the daemon's own error text ("No module named ..."): Gnomon is not installed.
+      const missing = /\bno module named\b|\bnot installed\b/i.test(why);
+      return notRun(
+        `Not loaded, did not review this plan.${why ? ` ${why}${/[.!?]$/.test(why) ? "" : "."}` : ""}`,
+        missing ? "Not installed" : "Not loaded",
+      );
     }
     case "timed_out":
-      return notRun("Timed out, did not review this plan.");
+      return notRun("Timed out, did not review this plan.", "Timed out");
     default:
       return notRun("Did not review this plan.");
   }
@@ -186,15 +211,23 @@ const SKIPPED_TEXT: Record<string, string> = {
   no_destructive_authority: "Did not run, no step in this plan is destructive.",
 };
 
+/** The skip reasons in the cell's few words: the review was not needed, and why. */
+const SKIPPED_DETAIL: Record<string, string> = {
+  low_risk_heuristic: "low risk",
+  no_destructive_authority: "nothing destructive",
+};
+
 /** `stepsShownElsewhere`: plan steps (1-based) whose concerns the confirm dialog shows beside the step. */
 export function criticLine(critic: CriticCheck, stepsShownElsewhere: number[] = []): CriticLine {
   const none = { listed: [], notes: [], elsewhere: false };
   if (critic.verdict === "SKIPPED") {
+    const detail = SKIPPED_DETAIL[critic.skipped ?? ""];
     return {
       text: SKIPPED_TEXT[critic.skipped ?? ""] ?? "Did not run.",
       raised: false,
       ran: false,
       verdict: "did_not_run",
+      ...(detail ? { why: "Not needed", whyDetail: detail } : {}),
       ...none,
     };
   }
@@ -204,6 +237,7 @@ export function criticLine(critic: CriticCheck, stepsShownElsewhere: number[] = 
       raised: true,
       ran: false,
       verdict: "did_not_run",
+      why: "Could not run",
       ...none,
     };
   }
@@ -242,6 +276,22 @@ export interface PollCell {
   verdict: Verdict;
   /** The reviewer's own sentence, for the cell's title. */
   reason: string;
+  /** A reviewer that did not run: why, in the cell's own words, when the daemon said why. */
+  why?: string;
+  whyDetail?: string;
+  /** It did not run because it failed, and the person should check the plan themselves. */
+  failed?: boolean;
+}
+
+/** A cell built from a line: the line's words, and for a reviewer that did not run, why. */
+function cellFrom(name: ReviewerName, line: Line): PollCell {
+  const cell: PollCell = { name, verdict: line.verdict, reason: line.text };
+  if (line.verdict === "did_not_run") {
+    if (line.why) cell.why = line.why;
+    if (line.whyDetail) cell.whyDetail = line.whyDetail;
+    if (line.raised) cell.failed = true;
+  }
+  return cell;
 }
 
 export interface PollSources {
@@ -255,10 +305,7 @@ export interface PollSources {
 /** The three reviewers in their fixed order, each with one verdict. */
 export function reviewPoll({ checks = null, riskAssessment = null, gnomon = null }: PollSources): PollCell[] {
   let critic: PollCell = { name: "Safety review", verdict: "did_not_run", reason: "Did not review this plan." };
-  if (checks?.critic) {
-    const line = criticLine(checks.critic);
-    critic = { name: "Safety review", verdict: line.verdict, reason: line.text };
-  }
+  if (checks?.critic) critic = cellFrom("Safety review", criticLine(checks.critic));
 
   let world: PollCell;
   if (riskAssessment) {
@@ -269,8 +316,7 @@ export function reviewPoll({ checks = null, riskAssessment = null, gnomon = null
       reason: `Paused this plan: ${pct(Number.isFinite(score) ? score : 0)} risk predicted.`,
     };
   } else if (checks?.worldModel) {
-    const line = worldModelLine(checks.worldModel);
-    world = { name: "World model", verdict: line.verdict, reason: line.text };
+    world = cellFrom("World model", worldModelLine(checks.worldModel));
   } else {
     world = { name: "World model", verdict: "did_not_run", reason: "Made no prediction for this plan." };
   }
@@ -282,7 +328,7 @@ export function reviewPoll({ checks = null, riskAssessment = null, gnomon = null
   } else if (checks?.gnomon) {
     const line = gnomonLine(checks.gnomon, false);
     gnomonCell = line
-      ? { name: "Gnomon", verdict: line.verdict, reason: line.text }
+      ? cellFrom("Gnomon", line)
       : { name: "Gnomon", verdict: "did_not_run", reason: "Did not review this plan." };
   } else {
     gnomonCell = { name: "Gnomon", verdict: "did_not_run", reason: "Did not review this plan." };
@@ -298,6 +344,31 @@ export interface PollSummary {
   raised: number;
   /** The worst verdict of any reviewer that ran; "did_not_run" when none ran. */
   worst: Verdict;
+}
+
+const SKIP_LEAD: Record<string, string> = {
+  "low risk": "Scored low risk in code, so no safety review was needed",
+  "nothing destructive": "No step is destructive, so no safety review was needed",
+};
+
+/**
+ * The strip's line when no reviewer ran: why each did not, in the cells' words; null when no cell says why (the
+ * caller then says only that none ran).
+ */
+export function notRunLine(cells: PollCell[]): string | null {
+  if (cells.some((cell) => cell.verdict !== "did_not_run") || !cells.some((cell) => cell.why)) return null;
+  const parts: string[] = [];
+  for (const cell of cells) {
+    const lead = cell.why === "Not needed" ? SKIP_LEAD[cell.whyDetail ?? ""] : undefined;
+    if (lead) {
+      parts.push(lead);
+      continue;
+    }
+    const name = cell.name === "Gnomon" ? cell.name : cell.name.toLowerCase();
+    parts.push(`${name} ${cell.why ? cell.why.toLowerCase() : "did not run"}`);
+  }
+  const text = parts.join("; ");
+  return `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
 }
 
 export function summarisePoll(cells: PollCell[]): PollSummary {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CriticCheck, GnomonCheck, PlanChecks, WorldModelCheck } from "../stores/session";
-import { reviewPoll, summarisePoll, type PollSources, type Verdict } from "./reviewPoll";
+import { notRunLine, reviewPoll, summarisePoll, type PollSources, type Verdict } from "./reviewPoll";
 
 const critic = (verdict: string, extra: Partial<CriticCheck> = {}): CriticCheck => ({
   verdict,
@@ -54,6 +54,63 @@ describe("reviewPoll", () => {
       expect(verdicts({ gnomon: gnomon({ state }) })[2]).toBe("did_not_run");
     }
     expect(verdicts(null, { gnomon: { escalate: true, reasons: ["Asked."] } })[2]).toBe("flagged");
+  });
+});
+
+describe("why a reviewer did not run", () => {
+  it("takes the cell's few words from the daemon's reason, and none from a reviewer that ran", () => {
+    const why = (checks: PlanChecks) => reviewPoll({ checks }).map((cell) => [cell.why ?? "", cell.whyDetail ?? ""]);
+    expect(
+      why({
+        critic: critic("SKIPPED", { ran: false, skipped: "low_risk_heuristic" }),
+        worldModel: { enabled: false },
+        gnomon: gnomon({ state: "cold" }),
+      }),
+    ).toEqual([
+      ["Not needed", "low risk"],
+      ["Off", ""],
+      ["Not loaded", ""],
+    ]);
+    expect(why({ critic: critic("SKIPPED", { ran: false, skipped: "no_destructive_authority" }) })[0]).toEqual([
+      "Not needed",
+      "nothing destructive",
+    ]);
+    // A skip reason the window does not know, or no payload at all: no words, so the cell says "Did not run".
+    expect(why({ critic: critic("SKIPPED", { ran: false, skipped: "something_new" }) })[0]).toEqual(["", ""]);
+    expect(why({})).toEqual([
+      ["", ""],
+      ["", ""],
+      ["", ""],
+    ]);
+    const states: Array<[Partial<GnomonCheck>, string]> = [
+      [{ state: "loading" }, "Loading"],
+      [{ state: "disabled" }, "Not set up"],
+      [{ state: "timed_out" }, "Timed out"],
+      [{ state: "unavailable", reason: "Could not load: No module named 'torch'" }, "Not installed"],
+      [{ state: "unavailable", reason: "Not enough graphics memory" }, "Not loaded"],
+    ];
+    for (const [state, word] of states) expect(why({ gnomon: gnomon(state) })[2][0]).toBe(word);
+    // Ran: no reason words, whatever the verdict.
+    expect(
+      why({ critic: critic("APPROVE"), worldModel: world({}), gnomon: gnomon({}) })
+        .flat()
+        .join(""),
+    ).toBe("");
+  });
+
+  it("marks a reviewer that failed to run, so the card does not read it as a quiet skip", () => {
+    const cells = reviewPoll({ checks: { critic: critic("WARN", { ran: false }) } });
+    expect(cells[0]).toMatchObject({ verdict: "did_not_run", why: "Could not run", failed: true });
+    expect(reviewPoll({ checks: { worldModel: { enabled: false } } })[1].failed).toBeUndefined();
+  });
+
+  it("builds the line for a card where no reviewer ran only when a cell says why", () => {
+    const skippedCritic = critic("SKIPPED", { ran: false, skipped: "low_risk_heuristic" });
+    expect(notRunLine(reviewPoll({ checks: { critic: skippedCritic, worldModel: { enabled: false } } }))).toBe(
+      "Scored low risk in code, so no safety review was needed; world model off; Gnomon did not run",
+    );
+    expect(notRunLine(reviewPoll({ checks: null }))).toBeNull();
+    expect(notRunLine(reviewPoll({ checks: { critic: skippedCritic, worldModel: world({}) } }))).toBeNull();
   });
 });
 

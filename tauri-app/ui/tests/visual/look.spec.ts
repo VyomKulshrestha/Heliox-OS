@@ -6,7 +6,7 @@
 
 import { test, expect } from "@playwright/test";
 import { gotoApp, clickTab, freezeAnimations } from "./helpers";
-import { openStoppedApproval, seedFinishedTask } from "./lookScenes";
+import { openPlainApproval, openStoppedApproval, seedFinishedTask } from "./lookScenes";
 
 for (const motion of ["normal", "reduce"] as const) {
   test.describe(`Dark theme (${motion} motion)`, () => {
@@ -43,6 +43,23 @@ for (const motion of ["normal", "reduce"] as const) {
         expect(states.every((state) => state === "none|1")).toBe(true);
       }
       await expect(dialog).toHaveScreenshot(`approval-poll-dark${suffix}.png`);
+    });
+
+    test("an everyday approval says why no reviewer ran, without alarm", async ({ page }) => {
+      await clickTab(page, "Command");
+      if (motion === "normal") await freezeAnimations(page);
+      await openPlainApproval(page);
+
+      const dialog = page.locator(".confirm-dialog");
+      await expect(dialog).toBeVisible();
+      const poll = dialog.locator('[data-testid="review-poll"]');
+      await expect(poll.locator("li .verdict")).toHaveText(["Not needed", "Off", "Not loaded"]);
+      await expect(poll.locator(".summary")).toHaveText(
+        "Scored low risk in code, so no safety review was needed; world model off; Gnomon not loaded",
+      );
+      await expect(dialog.locator(".review-icon")).toHaveClass(/plain/);
+      await expect(dialog.locator(".confirm-actions")).not.toHaveClass(/stopped/);
+      await expect(dialog).toHaveScreenshot(`approval-plain-dark${suffix}.png`);
     });
 
     test("a verified result and the undo's counts read as two clear marks", async ({ page }) => {

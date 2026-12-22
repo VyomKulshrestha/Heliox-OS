@@ -3,7 +3,7 @@
   import PlanChecks, { criticRaised, findingsForStep } from "./PlanChecks.svelte";
   import ReviewPoll from "./ReviewPoll.svelte";
   import { reviewPoll, summarisePoll } from "../utils/reviewPoll";
-  import { ShieldAlert, ShieldCheck, ShieldX, SlidersHorizontal } from "@lucide/svelte";
+  import { Shield, ShieldAlert, ShieldCheck, ShieldX, SlidersHorizontal } from "@lucide/svelte";
   import { describeAction } from "../utils/actionDetails";
   import { _ } from "svelte-i18n";
   import { onMount, tick, untrack } from "svelte";
@@ -76,6 +76,9 @@
   // plan, which button is the strong one.
   let poll = $derived(reviewPoll({ checks, riskAssessment, gnomon }));
   let worst = $derived(summarisePoll(poll).worst);
+  // The header's shield: the alert shield only when a reviewer flagged the plan or failed to run; the plain one when
+  // none ran for a stated reason (a plan scored low risk, a reviewer switched off).
+  let shield = $derived(worst === "did_not_run" ? (poll.some((cell) => cell.failed) ? "flagged" : "plain") : worst);
 
   // Only the middle scrolls; the footer with the buttons stays in view. `moreBelow` draws the hairline and fade that
   // say the rows continue under the footer.
@@ -251,11 +254,13 @@
         <span class="setting-icon"><SlidersHorizontal size={18} aria-hidden="true" /></span>
         <span id={titleId}>{$_("confirm.setting_title")}</span>
       {:else}
-        <span class="review-icon {worst}" aria-hidden="true">
-          {#if worst === "stopped"}
+        <span class="review-icon {shield}" aria-hidden="true">
+          {#if shield === "stopped"}
             <ShieldX size={18} />
-          {:else if worst === "clear"}
+          {:else if shield === "clear"}
             <ShieldCheck size={18} />
+          {:else if shield === "plain"}
+            <Shield size={18} />
           {:else}
             <ShieldAlert size={18} />
           {/if}
@@ -476,6 +481,10 @@
 
   .review-icon.stopped {
     color: var(--danger);
+  }
+
+  .review-icon.plain {
+    color: var(--text-muted);
   }
 
   @keyframes dialog-in {

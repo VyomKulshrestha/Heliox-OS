@@ -196,8 +196,8 @@
     "verdict_did_not_run": "Did not run",
     "poll_raised": "{raised} of {ran} stopped or flagged",
     "poll_clear": "{ran} of {ran} clear",
-    "poll_raised_some": "{raised} of {ran} that ran stopped or flagged",
-    "poll_clear_some": "{ran} of {ran} that ran are clear",
+    "poll_raised_some": "{ran} of {total} ran: {raised} stopped or flagged",
+    "poll_clear_some": "{ran} of {total} ran: clear",
     "poll_none": "No reviewer ran"
   },
   "gesture": {
