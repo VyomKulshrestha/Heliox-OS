@@ -24,6 +24,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from pilot.live.focused_text_policy import never_read
 from pilot.system.app_names import app_label
 
 # Gaps longer than this end a span (screen off, machine asleep, an excluded window).
@@ -160,7 +161,9 @@ class ActivityTimeline:
         if any(marker in text for marker in ALWAYS_EXCLUDED_MARKERS):
             return True
         apps = self._setting("excluded_apps", DEFAULT_EXCLUDED_APPS) or []
-        return any(str(name).strip().lower() and str(name).strip().lower() in text for name in apps)
+        # The same rule Live uses: password managers and the system's credential stores always, and the person's
+        # list matched the same way, so one list means the same thing in both places.
+        return never_read(app, title, [str(name) for name in apps])
 
     # ------------------------------------------------------------------ storage
 

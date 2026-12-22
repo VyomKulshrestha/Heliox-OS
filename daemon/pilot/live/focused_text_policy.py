@@ -80,16 +80,24 @@ def admit(facts: ElementFacts) -> FocusedText:
     )
 
 
+def excluded_name(name: str) -> str:
+    """How an entry of the person's list is matched: without surrounding spaces, in any letter case, and without a
+    trailing ".exe", so "Slack", "slack" and "slack.exe" are the same entry. "" for a blank entry."""
+    return name.strip().casefold().removesuffix(".exe").strip()
+
+
 def never_read(app: str, title: str, excluded: Iterable[str] = (), *, is_heliox: bool = False) -> bool:
     """Whether a window is off limits before anything in it is read: Heliox's own window, password managers,
-    the operating system's credential stores, and apps the person excluded from the timeline."""
+    the operating system's credential stores, and the apps the person listed (``timeline.excluded_apps``). A listed
+    name excludes every window whose app name or title contains it (``excluded_name``)."""
     where = f"{app} {title}".casefold()
     bare = app.strip().casefold().removesuffix(".exe").removesuffix(".app")
+    names = [excluded_name(str(name)) for name in excluded]
     return (
         is_heliox
         or any(name in where for name in PASSWORD_MANAGERS)
         or bare in SYSTEM_CREDENTIAL_APPS
-        or any(name.strip().casefold() in where for name in excluded if name.strip())
+        or any(name in where for name in names if name)
     )
 
 

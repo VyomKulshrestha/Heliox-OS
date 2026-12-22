@@ -1588,6 +1588,7 @@ class PilotServer:
         self._live: Any = None
         self._live_reader: Any = None
         self._live_last_ocr = float("-inf")  # never read: 0.0 read as just now in the first seconds after boot
+        self._live_last_app = ""  # the last app in front other than Heliox, by name only (live_status "last_app")
         self._live_events: list[dict[str, Any]] = []
         self._live_events_at = float("-inf")
         self._live_events_task: asyncio.Task[None] | None = None
@@ -9338,7 +9339,11 @@ class PilotServer:
         app, title = await asyncio.to_thread(_get_active_window)
         if not app and not title:
             return None
-        if never_read(app, title, self.config.timeline.excluded_apps, is_heliox=_is_heliox_window_title(title)):
+        is_heliox = _is_heliox_window_title(title)
+        if app and app != "Unknown" and not is_heliox:
+            # Only the name, for Settings' "Add the app in front": the last app in front before Heliox's window.
+            self._live_last_app = app
+        if never_read(app, title, self.config.timeline.excluded_apps, is_heliox=is_heliox):
             return None  # Heliox's own window, password managers, and apps the person excluded are never read
         from pilot.personal.wiring import shell_observation
 
@@ -9471,6 +9476,8 @@ class PilotServer:
         from pilot.live.catches import book
 
         status["catches"] = await asyncio.to_thread(book().summary)
+        # The app in front just before Heliox's window, for "Add the app in front" (only while Live is on).
+        status["last_app"] = getattr(self, "_live_last_app", "") if self.config.live.enabled else ""
         return status
 
     async def _handle_live_set(self, params: dict[str, Any], ws: ServerConnection) -> dict:
