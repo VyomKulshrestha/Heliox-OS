@@ -87,7 +87,7 @@ def test_private_network_access_requires_confirmation(action_type):
 
 class TestBrowserActionRetiering:
     """Browser actions used to be blanket ALWAYS_SAFE (Tier 1) regardless of
-    what they did — this is the fix for that gap (see SECURITY.md's Agent
+    what they did — this is the fix for that gap (see docs/SECURITY_DESIGN.md's Agent
     Gateway section). Only the state-changing/execution ones should now
     require confirmation; extraction/inspection stays untouched."""
 
