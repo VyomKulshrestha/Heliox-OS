@@ -27,13 +27,52 @@ describe("UndoCountsCard", () => {
       ["left", "2"],
       ["failed", "1"],
     ]);
-    expect(screen.getByText("Left 2 alone because they changed since.")).toBeTruthy();
-    expect(screen.getByText("1 could not be undone.")).toBeTruthy();
+    expect(screen.getByText("2 were left alone because they changed since.")).toBeTruthy();
+    expect(screen.getByText("1 failed when Heliox tried to put it back.")).toBeTruthy();
     expect(container.querySelector(".undo-card")?.classList.contains("fresh")).toBe(true);
   });
 
   it("says change in the singular for one", () => {
     render(UndoCountsCard, { counts: { undone: 1, skipped: 0, failed: 0 } });
     expect(screen.getByText("change put back")).toBeTruthy();
+  });
+
+  it("never reads N of N when something the task did stays: it is counted, named and drawn in amber", () => {
+    const { container } = render(UndoCountsCard, {
+      counts: { undone: 4, skipped: 0, failed: 0, notUndoable: 1, leftNames: ["launch-release.zip"] },
+    });
+    expect(screen.getByText("4 of 5")).toBeTruthy();
+    expect(screen.getByText("changes put back")).toBeTruthy();
+    expect(kinds(container)).toEqual([
+      ["back", "4"],
+      ["stays", "1"],
+    ]);
+    const notes = Array.from(container.querySelectorAll(".undo-note")).map((note) => note.textContent);
+    expect(notes).toEqual(["1 could not be undone: launch-release.zip stays."]);
+  });
+
+  it("says what stays without a name when the journal has none", () => {
+    const { container } = render(UndoCountsCard, { counts: { undone: 2, skipped: 0, failed: 0, notUndoable: 2 } });
+    expect(screen.getByText("2 of 4")).toBeTruthy();
+    expect(container.querySelector(".undo-note")?.textContent).toBe("2 could not be undone and stay as they are.");
+  });
+
+  it("names each kind that was left, in the bar's order", () => {
+    const { container } = render(UndoCountsCard, {
+      counts: { undone: 3, skipped: 1, failed: 1, notUndoable: 1, leftNames: ["build-log.txt"] },
+    });
+    expect(screen.getByText("3 of 6")).toBeTruthy();
+    expect(kinds(container).map(([kind]) => kind)).toEqual(["back", "left", "failed", "stays"]);
+    expect(Array.from(container.querySelectorAll(".undo-note")).map((note) => note.textContent)).toEqual([
+      "1 was left alone because it changed since.",
+      "1 failed when Heliox tried to put it back.",
+      "1 could not be undone: build-log.txt stays.",
+    ]);
+  });
+
+  it("a card restored from an older history, with no count of what stays, reads as before", () => {
+    const { container } = render(UndoCountsCard, { counts: { undone: 60, skipped: 0, failed: 0 } });
+    expect(screen.getByText("60 of 60")).toBeTruthy();
+    expect(kinds(container)).toEqual([["back", "60"]]);
   });
 });

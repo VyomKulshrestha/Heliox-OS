@@ -87,6 +87,48 @@ describe("per-task undo", () => {
     expect(state.messages.at(-1)?.undoCounts).toEqual({ undone: 1, skipped: 0, failed: 0 });
   });
 
+  it("the Undo button and a spoken undo give the same card and sentence when something stays", async () => {
+    // Two copies and two folder deletes put back; the zip a shell step made stays.
+    const leftResult = {
+      status: "ok",
+      undone: 4,
+      skipped: 0,
+      failed: 0,
+      not_undoable: [
+        {
+          type: "shell_script",
+          target: "D:\\Projects\\launch-release.zip",
+          name: "launch-release.zip",
+          reason: "Heliox cannot reverse this kind of change automatically.",
+        },
+      ],
+    };
+    daemonMocks.call.mockImplementation(async (method: string) => {
+      if (method === "undo_preview") return { status: "ok", preview };
+      if (method === "undo_task") return leftResult;
+      return { status: "ok" };
+    });
+    const { session } = await import("./session");
+    const expected = {
+      text: "Undid 4 of 5 changes; 1 could not be undone: launch-release.zip stays.",
+      undoCounts: { undone: 4, skipped: 0, failed: 0, notUndoable: 1, leftNames: ["launch-release.zip"] },
+    };
+
+    // The window's Undo button.
+    notificationHandler!("task_complete", {
+      status: "completed",
+      undo: { task_key: "task-7", available: true, undoable: 4, not_undoable: 1 },
+    });
+    await session.openUndoPreview();
+    expect(get(session).messages.at(-1)).toMatchObject(expected);
+
+    // "Undo that": the daemon sends undo_offer, and the window takes the same path.
+    const before = get(session).messages.length;
+    notificationHandler!("undo_offer", { task_key: "task-7", task_keys: ["task-7"] });
+    await vi.waitFor(() => expect(get(session).messages).toHaveLength(before + 1));
+    expect(get(session).messages.at(-1)).toMatchObject(expected);
+  });
+
   it("a no in Heliox's dialog undoes nothing and is not an error", async () => {
     daemonMocks.call.mockImplementation(async (method: string) => {
       if (method === "undo_preview") return { status: "ok", preview };

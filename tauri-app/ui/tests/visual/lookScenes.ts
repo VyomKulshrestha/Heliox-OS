@@ -135,23 +135,45 @@ export async function seedFinishedTask(page: Page, options: { undone?: boolean }
     },
   ];
   const messages = undone ? all : all.slice(0, 2);
-  await page.evaluate((history) => {
-    const sessionId = "visual-look-session";
-    localStorage.setItem(
-      "heliox_chat_sessions_v1",
-      JSON.stringify([
-        {
-          id: sessionId,
-          title: "Archive screenshots",
-          createdAt: history[0].timestamp,
-          updatedAt: history[history.length - 1].timestamp,
-          messages: history,
-          totalTokens: 0,
-          estimatedCost: 0,
-        },
-      ]),
-    );
-    localStorage.setItem("heliox_active_chat_session", sessionId);
-  }, messages);
+  await restoreChat(page, "Archive screenshots", messages);
+}
+
+/** A release job undone: two copies and two folder deletes put back, the zip a shell step made stays. */
+export async function seedUndoWithSomethingLeft(page: Page): Promise<void> {
+  const at = 1716768000000;
+  await restoreChat(page, "Release bundle", [
+    { type: "user", text: "Undo that", timestamp: at },
+    {
+      type: "system",
+      text: "Undid 4 of 5 changes; 1 could not be undone: launch-release.zip stays.",
+      timestamp: at + 1,
+      undoCounts: { undone: 4, skipped: 0, failed: 0, notUndoable: 1, leftNames: ["launch-release.zip"] },
+    },
+  ]);
+}
+
+async function restoreChat(page: Page, title: string, messages: Array<Record<string, unknown>>): Promise<void> {
+  await page.evaluate(
+    ({ history, title }) => {
+      const sessionId = "visual-look-session";
+      const timestamp = (message: Record<string, unknown>) => Number(message.timestamp);
+      localStorage.setItem(
+        "heliox_chat_sessions_v1",
+        JSON.stringify([
+          {
+            id: sessionId,
+            title,
+            createdAt: timestamp(history[0]),
+            updatedAt: timestamp(history[history.length - 1]),
+            messages: history,
+            totalTokens: 0,
+            estimatedCost: 0,
+          },
+        ]),
+      );
+      localStorage.setItem("heliox_active_chat_session", sessionId);
+    },
+    { history: messages, title },
+  );
   await page.reload();
 }

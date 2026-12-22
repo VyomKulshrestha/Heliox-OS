@@ -8411,6 +8411,7 @@ class PilotServer:
                     "undone": result["undone"],
                     "skipped": result["skipped"],
                     "failed": result["failed"],
+                    "not_undoable": len(result.get("not_undoable", [])),
                 },
             )
         return result

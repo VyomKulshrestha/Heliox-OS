@@ -6,7 +6,7 @@
 
 import { test, expect } from "@playwright/test";
 import { gotoApp, clickTab, freezeAnimations } from "./helpers";
-import { openPlainApproval, openStoppedApproval, seedFinishedTask } from "./lookScenes";
+import { openPlainApproval, openStoppedApproval, seedFinishedTask, seedUndoWithSomethingLeft } from "./lookScenes";
 
 for (const motion of ["normal", "reduce"] as const) {
   test.describe(`Dark theme (${motion} motion)`, () => {
@@ -78,6 +78,20 @@ for (const motion of ["normal", "reduce"] as const) {
       await expect(undo).toContainText("changes put back");
       await expect(undo.locator(".undo-segment")).toHaveCount(1);
       await expect(undo).toHaveScreenshot(`undo-counts-dark${suffix}.png`);
+    });
+
+    test("an undo that left something says so on the card and in its bar", async ({ page }) => {
+      await seedUndoWithSomethingLeft(page);
+      await clickTab(page, "Command");
+      if (motion === "normal") await freezeAnimations(page);
+
+      const undo = page.locator('[data-testid="undo-counts"]');
+      await expect(undo).toContainText("4 of 5");
+      await expect(undo).toContainText("changes put back");
+      await expect(undo.locator(".undo-segment")).toHaveCount(2);
+      await expect(undo.locator(".undo-segment.stays")).toHaveCount(1);
+      await expect(undo.locator(".undo-note")).toHaveText("1 could not be undone: launch-release.zip stays.");
+      await expect(undo).toHaveScreenshot(`undo-left-dark${suffix}.png`);
     });
 
     test("the Brain section says what comes with the hardware", async ({ page }) => {

@@ -258,7 +258,7 @@ export interface Message {
   task?: TaskFooter;
   /** The daemon's sentence for the ear (no path, hash or raw data), read aloud instead of `text` when present. */
   spoken?: string;
-  /** An undo that ran: how many changes were put back, left alone (changed since) and could not be undone. */
+  /** An undo that ran: how many changes were put back, left alone (changed since), failed, and stay (not undoable). */
   undoCounts?: UndoCounts;
 }
 
@@ -2289,6 +2289,7 @@ function createSession() {
         undone?: number;
         skipped?: number;
         failed?: number;
+        not_undoable?: Array<{ name?: string }>;
       };
       if (res.status === "cancelled") {
         // The person said no in Heliox's dialog: nothing was undone, and the tasks still queued are not asked about.
@@ -2318,10 +2319,21 @@ function createSession() {
         undoError: "",
         undoOffer: s.undoOffer?.taskKey === preview.task_key ? null : s.undoOffer,
       }));
-      const undoCounts = { undone: res.undone ?? 0, skipped: res.skipped ?? 0, failed: res.failed ?? 0 };
-      const said = undoSentences(undoCounts);
-      // The text stays the same sentences (copy, export, the spoken reply); the counts draw the card.
-      addSystemMessage([said.lead, ...said.notes].join(" "), { undoCounts });
+      // What the task did that undo cannot put back stays: it is counted, and named where the journal knows the name.
+      const left = Array.isArray(res.not_undoable) ? res.not_undoable : [];
+      const undoCounts: UndoCounts = {
+        undone: res.undone ?? 0,
+        skipped: res.skipped ?? 0,
+        failed: res.failed ?? 0,
+        ...(left.length
+          ? {
+              notUndoable: left.length,
+              leftNames: left.map((item) => (typeof item?.name === "string" ? item.name.trim() : "")).filter(Boolean),
+            }
+          : {}),
+      };
+      // The text is the card's sentence (copy, export); the counts draw the card.
+      addSystemMessage(undoSentences(undoCounts).lead, { undoCounts });
       openNextQueuedUndo();
     } catch (err) {
       const shown = Boolean(get({ subscribe }).undoPreview);

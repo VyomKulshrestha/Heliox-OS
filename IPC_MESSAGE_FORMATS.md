@@ -424,10 +424,15 @@ state on recorded paths only; it does not plan, call a model or go through the e
     { "seq": 2, "target": "C:/Users/me/report.pdf", "state": "undone", "description": "Move report.pdf back to C:/Users/me." },
     { "seq": 1, "target": "C:/Users/me/notes.txt", "state": "conflict", "description": "notes.txt changed after Heliox wrote it, so it is left as it is." }
   ],
-  "not_undoable": []
+  "not_undoable": [
+    { "type": "shell_script", "target": "C:/Users/me/launch-release.zip", "name": "launch-release.zip",
+      "reason": "Heliox cannot reverse this kind of change automatically." }
+  ]
 }
 ```
-`status` is `partial` when at least one entry failed while being applied.
+`status` is `partial` when at least one entry failed while being applied. `not_undoable` lists what the task did
+that undo cannot put back, so it stays; `name` is the target's file or folder name when the target is a path, and
+`""` when it is a command line.
 
 #### `undo_clear`
 Delete all undo history and every saved copy. **Params:** `{ "confirmed": true }`.
@@ -4139,7 +4144,7 @@ the daemon also reads it aloud.
 Broadcast to every window after `undo_task` applied a task's undo.
 
 ```json
-{ "task_key": "4f0c2a9e", "status": "ok", "undone": 1, "skipped": 1, "failed": 0 }
+{ "task_key": "4f0c2a9e", "status": "ok", "undone": 1, "skipped": 1, "failed": 0, "not_undoable": 1 }
 ```
 
 `task_complete` and `autonomous_complete` also carry `receipt_id` when the task ran at

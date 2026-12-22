@@ -1,21 +1,24 @@
 <script lang="ts">
   /**
-   * After an undo: the count as a reading ("60 of 60 changes put back") and one bar in up to three colours, the
-   * changes put back (mint), left alone because they changed since (grey) and the ones that could not be undone
-   * (red), widths in proportion. Under it, the same sentences as before. A card that arrives now draws its bar
-   * once; with reduced motion, or restored from history, it is there at once.
+   * After an undo: the count as a reading ("60 of 60 changes put back") and one bar in up to four colours, the
+   * changes put back (mint), left alone because they changed since (grey), failed while being put back (red) and
+   * what undo cannot put back, which stays (amber), widths in proportion. The total counts every change the task
+   * made, so a task that left something never reads N of N or draws a full mint bar. Under it, one line in the
+   * warning tone for each kind of change that was left. A card that arrives now draws its bar once; with reduced
+   * motion, or restored from history, it is there at once.
    */
   import { _ } from "svelte-i18n";
-  import { undoSentences, type UndoCounts } from "../utils/undoSentences";
+  import { undoSentences, undoTotal, type UndoCounts } from "../utils/undoSentences";
 
   let { counts, fresh = false }: { counts: UndoCounts; fresh?: boolean } = $props();
 
-  let total = $derived(counts.undone + counts.skipped + counts.failed);
+  let total = $derived(undoTotal(counts));
   let segments = $derived(
     [
       { kind: "back", count: counts.undone },
       { kind: "left", count: counts.skipped },
       { kind: "failed", count: counts.failed },
+      { kind: "stays", count: counts.notUndoable ?? 0 },
     ].filter((segment) => segment.count > 0),
   );
   let notes = $derived(undoSentences(counts).notes);
@@ -92,6 +95,10 @@
     background: var(--danger);
   }
 
+  .undo-segment.stays {
+    background: var(--warning);
+  }
+
   .fresh .undo-segment {
     animation: segment-draw var(--dur-draw) var(--ease-out) both;
   }
@@ -99,7 +106,7 @@
   .undo-note {
     font-size: var(--text-base);
     line-height: 1.5;
-    color: var(--text-secondary);
+    color: var(--warning);
   }
 
   @keyframes segment-draw {

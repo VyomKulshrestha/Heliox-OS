@@ -673,3 +673,122 @@ async def test_environment_undo_is_unavailable_after_a_restart(tmp_path, overlay
 
     assert preview["items"][0]["state"] == "unavailable"
     assert "until Heliox restarts" in preview["items"][0]["description"]
+
+
+# What undo leaves: the result names what could not be undone, beside the counts of what was put back, skipped
+# and failed, so the window's card and sentence never say everything is back when something stays.
+
+
+async def _release_job(journal: UndoJournal, tmp_path, *, zip_target: str | None = None) -> dict:
+    """Two copies and two folder deletes (undoable), then a zip made by a shell step (not undoable)."""
+    import shutil
+
+    project = tmp_path / "project"
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    paths = {}
+    for name in ("notes.txt", "readme.txt"):
+        source = project / name
+        source.parent.mkdir(exist_ok=True)
+        source.write_text(f"invented {name}", encoding="utf-8")
+        copy = _file_action(ActionType.FILE_COPY, source, destination=shared / name)
+        await _run(journal, copy, lambda s=source, n=name: shutil.copy2(s, shared / n))
+        paths[name] = shared / name
+    for name in ("build", "dist"):
+        folder = project / name
+        folder.mkdir()
+        (folder / "out.bin").write_bytes(b"\x01")
+        delete = _file_action(ActionType.FILE_DELETE, folder, recursive=True)
+        await _run(journal, delete, lambda f=folder: shutil.rmtree(f))
+    zipped = Action(
+        action_type=ActionType.SHELL_COMMAND,
+        target=zip_target if zip_target is not None else str(project / "launch-release.zip"),
+        parameters=EmptyParams(),
+    )
+    await _run(journal, zipped, lambda: None)
+    return paths
+
+
+@pytest.mark.asyncio
+async def test_undo_with_nothing_left_reports_nothing_left(journal, tmp_path):
+    import shutil
+
+    source = tmp_path / "a.txt"
+    source.write_text("invented", encoding="utf-8")
+    await _run(
+        journal,
+        _file_action(ActionType.FILE_COPY, source, destination=tmp_path / "b.txt"),
+        lambda: shutil.copy2(source, tmp_path / "b.txt"),
+    )
+
+    result = await _undo(journal)
+
+    assert (result["undone"], result["skipped"], result["failed"]) == (1, 0, 0)
+    assert result["not_undoable"] == []
+
+
+@pytest.mark.asyncio
+async def test_undo_names_what_could_not_be_undone(journal, tmp_path):
+    await _release_job(journal, tmp_path)
+
+    result = await _undo(journal)
+
+    assert result["status"] == "ok"
+    assert (result["undone"], result["skipped"], result["failed"]) == (4, 0, 0)
+    assert [(item["type"], item["name"]) for item in result["not_undoable"]] == [
+        ("shell_command", "launch-release.zip")
+    ]
+    assert "cannot reverse" in result["not_undoable"][0]["reason"]
+
+
+@pytest.mark.asyncio
+async def test_a_command_line_target_is_counted_without_a_name(journal, tmp_path):
+    await _release_job(journal, tmp_path, zip_target="zip -r launch-release.zip build")
+
+    result = await _undo(journal)
+
+    assert result["undone"] == 4
+    assert [item["name"] for item in result["not_undoable"]] == [""]
+
+
+@pytest.mark.asyncio
+async def test_undo_counts_a_changed_copy_as_skipped_beside_what_stays(journal, tmp_path):
+    paths = await _release_job(journal, tmp_path)
+    paths["notes.txt"].write_text("edited since", encoding="utf-8")
+
+    result = await _undo(journal)
+
+    assert (result["undone"], result["skipped"], result["failed"]) == (3, 1, 0)
+    assert len(result["not_undoable"]) == 1
+    assert paths["notes.txt"].read_text(encoding="utf-8") == "edited since"
+
+
+@pytest.mark.asyncio
+async def test_undo_counts_a_failure_beside_what_stays(journal, tmp_path, monkeypatch):
+    paths = await _release_job(journal, tmp_path)
+    original = journal._apply_file
+
+    def failing(task_key, entry):
+        if entry.get("final") == str(paths["readme.txt"]):
+            raise PermissionError("invented: the file is in use")
+        original(task_key, entry)
+
+    monkeypatch.setattr(journal, "_apply_file", failing)
+
+    result = await _undo(journal)
+
+    assert result["status"] == "partial"
+    assert (result["undone"], result["skipped"], result["failed"]) == (3, 0, 1)
+    assert [item["name"] for item in result["not_undoable"]] == ["launch-release.zip"]
+
+
+def test_left_name_takes_the_name_only_from_a_path():
+    from pilot.workflows.undo_journal import left_name
+
+    assert left_name("C:\\Projects\\launch-release.zip") == "launch-release.zip"
+    assert left_name("/home/demo/out/launch-release.zip") == "launch-release.zip"
+    assert left_name("D:\\Shared folder\\new reports") == "new reports"
+    assert left_name("zip -r launch-release.zip build") == ""
+    assert left_name("Compress-Archive -Path C:\\build -DestinationPath C:\\launch-release.zip") == ""
+    assert left_name("boss@example.com") == ""
+    assert left_name("") == ""

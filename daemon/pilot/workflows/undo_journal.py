@@ -33,7 +33,7 @@ import time
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
 from pilot.actions import Action, ActionResult, ActionType, PermissionTier
@@ -182,6 +182,21 @@ def _signature(path: Path) -> str | None:
             rel = item.relative_to(path).as_posix()
             digest.update(f"{rel}\0{stat.st_size}\0{stat.st_mtime_ns}\n".encode())
     return "dir:" + digest.hexdigest()
+
+
+_COMMAND_SIGNS = re.compile(r"[|;&<>$`\n]|\s-{1,2}[A-Za-z]")
+
+
+def left_name(target: str) -> str:
+    """The file or folder name of a step's target when the target is a path ("launch-release.zip" for
+    "C:\\Projects\\launch-release.zip"); "" when it is a command line or empty, whose result the journal cannot name."""
+    text = str(target or "").strip().strip("\"'")
+    if not text or len(text) > 300 or _COMMAND_SIGNS.search(text):
+        return ""
+    if "/" not in text and "\\" not in text:
+        return ""
+    name = PureWindowsPath(text).name if "\\" in text else PurePosixPath(text).name
+    return name[:80]
 
 
 def _private(path: str | Path) -> bool:
@@ -768,6 +783,8 @@ class UndoJournal:
             journal["undone_at"] = time.time()
             await asyncio.to_thread(self._write_journal, task_key, journal)
             failed = sum(1 for r in results if r["state"] == "failed")
+            # What the task did that undo cannot put back stays; each carries a short name when its target is a path.
+            left = [dict(item, name=left_name(item.get("target", ""))) for item in journal.get("not_undoable", [])]
             return {
                 "status": "ok" if failed == 0 else "partial",
                 "task_key": task_key,
@@ -775,7 +792,7 @@ class UndoJournal:
                 "skipped": sum(1 for r in results if r["state"] in ("conflict", "unavailable")),
                 "failed": failed,
                 "results": results,
-                "not_undoable": list(journal.get("not_undoable", [])),
+                "not_undoable": left,
             }
 
     async def _apply(self, task_key: str, entry: dict[str, Any]) -> None:
