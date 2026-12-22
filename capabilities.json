@@ -19,7 +19,7 @@
   "sources": {
     "action_registry": {
       "path": "daemon/pilot/actions.py",
-      "sha256": "87bb85fe6471cd94817cf80ff743b54cafc1ff9e8235e2bc5ccc4fef0c8b1fec"
+      "sha256": "bc5026f15748e31f81d8516587b66382581c5edca1f9bbb4d935b7cb40132af6"
     },
     "postcondition_verifier": {
       "path": "daemon/pilot/agents/verifier.py",
