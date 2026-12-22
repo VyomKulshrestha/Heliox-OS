@@ -19,6 +19,57 @@ from pilot.system.platform_detect import CURRENT_PLATFORM, Platform, run_command
 
 logger = logging.getLogger("pilot.system.scheduler")
 
+_LAUNCHD_FORMS = (
+    '"*/N * * * *" (every N minutes), "M * * * *" (every hour at minute M), '
+    '"M H * * *" (every day at H:M), "M H * * D" (every week on day D, 0 or 7 for Sunday) '
+    'and "M H D * *" (every month on day D)'
+)
+
+
+def _cron_number(field: str, low: int, high: int) -> int | None:
+    if not field.isdigit():
+        return None
+    value = int(field)
+    return value if low <= value <= high else None
+
+
+def _launchd_timing(schedule: str) -> str:
+    """The plist keys that run a launchd job on a five-field cron schedule.
+
+    launchd has no cron syntax, so only the forms in _LAUNCHD_FORMS are mapped; anything else raises
+    ValueError naming them, rather than running the job on some other timing.
+    """
+    fields = schedule.split()
+    refusal = ValueError(f"macOS cannot run the schedule {schedule!r}. Use one of these forms: {_LAUNCHD_FORMS}.")
+    if len(fields) != 5:
+        raise refusal
+    minute, hour, day, month, weekday = fields
+    if month != "*":
+        raise refusal
+    if minute.startswith("*/") and hour == day == weekday == "*":
+        every = _cron_number(minute[2:], 1, 59)
+        if every is None:
+            raise refusal
+        return f"    <key>StartInterval</key>\n    <integer>{every * 60}</integer>"
+
+    keys: list[tuple[str, int | None]] = [("Minute", _cron_number(minute, 0, 59))]
+    if hour == "*":
+        if day != "*" or weekday != "*":
+            raise refusal
+    else:
+        keys.append(("Hour", _cron_number(hour, 0, 23)))
+        if day != "*" and weekday != "*":
+            raise refusal
+        if day != "*":
+            keys.append(("Day", _cron_number(day, 1, 31)))
+        if weekday != "*":
+            number = _cron_number(weekday, 0, 7)
+            keys.append(("Weekday", None if number is None else number % 7))
+    if any(value is None for _key, value in keys):
+        raise refusal
+    entries = "".join(f"        <key>{key}</key>\n        <integer>{value}</integer>\n" for key, value in keys)
+    return f"    <key>StartCalendarInterval</key>\n    <dict>\n{entries}    </dict>"
+
 
 async def schedule_create(name: str, command: str, schedule: str) -> str:
     """Create a scheduled task.
@@ -29,6 +80,7 @@ async def schedule_create(name: str, command: str, schedule: str) -> str:
         schedule: Cron expression (Linux/macOS) or schedule spec (Windows)
                   Windows examples: "DAILY /ST 09:00", "HOURLY", "MINUTE /MO 30"
                   Linux examples: "0 9 * * *" (daily at 9am), "*/30 * * * *" (every 30 min)
+                  macOS takes the five cron forms in _LAUNCHD_FORMS and refuses others
     """
     if CURRENT_PLATFORM == Platform.WINDOWS:
         args = [
@@ -51,11 +103,11 @@ async def schedule_create(name: str, command: str, schedule: str) -> str:
         return f"Created scheduled task: {name}"
 
     elif CURRENT_PLATFORM == Platform.MACOS:
-        # Create a launchd plist
+        # Create a launchd plist; a schedule launchd cannot express is refused before anything is written.
+        timing = _launchd_timing(schedule)
         plist_name = f"com.pilot.{name}"
         plist_path = os.path.expanduser(f"~/Library/LaunchAgents/{plist_name}.plist")
 
-        # Basic plist for a periodic job
         plist_content = f"""<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -68,8 +120,7 @@ async def schedule_create(name: str, command: str, schedule: str) -> str:
         <string>-c</string>
         <string>{xml_escape(command)}</string>
     </array>
-    <key>StartInterval</key>
-    <integer>3600</integer>
+{timing}
 </dict>
 </plist>"""
 

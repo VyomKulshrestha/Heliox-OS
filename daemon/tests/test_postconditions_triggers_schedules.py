@@ -668,7 +668,7 @@ async def test_macos_plist_written_by_create_is_valid_for_shell_characters(
     monkeypatch.setattr(scheduler.os.path, "expanduser", lambda path: str(target))
     monkeypatch.setattr(scheduler, "run_command", AsyncMock(return_value=(0, "", "")))
 
-    await scheduler.schedule_create("controlled-task", "a && b < c", "")
+    await scheduler.schedule_create("controlled-task", "a && b < c", "0 9 * * *")
 
     assert plistlib.loads(target.read_bytes())["ProgramArguments"] == ["/bin/bash", "-c", "a && b < c"]
 
