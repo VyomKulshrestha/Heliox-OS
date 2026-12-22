@@ -285,9 +285,13 @@ def test_a_background_job_never_runs_a_command_and_the_stored_steps_source_does(
     assert gateway.preview_denials([action], [InvocationSource.INTERACTIVE]) == []
 
 
-def test_a_spoken_request_cannot_run_a_command_through_open_application() -> None:
+def test_a_spoken_request_runs_a_command_through_open_application_only_after_a_click() -> None:
     gateway = _gateway()
-    assert gateway.preview_denials([_opens("powershell", "-Command", "x")], [InvocationSource.VOICE])
+    command = _opens("powershell", "-Command", "x")
+    # Above the voice ceiling: refused without the spoken band, and with it a card that always asks.
+    assert gateway.preview_denials([command], [InvocationSource.VOICE], spoken=False)
+    assert gateway.preview_denials([command], [InvocationSource.VOICE], spoken=True) == []
+    assert command.asks_every_time
     assert gateway.preview_denials([_opens("notepad")], [InvocationSource.VOICE]) == []
 
 
