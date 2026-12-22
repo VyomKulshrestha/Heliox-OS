@@ -516,7 +516,7 @@ Kokoro, Pocket TTS, gaze, gesture tracking, and the learned-risk model are CPU-c
 | Provider key is rejected                    | Re-enter it through Settings and confirm the OS credential store is available; Heliox does not use `.env` keys |
 | Voice or camera is unavailable              | Grant OS/WebView permission, select the correct device, and close other applications using that hardware       |
 | Installed application is not found          | Use its installed display name; missing or ambiguous application matches fail visibly                          |
-| Optional Windows model reports missing DLLs | Install the Microsoft Visual C++ Redistributable and reinstall the relevant daemon extra in 64-bit Python      |
+| Optional Windows model reports missing DLLs | Install the Microsoft Visual C++ Redistributable, open a new terminal (or restart Windows if the error stays), then reinstall the relevant daemon extra in 64-bit Python |
 
 Open a [bug report](https://github.com/VyomKulshrestha/Heliox-OS/issues/new/choose) with the operating system, Heliox version, logs, expected result, and observed result. Hardware-dependent reports should also include the device and environment.
 
