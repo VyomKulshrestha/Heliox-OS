@@ -1655,13 +1655,19 @@ class SpeechProgress:
 speech_progress: ContextVar[SpeechProgress | None] = ContextVar("speech_progress", default=None)
 
 
+def _spawn_worker(engine: str, device: str, gpu_lease: bool = False) -> Any:
+    """Start the worker with _default_spawn as the module holds it when the worker starts, so every manager, the one
+    made at import included, uses the same start (the test suite puts its voice guard there)."""
+    return _default_spawn(engine, device, gpu_lease)
+
+
 class LocalTTSWorkerManager:
     """One local-TTS worker process: when it starts, how long it stays, and how requests reach it."""
 
     def __init__(
         self,
         *,
-        spawn: Callable[[str, str], Any] = _default_spawn,
+        spawn: Callable[[str, str], Any] = _spawn_worker,
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         keep_loaded_seconds: float = DEFAULT_KEEP_LOADED_SECONDS,

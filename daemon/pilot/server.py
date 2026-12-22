@@ -13558,7 +13558,8 @@ class PilotServer:
         await self._broadcast_notification("confirm_required", payload)
 
     async def _job_waits_told_once(self, job: Any) -> None:
-        """Tell the person, once per job, that it waits for their approval (the watcher notice, shown and spoken)."""
+        """Tell the person, once per job, that it waits for their approval (the watcher notice). It is shown, and said
+        aloud only while the person's voice is on: with the voice off nothing is spoken and no voice is started."""
         told: set[str] = self.__dict__.setdefault("_jobs_told_waiting", set())
         if job.job_id in told:
             return
@@ -13567,7 +13568,11 @@ class PilotServer:
 
         sentence = job_waits_sentence(getattr(job, "goal", ""))
         self._note_work_said(sentence)
-        await self._deliver_watch({"id": f"job-waits:{job.job_id}", "text": sentence, "kind": "job"})
+        event = {"id": f"job-waits:{job.job_id}", "text": sentence, "kind": "job"}
+        if self._voice_in_use():
+            await self._deliver_watch(event)
+        else:
+            await self._broadcast_notification("watch_fired", event)
 
     def _show_waiting_job_cards(self) -> None:
         """A window connected: the job cards still waiting are shown in it."""

@@ -49,6 +49,22 @@ if os.environ.get("HELIOX_TEST_GPU") != "1":
 if os.environ.get("HELIOX_TEST_REAL_TORCH") != "1":
     sys.modules["torch"] = None
 
+# No test loads a speech model: the speech libraries are absent under tests, as on CI, which does not install them.
+# A test that needs one gives its own fake module (monkeypatch.setitem(sys.modules, ...)); the opt-in model tests
+# (HELIOX_REAL_VOICE_MODELS=1) keep the real ones.
+_SPEECH_MODEL_LIBRARIES = (
+    "faster_whisper",
+    "ctranslate2",
+    "whisper",
+    "kokoro",
+    "kokoro_onnx",
+    "pocket_tts",
+    "sherpa_onnx",
+)
+if os.environ.get("HELIOX_REAL_VOICE_MODELS") != "1":
+    for _name in _SPEECH_MODEL_LIBRARIES:
+        sys.modules[_name] = None
+
 
 _folder_guard_lines: list[str] = []
 # Tests whose code tried to change the real system and was refused (pilot.system.system_guard), by node id.
@@ -58,6 +74,8 @@ _system_opted_in: dict[str, list[tuple[str, str]]] = {}
 _system_snapshot_fakes: list[str] = []
 # Tests whose code reached this computer's credential store and was refused (pilot.security.credential_store).
 _credential_refused: dict[str, list[str]] = {}
+# Tests whose code tried to start the local voice worker process and was refused (_no_real_voice), by node id.
+_voice_refused: dict[str, list[str]] = {}
 
 
 def pytest_configure(config):
@@ -109,6 +127,9 @@ def pytest_runtest_makereport(item, call):
         if why is None and item.nodeid in _credential_refused:
             reached = "; ".join(_credential_refused[item.nodeid][:5])
             why = f"CREDENTIAL-GUARD: this test reached this computer's credential store and was refused ({reached})"
+        if why is None and item.nodeid in _voice_refused:
+            reached = "; ".join(_voice_refused[item.nodeid][:5])
+            why = f"VOICE-GUARD: this test tried to start the local voice worker and was refused ({reached})"
         if why is not None:
             report.outcome = "failed"
             report.longrepr = why
@@ -137,6 +158,53 @@ def pytest_terminal_summary(terminalreporter):
     )
     for nodeid, reached in sorted(_credential_refused.items()):
         terminalreporter.write_line(f"  {nodeid}: " + "; ".join(reached[:5]))
+    terminalreporter.write_line(
+        f"VOICE-GUARD {len(_voice_refused)} tests tried to start the local voice worker and were refused"
+        + (f"; {len(_voice_outside)} more tries outside any test" if _voice_outside else "")
+        + ("; speech model libraries absent" if os.environ.get("HELIOX_REAL_VOICE_MODELS") != "1" else "")
+    )
+    for nodeid, reached in sorted(_voice_refused.items()):
+        terminalreporter.write_line(f"  {nodeid}: " + "; ".join(reached[:5]))
+
+
+# The local voice worker (pilot.system.local_tts_worker) is a process of about 820 MB that loads a speech model. Under
+# tests its start is refused for the whole run, background threads included: every manager starts its worker through
+# the module's _default_spawn, looked up when it starts, and that is this guard. A test that gives its manager its own
+# spawn, or replaces subprocess.Popen to read the command, is unaffected. A refusal fails the test it happened in.
+_voice_outside: list[str] = []
+_voice_test: list[str] = [""]
+
+
+def _install_voice_guard() -> None:
+    import subprocess
+
+    from pilot.system import local_tts_worker
+
+    real_spawn, real_popen = local_tts_worker._default_spawn, subprocess.Popen
+
+    def refused_spawn(engine: str, device: str, gpu_lease: bool = False) -> Any:
+        if local_tts_worker.subprocess.Popen is not real_popen:
+            return real_spawn(engine, device, gpu_lease)  # the test's own Popen stands in for the process
+        what = f"{engine} on {device}"
+        if _voice_test[0]:
+            _voice_refused.setdefault(_voice_test[0], []).append(what)
+        else:
+            _voice_outside.append(what)
+        raise OSError(f"VOICE-GUARD: the local voice worker ({what}) is not started under tests")
+
+    local_tts_worker._default_spawn = refused_spawn
+
+
+_install_voice_guard()
+
+
+@pytest.fixture(autouse=True)
+def _no_real_voice(request):
+    """No test starts the local voice worker or loads a speech model (_install_voice_guard, _SPEECH_MODEL_LIBRARIES);
+    this names the test a refusal belongs to, and the test fails at its teardown."""
+    _voice_test[0] = request.node.nodeid
+    yield
+    _voice_test[0] = ""
 
 
 @pytest.fixture(autouse=True)

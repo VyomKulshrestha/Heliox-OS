@@ -121,6 +121,7 @@ def _autonomous(executor: GatewayExecutor, plans: list[ActionPlan], orchestrator
         **extra,
     )
     autonomous.set_approval_handler(AsyncMock(return_value=True))  # the person approves every card
+    autonomous.set_speech(AsyncMock())  # the job's last sentence is not said aloud by the test computer
     autonomous._focus_target_window = AsyncMock(return_value=True)  # type: ignore[method-assign]
     autonomous._read_target_window_text = AsyncMock(return_value="")  # type: ignore[method-assign]
     return autonomous
@@ -512,6 +513,7 @@ async def test_a_card_nobody_can_see_is_said_once_and_shown_to_a_window_that_con
         await asyncio.sleep(0)
     said = [c.args[1]["text"] for c in server._broadcast_notification.await_args_list if c.args[0] == "watch_fired"]
     assert said == ['"rename the photos" is waiting for your approval. Open Heliox to answer it.']
+    server._speak_companion_text.assert_not_awaited()  # the voice is off: shown, not spoken
 
     server._broadcast_notification.reset_mock()
     server._clients.add(object())
@@ -533,6 +535,27 @@ async def test_a_card_nobody_can_see_is_said_once_and_shown_to_a_window_that_con
     assert said_again == []  # told once per job
     await server._handle_confirm({"plan_id": "card-2", "confirmed": False}, SimpleNamespace())
     assert await second is False
+
+
+@pytest.mark.asyncio
+async def test_a_card_nobody_can_see_is_spoken_only_while_the_voice_is_on():
+    from pilot.server import PilotServer
+
+    server = PilotServer(PilotConfig())
+    server._broadcast_notification = AsyncMock()
+    server._speak_companion_text = AsyncMock()
+    server._voice_listener = SimpleNamespace(is_running=True)
+    job = _job(JobOrigin.SPOKEN, "")
+    job.goal = "rename the photos"
+    plan = _plan(_action(ActionType.SHELL_COMMAND, "mv a b"))
+
+    waiting = asyncio.create_task(server._wait_for_autonomous_confirmation(job, plan, "card-3"))
+    for _ in range(5):
+        await asyncio.sleep(0)
+    spoken = [c.args[0] for c in server._speak_companion_text.await_args_list]
+    assert spoken == ['"rename the photos" is waiting for your approval. Open Heliox to answer it.']
+    await server._handle_confirm({"plan_id": "card-3", "confirmed": False}, SimpleNamespace())
+    assert await waiting is False
 
 
 def test_a_scheduled_run_and_a_recording_keep_their_maker(tmp_path):

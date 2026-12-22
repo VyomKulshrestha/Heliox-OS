@@ -42,3 +42,19 @@ def test_the_shared_gpu_arbiter_reads_a_machine_without_an_nvidia_driver():
 
     reading = gpu_arbiter.arbiter().reading(fresh=True)
     assert reading.kind in ("cpu", "apple") and reading.gpus == ()
+
+
+def test_the_local_voice_worker_is_refused_counted_and_fails_the_test_that_starts_it(request):
+    from pilot.system import local_tts_worker
+
+    guard = next(m for m in list(sys.modules.values()) if hasattr(m, "_voice_refused") and hasattr(m, "_voice_test"))
+    with pytest.raises(OSError, match="VOICE-GUARD"):
+        local_tts_worker.manager()._spawn("kokoro_tts", "cpu")
+    assert guard._voice_refused.pop(request.node.nodeid) == ["kokoro_tts on cpu"]  # counted; taken back here only
+
+
+@pytest.mark.skipif(os.environ.get("HELIOX_REAL_VOICE_MODELS") == "1", reason="the real models were asked for")
+def test_no_speech_model_library_can_be_imported():
+    for name in ("faster_whisper", "whisper", "kokoro", "pocket_tts", "sherpa_onnx"):
+        with pytest.raises(ImportError):
+            __import__(name)
