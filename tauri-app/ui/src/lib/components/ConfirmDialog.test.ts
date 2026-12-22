@@ -167,7 +167,7 @@ describe("ConfirmDialog keyboard and selection safety", () => {
   it("is a modal dialog labelled by its title", () => {
     const { dialog } = renderDialog();
     expect(dialog.getAttribute("aria-modal")).toBe("true");
-    expect(screen.getByRole("dialog", { name: "Confirmation Required" })).toBe(dialog);
+    expect(screen.getByRole("dialog", { name: "Check this plan before it runs" })).toBe(dialog);
   });
 
   it("puts the initial focus on Deny", async () => {
@@ -347,10 +347,11 @@ describe("ConfirmDialog keyboard and selection safety", () => {
     ]);
     const style = source.slice(source.indexOf("<style>"));
     const rule = (selector: string) => style.match(new RegExp(`\\n  ${selector} \\{([^}]*)\\}`))?.[1] ?? "";
-    for (const selector of ["\\.btn-deny", "\\.btn-confirm"]) {
-      expect(rule(selector)).toContain("padding: 8px 20px;");
-      expect(rule(selector)).toContain("font-size: 13px;");
-    }
+    // Both buttons share one fixed size; which one is filled follows only the reviewers' verdicts (ReviewPoll).
+    const buttons = rule("\\.btn-deny,\\n  \\.btn-confirm");
+    expect(buttons).toContain("height: 36px;");
+    expect(buttons).toContain("padding: 0 18px;");
+    expect(buttons).toContain("font-size: 13px;");
     expect(rule("\\.confirm-checkbox input")).toContain("width: 15px;");
   });
 });
@@ -477,7 +478,7 @@ describe("ConfirmDialog setting changes", () => {
   it("keeps the usual title when a setting change comes with other actions", () => {
     render(ConfirmDialog, { actions: [script, rootOn], onconfirm: vi.fn(), ondeny: vi.fn() });
 
-    expect(screen.getByRole("dialog", { name: "Confirmation Required" })).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Check this plan before it runs" })).toBeTruthy();
     expect(screen.getByText("Let Heliox act as administrator")).toBeTruthy();
     expect(screen.getByText("shell_script")).toBeTruthy();
   });
@@ -495,7 +496,7 @@ describe("ConfirmDialog setting changes", () => {
     };
     render(ConfirmDialog, { actions: [sendOff], onconfirm: vi.fn(), ondeny: vi.fn() });
 
-    expect(screen.getByRole("dialog", { name: "Confirmation Required" })).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Check this plan before it runs" })).toBeTruthy();
     expect(screen.getByText("Send the conflicting lines of app.py to api.anthropic.com")).toBeTruthy();
     expect(screen.getByText(/5 lines from \/repo\/app.py/)).toBeTruthy();
     expect(screen.queryByText("send_off")).toBeNull();

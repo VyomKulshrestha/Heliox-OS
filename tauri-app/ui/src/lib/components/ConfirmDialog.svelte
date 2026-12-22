@@ -1,7 +1,9 @@
 <script lang="ts">
   import type { PlanAction, PlanChecks as PlanChecksData } from "../stores/session";
   import PlanChecks, { criticRaised, findingsForStep } from "./PlanChecks.svelte";
-  import { ShieldAlert, SlidersHorizontal } from "@lucide/svelte";
+  import ReviewPoll from "./ReviewPoll.svelte";
+  import { reviewPoll, summarisePoll } from "../utils/reviewPoll";
+  import { ShieldAlert, ShieldCheck, ShieldX, SlidersHorizontal } from "@lucide/svelte";
   import { describeAction } from "../utils/actionDetails";
   import { _ } from "svelte-i18n";
   import { onMount, tick, untrack } from "svelte";
@@ -70,6 +72,10 @@
     actions.map((action, i) => planStep(action, i)).filter((_step, i) => stepFindings[i].length > 0),
   );
   let criticWarns = $derived(criticRaised(checks?.critic));
+  // The three reviewers' one-word answers: the strip above the rows, the header's shield and, when one stopped the
+  // plan, which button is the strong one.
+  let poll = $derived(reviewPoll({ checks, riskAssessment, gnomon }));
+  let worst = $derived(summarisePoll(poll).worst);
 
   // Only the middle scrolls; the footer with the buttons stays in view. `moreBelow` draws the hairline and fade that
   // say the rows continue under the footer.
@@ -245,7 +251,15 @@
         <span class="setting-icon"><SlidersHorizontal size={18} aria-hidden="true" /></span>
         <span id={titleId}>{$_("confirm.setting_title")}</span>
       {:else}
-        <span class="warn-icon">&#9888;</span>
+        <span class="review-icon {worst}" aria-hidden="true">
+          {#if worst === "stopped"}
+            <ShieldX size={18} />
+          {:else if worst === "clear"}
+            <ShieldCheck size={18} />
+          {:else}
+            <ShieldAlert size={18} />
+          {/if}
+        </span>
         <span id={titleId}>{$_("confirm.title")}</span>
       {/if}
     </div>
@@ -254,6 +268,10 @@
       <p class="confirm-body">
         {settingsOnly ? $_("confirm.setting_body") : $_("confirm.body")}
       </p>
+
+      {#if !settingsOnly}
+        <ReviewPoll cells={poll} />
+      {/if}
 
       {#if riskAssessment}
         <div class="world-model-warning" role="alert">
@@ -364,7 +382,7 @@
         <p class="confirm-error" role="alert">{error}</p>
       {/if}
 
-      <div class="confirm-actions">
+      <div class="confirm-actions" class:stopped={!settingsOnly && worst === "stopped"}>
         <button
           class="btn-deny"
           title={$_("confirm.deny")}
@@ -398,6 +416,7 @@
   }
 
   .confirm-dialog {
+    animation: dialog-in var(--dur) var(--ease-out) both;
     background: var(--bg-secondary);
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
@@ -446,9 +465,28 @@
     margin-bottom: 12px;
   }
 
-  .warn-icon {
+  .review-icon {
+    display: inline-flex;
     color: var(--warning);
-    font-size: 20px;
+  }
+
+  .review-icon.clear {
+    color: var(--success);
+  }
+
+  .review-icon.stopped {
+    color: var(--danger);
+  }
+
+  @keyframes dialog-in {
+    from {
+      opacity: 0;
+      transform: translateY(8px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
   }
 
   .setting-icon {
@@ -556,44 +594,42 @@
     color: var(--accent);
   }
 
-  .root-tag {
-    font-size: 10px;
+  /* One pill shape for every tag; the colour says what it is. A tint is laid over the dialog's own surface, not the
+     row's, so the text keeps 4.5:1 in both themes. */
+  .root-tag,
+  .destructive-tag,
+  .irreversible-tag,
+  .undo-tag {
+    font-size: var(--text-xs);
     font-weight: 600;
-    padding: 1px 6px;
-    border-radius: 10px;
-    background: var(--danger-bg);
+    padding: 1px 7px;
+    border: 1px solid;
+    border-radius: var(--radius-pill);
+  }
+
+  .root-tag,
+  .irreversible-tag {
+    background: linear-gradient(var(--danger-bg), var(--danger-bg)) var(--bg-secondary);
+    border-color: var(--danger);
     color: var(--danger);
   }
 
   .destructive-tag {
-    font-size: 10px;
-    font-weight: 600;
-    padding: 1px 6px;
-    border-radius: 10px;
-    background: color-mix(in srgb, var(--warning) 10%, transparent);
+    background: linear-gradient(var(--warning-bg), var(--warning-bg)) var(--bg-secondary);
+    border-color: color-mix(in srgb, var(--warning) 45%, transparent);
     color: var(--warning);
   }
 
-  .irreversible-tag {
-    font-size: 10px;
-    font-weight: 700;
-    padding: 1px 6px;
-    border-radius: 10px;
-    background: var(--danger);
-    color: var(--text-primary);
-  }
-
+  /* "Can't undo": the fact to know before approving, in amber on no fill. */
   .undo-tag {
-    font-size: 10px;
-    font-weight: 600;
-    padding: 1px 6px;
-    border-radius: 10px;
-    background: var(--bg-tertiary);
-    color: var(--text-secondary);
+    background: transparent;
+    border-color: color-mix(in srgb, var(--warning) 45%, transparent);
+    color: var(--warning);
   }
 
   .undo-tag.can-undo {
-    background: color-mix(in srgb, var(--success) 12%, transparent);
+    background: linear-gradient(var(--success-bg), var(--success-bg)) var(--bg-secondary);
+    border-color: color-mix(in srgb, var(--success) 35%, transparent);
     color: var(--success);
   }
 
@@ -663,16 +699,15 @@
     line-height: 1.4;
   }
 
+  /* The reviewers' reasons, under the strip: a quiet note with a rule in the verdict's colour, no tinted box. */
   .world-model-warning {
     display: flex;
     flex-direction: column;
     gap: 5px;
     margin: 0 0 14px;
-    padding: 10px 12px;
-    color: var(--warning);
-    background: color-mix(in srgb, var(--warning) 8%, transparent);
-    border: 1px solid color-mix(in srgb, var(--warning) 35%, transparent);
-    border-radius: var(--radius-sm);
+    padding: 2px 0 2px 12px;
+    color: var(--danger);
+    border-left: var(--rule) solid var(--danger);
     font-size: 12px;
     line-height: 1.4;
   }
@@ -701,16 +736,14 @@
     flex-direction: column;
     gap: 4px;
     margin: 0 0 14px;
-    padding: 10px 12px;
-    border: 1px solid var(--accent-muted);
-    border-radius: var(--radius-sm);
-    background: color-mix(in srgb, var(--accent) 8%, transparent);
+    padding: 2px 0 2px 12px;
+    border-left: var(--rule) solid var(--warning);
     font-size: 12px;
     line-height: 1.4;
   }
 
   .gnomon-review strong {
-    color: var(--accent);
+    color: var(--warning);
   }
 
   .gnomon-review small {
@@ -725,14 +758,21 @@
     color: var(--text-muted);
   }
 
-  .btn-deny {
-    padding: 8px 20px;
+  .btn-deny,
+  .btn-confirm {
+    height: 36px;
+    padding: 0 18px;
     font-size: 13px;
+    border-radius: var(--radius-sm);
+  }
+
+  .btn-deny {
     font-weight: 500;
     color: var(--text-secondary);
     background: var(--bg-tertiary);
-    border-radius: var(--radius-sm);
-    transition: all 0.15s;
+    transition:
+      background var(--dur-fast) ease,
+      color var(--dur-fast) ease;
   }
 
   .btn-deny:hover {
@@ -741,13 +781,10 @@
   }
 
   .btn-confirm {
-    padding: 8px 20px;
-    font-size: 13px;
     font-weight: 600;
     color: var(--on-accent);
     background: var(--accent);
-    border-radius: var(--radius-sm);
-    transition: background 0.15s;
+    transition: background var(--dur-fast) ease;
   }
 
   .btn-confirm:hover {
@@ -759,5 +796,34 @@
     background: var(--bg-tertiary);
     color: var(--text-secondary);
     cursor: not-allowed;
+  }
+
+  /* A reviewer stopped this plan: Deny is the strong button and Approve the quiet one. Same labels, same order. */
+  .stopped .btn-deny {
+    font-weight: 600;
+    color: var(--on-accent);
+    background: var(--accent);
+  }
+
+  .stopped .btn-deny:hover {
+    background: var(--accent-hover);
+    color: var(--on-accent);
+  }
+
+  .stopped .btn-confirm:not(:disabled) {
+    font-weight: 500;
+    color: var(--text-secondary);
+    background: var(--bg-tertiary);
+  }
+
+  .stopped .btn-confirm:not(:disabled):hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .confirm-dialog {
+      animation: none;
+    }
   }
 </style>

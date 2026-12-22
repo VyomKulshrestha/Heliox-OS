@@ -505,7 +505,7 @@ describe("App setting-change approvals", () => {
     setSession({ confirmRequired: true, confirmPlanId: "plugin-1a2b", confirmActions: [pluginCall] });
     await settle();
 
-    const dialog = screen.getByRole("dialog", { name: "Confirmation Required" });
+    const dialog = screen.getByRole("dialog", { name: "Check this plan before it runs" });
     expect(dialog.closest(".setting-approval-layer")).not.toBeNull();
     expect(activeTabName()).toBe("Plugins");
   });

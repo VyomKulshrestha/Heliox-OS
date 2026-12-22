@@ -145,7 +145,7 @@
     "safe": "SAFE"
   },
   "confirm": {
-    "title": "Confirmation Required",
+    "title": "Check this plan before it runs",
     "body": "These actions need your approval before they run. Untick any you want to skip, and the rest will run.",
     "deny": "Deny",
     "approve": "Approve & Execute",
@@ -154,7 +154,17 @@
     "setting_body": "Heliox asks before it changes a setting that protects you. Approve to make the change, or deny to leave it as it is.",
     "you_asked": "You asked: {request}",
     "setting_approve": "Approve change",
-    "nothing_checked": "Nothing is checked. Check the actions you want to approve, or deny."
+    "nothing_checked": "Nothing is checked. Check the actions you want to approve, or deny.",
+    "poll_label": "What the reviewers said",
+    "verdict_clear": "Clear",
+    "verdict_flagged": "Flagged",
+    "verdict_stopped": "Stopped",
+    "verdict_did_not_run": "Did not run",
+    "poll_raised": "{raised} of {ran} stopped or flagged",
+    "poll_clear": "{ran} of {ran} clear",
+    "poll_raised_some": "{raised} of {ran} that ran stopped or flagged",
+    "poll_clear_some": "{ran} of {ran} that ran are clear",
+    "poll_none": "No reviewer ran"
   },
   "gesture": {
     "approve_not_visible": "Open the Command tab to approve. Gestures can approve only a dialog you have had time to see.",
