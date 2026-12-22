@@ -178,7 +178,9 @@ async def test_timeline_rpcs(tmp_path):
     assert (await server._handle_timeline_pause({"minutes": 5000}, MagicMock()))["status"] == "error"
     assert (await server._handle_timeline_clear({}, MagicMock()))["status"] == "error"
     assert (await server._handle_timeline_clear({"confirmed": True}, MagicMock()))["status"] == "ok"
+    # A blank name, the apps already listed kept (taking one off would ask in the window first).
+    listed = list(server.config.timeline.excluded_apps)
     bad = await server._handle_update_config(
-        {"section": "timeline", "values": {"excluded_apps": ["", "x"]}}, MagicMock()
+        {"section": "timeline", "values": {"excluded_apps": ["", *listed]}}, MagicMock()
     )
     assert bad["status"] == "error"
