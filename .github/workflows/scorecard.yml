@@ -1,0 +1,55 @@
+name: "OpenSSF Scorecard"
+
+# OpenSSF Scorecard's supply-chain checks on the default branch (https://scorecard.dev), shaped as the action's own
+# example asks: no workflow-level env, defaults or write permissions, and only approved actions in the job. Results
+# go to the repository's code-scanning page and to the public Scorecard API. It checks; it changes nothing and is not a
+# required check.
+
+on:
+  branch_protection_rule:
+  schedule:
+    - cron: "15 14 * * 0" # weekly, Sunday 14:15 UTC
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: read-all
+
+concurrency:
+  group: scorecard-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analysis:
+    name: Scorecard analysis
+    if: github.event.repository.default_branch == github.ref_name || github.event_name == 'branch_protection_rule'
+    runs-on: ubuntu-latest
+    permissions:
+      security-events: write
+      id-token: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Run the analysis
+        uses: ossf/scorecard-action@v2
+        with:
+          results_file: results.sarif
+          results_format: sarif
+          publish_results: true
+
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: scorecard-sarif
+          path: results.sarif
+          retention-days: 5
+
+      - name: Send the results to code scanning
+        if: always()
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: results.sarif

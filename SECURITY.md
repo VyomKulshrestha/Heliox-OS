@@ -58,7 +58,8 @@ their maintainers), and social engineering.
 ## How Heliox is built to be safe
 
 The design (what runs by itself and what asks, what is isolated, the permission tiers, undo, receipts, and the limits
-of each feature) is in [docs/SECURITY_DESIGN.md](docs/SECURITY_DESIGN.md).
+of each feature) is in [docs/SECURITY_DESIGN.md](docs/SECURITY_DESIGN.md). How to check that a download is the file the
+release workflow built (checksums and build attestations) is in [docs/RELEASE_SIGNING.md](docs/RELEASE_SIGNING.md).
 
 ## Acknowledgements
 

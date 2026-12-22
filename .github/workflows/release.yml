@@ -510,6 +510,55 @@ jobs:
         with:
           ref: ${{ github.event_name == 'push' && github.ref || inputs.release_tag }}
 
+      # SHA256SUMS.txt for every file the release holds, attached to the draft before it is published. It never stops
+      # the release: a failure here leaves the release without the file, and the step says why.
+      - name: Attach SHA256SUMS.txt for the release's files (never stops the release)
+        id: checksums
+        continue-on-error: true
+        timeout-minutes: 30
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.release_tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Drafts are listed only to a token that can write to the repository; this job's can.
+          release_id="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
+            --jq '.[] | select(.tag_name == $ENV.RELEASE_TAG) | .id' | sed -n 1p)"
+          if [[ -z "$release_id" ]]; then
+            echo "::warning::No staged release for ${RELEASE_TAG}; no SHA256SUMS.txt was attached."
+            exit 1
+          fi
+          files="$RUNNER_TEMP/release-files"
+          mkdir -p "$files"
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/releases/${release_id}/assets?per_page=100" \
+            --jq '.[] | "\(.id)\t\(.name)"' > "$RUNNER_TEMP/assets.tsv"
+          previous=""
+          while IFS=$'\t' read -r asset_id name; do
+            if [[ "$name" == "SHA256SUMS.txt" ]]; then previous="$asset_id"; continue; fi
+            gh api -H "Accept: application/octet-stream" \
+              "repos/${GITHUB_REPOSITORY}/releases/assets/${asset_id}" > "$files/$name"
+          done < "$RUNNER_TEMP/assets.tsv"
+          (cd "$files" && sha256sum -- * | LC_ALL=C sort -k 2) > "$RUNNER_TEMP/SHA256SUMS.txt"
+          cat "$RUNNER_TEMP/SHA256SUMS.txt"
+          if [[ -n "$previous" ]]; then
+            gh api --method DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/${previous}"
+          fi
+          gh api --method POST \
+            "https://uploads.github.com/repos/${GITHUB_REPOSITORY}/releases/${release_id}/assets?name=SHA256SUMS.txt" \
+            -H "Content-Type: text/plain" --input "$RUNNER_TEMP/SHA256SUMS.txt" > /dev/null
+          echo "Attached SHA256SUMS.txt with $(wc -l < "$RUNNER_TEMP/SHA256SUMS.txt") files."
+
+      - name: Keep SHA256SUMS.txt for the attestation job
+        if: steps.checksums.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-sha256sums-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Verify complete installer set and publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -562,3 +611,82 @@ jobs:
             exit 1
           fi
           echo "Published ${RELEASE_TAG} with $(jq '.assets | length' <<<"$published") assets."
+
+  # After publication and never able to undo or stop it (the job may fail on its own): build-provenance attestations
+  # for every file in SHA256SUMS.txt, a software bill of materials for the source at the tag, and the package-manager
+  # manifests filled from the checksums (packaging/README.md), kept as a workflow artifact and submitted nowhere.
+  # Check a downloaded file with: gh attestation verify <file> --repo VyomKulshrestha/Heliox-OS
+  attest:
+    name: Attestations, SBOM and package manifests (after publication, never blocks it)
+    needs:
+      - release-gate
+      - publish-release
+    if: always() && needs.publish-release.result == 'success'
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    env:
+      RELEASE_VERSION: ${{ needs.release-gate.outputs.version }}
+    steps:
+      - name: Checkout the release
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event_name == 'push' && github.ref || inputs.release_tag }}
+          persist-credentials: false
+
+      - name: Fetch SHA256SUMS.txt from the publish job
+        uses: actions/download-artifact@v5
+        with:
+          name: release-sha256sums-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/sums
+
+      - name: Setup Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Fill the package-manager manifests from the checksums
+        id: manifests
+        continue-on-error: true
+        run: >
+          python scripts/fill_package_manifests.py --version "$RELEASE_VERSION"
+          --sums "$RUNNER_TEMP/sums/SHA256SUMS.txt" --out "$RUNNER_TEMP/package-manifests"
+
+      - name: Keep the filled manifests (submitted nowhere)
+        if: steps.manifests.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: package-manifests-${{ env.RELEASE_VERSION }}
+          path: ${{ runner.temp }}/package-manifests
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Attest that this workflow built the release's files
+        continue-on-error: true
+        uses: actions/attest@v4
+        with:
+          subject-checksums: ${{ runner.temp }}/sums/SHA256SUMS.txt
+
+      - name: Software bill of materials for the source at this tag
+        id: sbom
+        continue-on-error: true
+        uses: anchore/sbom-action@v0
+        with:
+          path: .
+          format: spdx-json
+          output-file: ${{ runner.temp }}/heliox-os.spdx.json
+          upload-artifact: true
+          upload-release-assets: false
+
+      - name: Attest the bill of materials for the release's files
+        if: steps.sbom.outcome == 'success'
+        continue-on-error: true
+        uses: actions/attest@v4
+        with:
+          subject-checksums: ${{ runner.temp }}/sums/SHA256SUMS.txt
+          sbom-path: ${{ runner.temp }}/heliox-os.spdx.json
