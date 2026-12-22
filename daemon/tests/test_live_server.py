@@ -20,6 +20,7 @@ def make_server(tmp_path, text: str = "Lunch on Tuesday, 14 November with Sam"):
     server = PilotServer(config)
     server._broadcast_notification = AsyncMock()
     server._speak_companion_text = AsyncMock()
+    server._prewarm_voice = MagicMock()  # a reply warms the local voice; under tests it stays unloaded
 
     async def observe():
         return Observation(text=text, app="notepad.exe", title="plan.txt - Notepad", source="focused_field")
