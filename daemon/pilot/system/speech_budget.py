@@ -19,6 +19,14 @@ MEMORY_SHORT = (
     "programs frees it; Heliox tries again in two minutes."
 )
 VOICE_FAILED = "Heliox's own voice is not working, so the system voice speaks. Heliox tries again in two minutes."
+# A PyTorch whose interface does not match what the voice's libraries call (PyTorch 2.16 dropped torch.jit.script,
+# which Kokoro's English reader imports): only reinstalling the voice puts back a version inside the voice extra's
+# bound (daemon/pyproject.toml), so waiting two minutes does not help and the sentence says what does.
+TORCH_MISMATCH = (
+    "Heliox's own voice could not load because the installed PyTorch (torch) is a version it does not work with, "
+    "so the system voice speaks. To repair it, open Settings, Optional parts, press Install or repair next to Voice, "
+    "then restart Heliox."
+)
 
 
 def total_memory() -> int | None:
@@ -75,4 +83,6 @@ def unavailable_sentence(reason: str) -> str:
         return reason
     if "not enough free memory" in reason:
         return MEMORY_SHORT
+    if "module 'torch" in reason and "has no attribute" in reason:
+        return TORCH_MISMATCH
     return VOICE_FAILED

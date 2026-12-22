@@ -123,6 +123,14 @@ supervision = [
 # platform where these fail to install or load.
 voice = [
     "kokoro>=0.9.4",
+    # PyTorch 2.16 (17 December 2026) has no torch.jit.script, which curated-transformers 0.1.1 applies when it is
+    # imported. Kokoro's English reader (misaki) brings spaCy and spacy-curated-transformers 0.3.1, and spaCy imports
+    # that, and so curated-transformers, when Kokoro loads: with 2.16 the voice cannot load. Lift this bound once a
+    # curated-transformers release that spacy-curated-transformers 0.3 accepts no longer uses torch.jit.script at
+    # import, and the "Voice memory" workflow passes with the newer PyTorch. An upper bound only, so each system keeps
+    # its own build (the processor build on Linux, the CUDA build on Windows). The workflows that install PyTorch
+    # before the voice extra repeat it (tests/test_voice_torch_bound.py).
+    "torch<2.16",
     "soundfile>=0.12",
     "pocket-tts>=1.0",
     "sounddevice>=0.4",
