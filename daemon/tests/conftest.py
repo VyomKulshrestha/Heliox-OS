@@ -260,6 +260,17 @@ def _no_real_output_line(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _a_healthy_computer_for_the_risk_gate(monkeypatch):
+    """The risk gate reads the computer's state before a plan (processes, disk and memory in use). Under tests that is
+    a fixed, healthy reading, not the machine's: on a nearly full system drive the world model paused every plan
+    with a card no test answers. A test that needs another reading sets its own."""
+    from pilot.security.risk_observation import OsSnapshot
+
+    snapshot = OsSnapshot(proc_count=150, disk_usage_fraction=0.5, memory_usage_fraction=0.5, disk_path=os.sep)
+    monkeypatch.setattr("pilot.security.risk_gate.capture_os_snapshot", lambda *args, **kwargs: snapshot)
+
+
+@pytest.fixture(autouse=True)
 def _world_model_outcomes_forgotten():
     """The daemon's risk gate is one per process: what one test's checks taught it (a mismatch, an approval) must not
     pause a plan in the next test (pilot.security.outcome_evidence)."""
