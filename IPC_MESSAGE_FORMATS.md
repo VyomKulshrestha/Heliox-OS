@@ -1830,6 +1830,10 @@ Kokoro/Pocket/OS-native engine.
 **Result:** `{ "status": ..., "message": ... }` from the speech outcome: `"spoken"` (message "Spoken: ..."),
 `"interrupted"`, `"suppressed"`, `"cancelled"`, `"superseded"`, `"dropped"`, `"error"`, or `"no_voice"`: the voice
 failed or there is none, so nothing was heard; `message` is one plain sentence about what to check.
+`"suppressed"` is also the answer for every line while `voice.speak_aloud` is false ("Speak aloud" in Settings, Voice;
+on by default, and a config without the key speaks): the window then shows the text and does not speak it in the
+browser. The one exception is the voice test in Settings, whose `dedupe_key` starts with `voice-test:`: it plays.
+With `speak_aloud` false, `voice_prepare` answers `started: false` and no voice is loaded ahead.
 
 #### `stop_speech`
 Immediately stop daemon-side speech playback and release the speech channel.

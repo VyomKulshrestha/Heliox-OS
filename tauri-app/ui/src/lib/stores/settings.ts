@@ -140,6 +140,8 @@ export interface PilotSettings {
     tts_engine: string;
     tts_voice: string;
     light_on_small_memory?: boolean;
+    /** Heliox says things out loud; off, everything stays text and no voice is loaded. Absent means on. */
+    speak_aloud?: boolean;
     engine_suggestion_dismissed?: boolean;
   };
   restrictions: {

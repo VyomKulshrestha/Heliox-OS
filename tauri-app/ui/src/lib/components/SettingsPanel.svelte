@@ -581,6 +581,19 @@
     setTimeout(() => (speechToast = ""), 5000);
   }
 
+  async function toggleSpeakAloud(e: Event) {
+    const next = !($settings.voice?.speak_aloud ?? true);
+    speechSaving = true;
+    const synced = await saveSetting("voice", { speak_aloud: next }, { quiet: true, event: e });
+    speechSaving = false;
+    speechToast = synced
+      ? next
+        ? "Heliox speaks aloud again."
+        : "Heliox stays silent: everything it says is shown here as text."
+      : notChanged("Speak aloud");
+    setTimeout(() => (speechToast = ""), 5000);
+  }
+
   async function updateTtsEngine(e: Event) {
     const val = (e.target as HTMLInputElement).value;
     const ttsVoice =
@@ -2008,6 +2021,27 @@
 
     <div class="setting-row">
       <div class="setting-info">
+        <span class="setting-label">Speak aloud</span>
+        <span class="setting-desc"
+          >Heliox says its replies, approval reasons, warnings, suggestions and reminders out loud, and with the
+          companion on, each step. Off: everything stays on screen as text, and the local voice is not loaded.</span
+        >
+      </div>
+      <button
+        class="toggle"
+        class:active={$settings.voice?.speak_aloud ?? true}
+        onclick={toggleSpeakAloud}
+        disabled={speechSaving || speechTesting}
+        role="switch"
+        aria-checked={$settings.voice?.speak_aloud ?? true}
+        aria-label="Speak aloud"
+      >
+        <span class="toggle-knob"></span>
+      </button>
+    </div>
+
+    <div class="setting-row">
+      <div class="setting-info">
         <span class="setting-label">{$_("settings.tts_engine")}</span>
         <span class="setting-desc">{$_("settings.tts_engine_desc")}</span>
         <span class="security-setting-status">Used by voice replies, live narration, supervision, and this test.</span>
@@ -2065,7 +2099,10 @@
     <div class="setting-row">
       <div class="setting-info">
         <span class="setting-label">Test configured voice</span>
-        <span class="setting-desc">Speaks one short sentence through the selected engine and voice.</span>
+        <span class="setting-desc"
+          >Speaks one short sentence through the selected engine and voice. It plays with Speak aloud off too, and may
+          load the voice to do it.</span
+        >
       </div>
       {#if speechTesting}
         <button class="btn-save" onclick={stopConfiguredVoice}>Stop test</button>

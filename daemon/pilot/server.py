@@ -712,6 +712,8 @@ REACH_LIMITED: contextvars.ContextVar[bool] = contextvars.ContextVar("heliox_rea
 # How an utterance must be known to be addressed before the fast model's connection is warmed for it.
 # A doubtful follow-up, or anything the addressing rule has not taken, never warms it.
 VOICE_PREPARE_REASONS = frozenset({"focus", "typing"})
+# The dedupe key the voice test in Settings sends with its sentence (SettingsPanel.testConfiguredVoice).
+VOICE_TEST_KEY = "voice-test:"
 VOICE_PREPARE_SECONDS = 2.0  # voice_prepare from the window: repeats within this are ignored
 QUIET_FOR_MAKING_SECONDS = 30.0  # making fixed sentences ahead waits for this long with nothing heard
 WARM_FOR = frozenset({"wake", "button", "follow_up", "continuation", "live_reply"})
@@ -9618,7 +9620,7 @@ class PilotServer:
         self._voice_prepared_at = now
         from pilot.system.local_tts_worker import LOCAL_ENGINES, manager
 
-        if self.config.voice.tts_engine not in LOCAL_ENGINES or manager().running:
+        if not self._speaks_aloud() or self.config.voice.tts_engine not in LOCAL_ENGINES or manager().running:
             return {"status": "ok", "started": False}
         logger.info("Heliox's window says it may be used (%s): loading the local voice", reason)
         self._prewarm_voice()
@@ -10537,6 +10539,12 @@ class PilotServer:
     def _someone_can_receive(self) -> bool:
         """A window is open, or the voice is in use: something said now can reach the person."""
         return bool(self._clients) or self._voice_in_use()
+
+    def _speaks_aloud(self) -> bool:
+        """The "Speak aloud" switch in the voice settings (voice.speak_aloud, on by default): the one authority on
+        whether Heliox says anything out loud and loads a voice to do it. Off, every reply, approval reason, warning
+        and catch stays text. Step narration has its own switch as well (narration.narrate_steps)."""
+        return bool(getattr(getattr(self.config, "voice", None), "speak_aloud", True))
 
     def _voice_in_use(self) -> bool:
         """Heliox's voice is on (the listener runs). A reminder is always shown; it is said aloud only then."""
@@ -17406,8 +17414,14 @@ def handle_tool(tool_name, params):
         text: str,
         channel: SpeechChannel | str = SpeechChannel.FINAL_ANSWER,
         dedupe_key: str = "",
+        *,
+        even_when_silent: bool = False,
     ) -> SpeechOutcome:
-        """Route daemon speech through the single companion audio authority."""
+        """Route daemon speech through the single companion audio authority. ``even_when_silent``: the voice test in
+        Settings, which the person pressed to hear the voice, plays with "Speak aloud" off."""
+        if not even_when_silent and not self._speaks_aloud():
+            # "Speak aloud" is off in Settings: nothing is said, the window shows the text as it always does.
+            return SpeechOutcome("suppressed", SpeechChannel(str(channel)), "Speaking aloud is off in Settings")
         from pilot.personal.wiring import note_heliox_speech
 
         note_heliox_speech(self, channel, dedupe_key)  # the conversation floor knows Heliox has started its reply
@@ -18123,7 +18137,10 @@ def handle_tool(tool_name, params):
 
     def _prewarm_voice(self, *, model: bool = False) -> None:
         """Load the local voice and open the output line, so Heliox's next words wait for neither. ``model``: also warm
-        the fast model's connection, only for speech already known to be said to Heliox (warm_for_speech)."""
+        the fast model's connection, only for speech already known to be said to Heliox (warm_for_speech). Nothing when
+        "Speak aloud" is off: Heliox says nothing then, so no voice is loaded."""
+        if not self._speaks_aloud():
+            return
         from pilot.system.local_tts_worker import LOCAL_ENGINES, make_fixed_speech_ahead, prewarm_local_voice
 
         prewarm_local_voice(self.config.voice)
@@ -19218,10 +19235,12 @@ def handle_tool(tool_name, params):
             resolved_channel = SpeechChannel(channel)
         except ValueError:
             return {"status": "error", "message": f"Unknown speech channel: {channel}"}
+        dedupe_key = str(params.get("dedupe_key", "")).strip()
         outcome = await self._speak_companion_text(
             text.strip(),
             channel=resolved_channel,
-            dedupe_key=str(params.get("dedupe_key", "")).strip(),
+            dedupe_key=dedupe_key,
+            even_when_silent=dedupe_key.startswith(VOICE_TEST_KEY),
         )
         if outcome.status == "spoken":
             logger.info("Companion speech completed (engine=%s)", self.config.voice.tts_engine)

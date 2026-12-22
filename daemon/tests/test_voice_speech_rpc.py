@@ -112,6 +112,7 @@ async def test_speak_text_passes_priority_channel_and_dedupe_key():
         "Approval required",
         channel=SpeechChannel.APPROVAL_RISK,
         dedupe_key="plan-1",
+        even_when_silent=False,  # only the voice test in Settings plays with "Speak aloud" off
     )
 
 

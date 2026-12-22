@@ -72,7 +72,9 @@ export function speakText(text: string, options: SpeakOptions = {}): void {
         result.status === "cancelled" ||
         result.status === "superseded" ||
         result.status === "duplicate" ||
-        result.status === "dropped"
+        result.status === "dropped" ||
+        // The daemon chose silence ("Speak aloud" off, or a call): the browser must not speak it instead.
+        result.status === "suppressed"
       ) {
         options.onEnd?.();
         return;

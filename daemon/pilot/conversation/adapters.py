@@ -335,6 +335,12 @@ def _model_local(server: Any) -> bool:
         return False
 
 
+def _speaks_aloud(server: Any) -> bool:
+    """The voice's "Speak aloud" setting (voice.speak_aloud); on when the server has none."""
+    speaks = getattr(server, "_speaks_aloud", None)
+    return bool(speaks()) if callable(speaks) else True
+
+
 def _answer_length(server: Any) -> str:
     profile = getattr(server, "_user_profile", None)
     if not personal_in_prompt(server, _conversation_model(server)):
@@ -554,7 +560,8 @@ def layer_for(server: Any) -> Any:
         screen_text_ok=lambda: screen_text_ok_for_planner(server.config),
         provisional_setting=lambda: str(getattr(settings(), "provisional_answers", "auto") or "auto"),
         provisional_drops_per_day=lambda: int(getattr(settings(), "early_request_drops_per_day", 200)),
-        acknowledge=lambda: bool(getattr(settings(), "acknowledge", True)),
+        # The short sound while an answer is on its way is speech too: none with "Speak aloud" off.
+        acknowledge=lambda: bool(getattr(settings(), "acknowledge", True)) and _speaks_aloud(server),
         ready_made=lambda text: _ready_made(server, text),
         disagree=lambda: str(getattr(settings(), "disagree", "when_it_matters") or "when_it_matters"),
     )

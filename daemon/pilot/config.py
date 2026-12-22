@@ -248,6 +248,10 @@ class VoiceConfig:
     # Heliox does not speak and does not take what is said as addressed to it. Windows, macOS 14+ (and older with a
     # call app open) and Linux with PulseAudio or PipeWire.
     quiet_in_calls: bool = True
+    # Heliox says things out loud: replies, approval reasons, warnings, suggestions, reminders, Live catches and,
+    # with the companion on, each step. Off, all of it stays on screen as text and no voice is loaded for it (the
+    # voice test in Settings still plays). A config file without it speaks, as before it existed.
+    speak_aloud: bool = True
     parakeet_model_dir: str = ""  # "" = <Heliox data>/models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8
     turn_hold_ms: float = 2500.0
     # Interrupt Heliox's own TTS playback the instant the user starts
@@ -1377,6 +1381,7 @@ def _validate_config_types(raw: dict) -> None:
             "turn_detection": str,
             "final_pass": str,
             "quiet_in_calls": bool,
+            "speak_aloud": bool,
             "parakeet_model_dir": str,
             "turn_hold_ms": (int, float),
             "barge_in_enabled": bool,
