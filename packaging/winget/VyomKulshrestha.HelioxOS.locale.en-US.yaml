@@ -1,0 +1,31 @@
+# Template. scripts/fill_package_manifests.py writes the real manifest for a release (see packaging/README.md).
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.10.0.schema.json
+
+PackageIdentifier: VyomKulshrestha.HelioxOS
+PackageVersion: "@VERSION@"
+PackageLocale: en-US
+Publisher: helioxos
+PublisherUrl: https://www.helioxos.dev/
+PublisherSupportUrl: https://github.com/VyomKulshrestha/Heliox-OS/issues
+PackageName: Heliox OS
+PackageUrl: https://github.com/VyomKulshrestha/Heliox-OS
+License: MIT
+LicenseUrl: https://github.com/VyomKulshrestha/Heliox-OS/blob/main/LICENSE
+ShortDescription: Tell Heliox what you want done on your computer. It shows the plan, has it checked before it acts, and can put things back afterwards.
+Description: |-
+  Heliox is a desktop agent for typed and spoken requests. Each step of a plan gets a permission tier in code,
+  steps that change something are checked before they run, risky steps wait for your approval, and the approval
+  card marks each step "Can undo" or "Can't undo". Every task that ran actions leaves a signed receipt.
+  Use your own model key, an existing Codex or Claude subscription, or a local model.
+  On first run the app sets up its own environment: it shows the download sizes first and fetches a private
+  Python if the computer has no suitable one.
+ReleaseNotesUrl: https://github.com/VyomKulshrestha/Heliox-OS/releases/tag/v@VERSION@
+Tags:
+  - agent
+  - automation
+  - desktop-agent
+  - local-first
+  - undo
+  - voice-control
+ManifestType: defaultLocale
+ManifestVersion: 1.10.0

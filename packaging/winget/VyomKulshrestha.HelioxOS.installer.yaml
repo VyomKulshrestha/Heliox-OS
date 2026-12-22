@@ -1,0 +1,19 @@
+# Template. scripts/fill_package_manifests.py writes the real manifest for a release (see packaging/README.md).
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.10.0.schema.json
+#
+# The setup program (Tauri's NSIS bundle). A silent install (/S) installs for the current user, as the
+# windows-package workflow checks on every run.
+
+PackageIdentifier: VyomKulshrestha.HelioxOS
+PackageVersion: "@VERSION@"
+InstallerLocale: en-US
+MinimumOSVersion: 10.0.17763.0
+InstallerType: nullsoft
+Scope: user
+UpgradeBehavior: install
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://github.com/VyomKulshrestha/Heliox-OS/releases/download/v@VERSION@/Heliox-OS_@VERSION@_x64-setup.exe
+    InstallerSha256: "@SHA256_WINDOWS_SETUP@"
+ManifestType: installer
+ManifestVersion: 1.10.0

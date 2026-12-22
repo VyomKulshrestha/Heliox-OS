@@ -1,0 +1,8 @@
+# Template. scripts/fill_package_manifests.py writes the real manifest for a release (see packaging/README.md).
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.version.1.10.0.schema.json
+
+PackageIdentifier: VyomKulshrestha.HelioxOS
+PackageVersion: "@VERSION@"
+DefaultLocale: en-US
+ManifestType: version
+ManifestVersion: 1.10.0
