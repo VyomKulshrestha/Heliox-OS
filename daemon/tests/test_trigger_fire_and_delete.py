@@ -138,9 +138,9 @@ def test_making_a_trigger_asks_for_the_approval_its_steps_need() -> None:
     words_only = shell.model_copy(update={"parameters": TriggerParams(name="n", action_command="echo hi")})
     assert shell.requires_confirmation is True
     assert write.requires_confirmation is False and words_only.requires_confirmation is False
+    # The row's sentence says the job once; the "Does" line keeps only what the sentence does not say.
     assert _approval_effect(shell) == (
-        'Each time this trigger fires, I\'ll run the command "echo seen a change" without asking you again. Each '
-        "fire: This runs the command shown here with your own access: it can read and change your files, start "
+        "Each fire: This runs the command shown here with your own access: it can read and change your files, start "
         "programs and use the network."
     )
 

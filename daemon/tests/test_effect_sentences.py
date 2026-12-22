@@ -9,6 +9,7 @@ only when pilot.effect_facts measured it; the measurement shares one budget per 
 from __future__ import annotations
 
 import os
+import re
 import stat
 from types import SimpleNamespace
 
@@ -261,6 +262,74 @@ def test_a_trigger_and_a_schedule_name_what_each_fire_does_in_the_same_words():
     assert _shown(ActionType.SCHEDULE_CREATE, schedule) == (
         'Schedule nightly to add "done" to ran.log (0 2 * * *), without asking you each time.'
     )
+
+
+def _backup_trigger(condition_path: str) -> Action:
+    mirror = _step(
+        ActionType.SHELL_COMMAND,
+        ShellCommandParams(command="robocopy C:\\notes D:\\backup\\notes /MIR"),
+        "robocopy",
+    )
+    status = _step(
+        ActionType.API_REQUEST,
+        ApiRequestParams(url="http://192.168.1.20/status", allow_private_network=True),
+        "http://192.168.1.20/status",
+    )
+    post = _step(
+        ActionType.API_REQUEST,
+        ApiRequestParams(method="POST", url="http://192.168.1.20/log"),
+        "http://192.168.1.20/log",
+    )
+    params = TriggerParams(
+        name="usb-backup", trigger_type="file_created", condition={"path": condition_path}, steps=[mirror, status, post]
+    )
+    return _step(ActionType.TRIGGER_CREATE, params, "usb-backup")
+
+
+def test_a_stored_request_is_said_as_what_it_sends_and_a_created_file_by_its_name():
+    shown = _shown(ActionType.TRIGGER_CREATE, _backup_trigger("D:\\backup\\ready.flag").parameters)
+    assert shown == (
+        'When ready.flag appears, run the command "robocopy C:\\notes D:\\backup\\notes /MIR" and send a request to '
+        "192.168.1.20 and send a POST request to 192.168.1.20, without asking you each time."
+    )
+    assert "api request" not in shown
+    folder = _shown(ActionType.TRIGGER_CREATE, _backup_trigger("D:\\backup\\incoming").parameters)
+    assert folder.startswith("When a new file appears in incoming, run the command ")
+
+
+def test_a_trigger_is_said_aloud_whole_without_its_command_or_a_path():
+    from pilot.conversation.handover import APPROVAL_TAIL, approval_sentence
+
+    said = effect_said(_backup_trigger("D:\\backup\\ready.flag"))
+    assert said is not None
+    assert said.spoken.startswith("Set a trigger: when ready.flag appears, ") and said.spoken.endswith(".")
+    assert "robocopy" not in said.spoken and "notes" not in said.spoken and "\\" not in said.spoken
+    for line in (approval_sentence([said.spoken]), approval_sentence([said.spoken, "Delete drafts in launch."])):
+        assert len(line) <= SPOKEN_LIMIT and line.endswith(APPROVAL_TAIL) and not ear_faults(line)
+        assert said.spoken[:-1].split(": ", 1)[1][:20] in line.lower()  # the step is said, not cut away
+
+
+def test_an_approval_sentence_never_ends_inside_a_cut_step():
+    from pilot.conversation.handover import APPROVAL_TAIL, approval_sentence
+
+    long = "Watch the folder " + "very " * 40 + "far away. Then do more."
+    line = approval_sentence([long])
+    assert line == f"This one needs your approval. {APPROVAL_TAIL}"
+    two = approval_sentence(["Copy post.md into release. " + "Then " * 40 + "more.", "Delete drafts."])
+    assert two == f"2 steps need your approval. The first will copy post.md into release. {APPROVAL_TAIL}"
+
+
+def test_a_trigger_card_states_its_job_once():
+    from pilot.server import _approval_effect
+
+    trigger = _backup_trigger("D:\\backup\\ready.flag")
+    said = effect_said(trigger)
+    does = _approval_effect(trigger)
+    assert said is not None and "Each time this trigger fires" not in does
+    assert "robocopy" not in does  # the command is in the row's sentence, said once
+    assert "your own access" in does and "Each fire reaches 192.168.1.20" in does
+    sentences = [s for s in re.split(r"(?<=[.!?])\s+", f"{said.shown} {does}") if s]
+    assert len(sentences) == len(set(sentences))
 
 
 def test_a_sentence_that_would_show_a_secret_leaves_the_row_as_it_was():

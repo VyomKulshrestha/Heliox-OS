@@ -190,7 +190,10 @@ APPROVAL_SENTENCE = f"This one needs your approval. {APPROVAL_TAIL}"
 def approval_sentence(steps: Sequence[str]) -> str:
     """What is said when an approval card opens for a spoken request: the card's first step in its own words (each
     step's spoken sentence, pilot.result_sentences.effect_said), and how many steps the card holds. The plain
-    sentence when no step has one. Within the spoken limit: the step's words are cut at a sentence or a word."""
+    sentence when no step has one. Within the spoken limit, and never cut inside a sentence: a step too long to say
+    whole is said by its first sentence when that fits, and otherwise only the number of steps is said."""
+    import re
+
     from pilot.reply_rules import SPOKEN_LIMIT, for_ear
 
     said = [str(step or "").strip() for step in steps]
@@ -203,9 +206,13 @@ def approval_sentence(steps: Sequence[str]) -> str:
         lead = f"{len(said)} steps need your approval. The first will"
         first = said[0][:1].lower() + said[0][1:]
     room = SPOKEN_LIMIT - len(lead) - len(APPROVAL_TAIL) - 2
-    step = for_ear(first, limit=room)
+    whole = for_ear(first, limit=10_000)
+    step = whole if len(whole) <= room else ""
+    if not step and whole:
+        opening = re.split(r"(?<=[.!?])\s+", whole)[0]
+        step = opening if len(opening) <= room and opening[-1:] in ".!?" else ""
     if not step:
-        return APPROVAL_SENTENCE
+        return APPROVAL_SENTENCE if len(said) == 1 else f"{len(said)} steps need your approval. {APPROVAL_TAIL}"
     if len(said) > 1:
         step = step[:1].lower() + step[1:]  # for_ear starts a sentence with a capital; here it goes on one
     return f"{lead} {step} {APPROVAL_TAIL}"

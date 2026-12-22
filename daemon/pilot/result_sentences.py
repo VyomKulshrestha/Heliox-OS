@@ -1017,7 +1017,7 @@ def _watch(kind: str, condition: dict) -> tuple[str, str]:
     table = {
         "file_modified": (path or "that file", "when it changes"),
         "file_change": (path or "that file", "when it changes"),
-        "file_created": (path or "that folder", "when a new file appears in it"),
+        "file_created": _created(path),
         "file_deleted": (path or "that file", "when it is deleted"),
         "cpu_threshold": ("the processor", f"when it{above}"),
         "memory_threshold": ("the memory", f"when its use{above}"),
@@ -1032,6 +1032,19 @@ def _watch(kind: str, condition: dict) -> tuple[str, str]:
         "custom_condition": ("your condition", "when it holds"),
     }
     return table.get(kind, ("it", "when it fires"))
+
+
+def _created(name: str) -> tuple[str, str]:
+    """A file_created watch: on a file ("ready.flag") it fires when that file appears; on a folder, when a new file
+    appears in it. A name with an extension is taken for a file."""
+    if not name:
+        return "that folder", "when a new file appears in it"
+    if _FILE_LIKE.search(name):
+        return name, f"when {name} appears"
+    return name, f"when a new file appears in {name}"
+
+
+_FILE_LIKE = re.compile(r"[^.\s]\.[A-Za-z0-9]{1,6}$")
 
 
 _ECHO_INTO = re.compile(r"""^\s*echo\s+(?P<text>.+?)\s*>>?\s*(?P<file>\S+)\s*$""", re.IGNORECASE)
@@ -1056,8 +1069,9 @@ def _job(command: str) -> str:
 _TO_YOU = {"me": "you", "my": "your", "mine": "yours", "myself": "yourself"}
 
 
-def _step_job(record: Any) -> str:
-    """One fixed step of a trigger in plain words: "add "seen" to fired.log", "write notes.txt", "tell you"."""
+def _step_job(record: Any, *, spoken: bool = False) -> str:
+    """One fixed step of a trigger in plain words: "add "seen" to fired.log", "write notes.txt", "tell you".
+    ``spoken``: a command is said as "run a command", never read aloud (it is on the screen)."""
     from pilot.actions import Action
 
     try:
@@ -1068,9 +1082,16 @@ def _step_job(record: Any) -> str:
     command = " ".join(str(getattr(params, "command", "") or "").split())
     if command:
         # An echo into a file is said as adding the line; any other command is named as the command it is.
-        return _job(command) if _ECHO_INTO.match(command) else f"run the command {_quoted(command, 12)}"
+        if _ECHO_INTO.match(command):
+            return _job(command)
+        return "run a command" if spoken else f"run the command {_quoted(command, 12)}"
     if action.action_type is ActionType.NOTIFY:
         return "tell you"
+    if action.action_type is ActionType.API_REQUEST:
+        host = host_of(str(getattr(params, "url", "") or action.target or ""))
+        method = str(getattr(params, "method", "") or "GET").upper()
+        kind = "a request" if method == "GET" else f"a {method} request"
+        return f"send {kind} to {host}" if host else f"send {kind}"
     path = str(getattr(params, "path", "") or "")
     what = name_of(path) if path else name_of(str(action.target or ""))
     if action.action_type is ActionType.FILE_WRITE and getattr(params, "append", False):
@@ -1099,7 +1120,7 @@ def hidden_commands(steps: Sequence[Any]) -> list[str]:
     return found
 
 
-def steps_job(steps: Sequence[Any]) -> str:
+def steps_job(steps: Sequence[Any], *, spoken: bool = False) -> str:
     """What a trigger's fixed steps do, in a few words; "" when it has none. A read of a file followed by a write of
     it around the earlier text is an append (the planner's form of one): said as "add "<text>" to <file>"."""
     records = [_record_of(record) for record in steps or []]
@@ -1121,7 +1142,7 @@ def steps_job(steps: Sequence[Any]) -> str:
             jobs.append(f"add {_quoted(added)} to {name_of(path)}" if added else f"write {name_of(path)}")
             index += 2
             continue
-        jobs.append(_step_job(record))
+        jobs.append(_step_job(record, spoken=spoken))
         index += 1
     if not jobs:
         return ""
@@ -1982,7 +2003,24 @@ def _effect_trigger_create(card: Card) -> str:
         return f"{job[:1].upper() + job[1:]} {every}, without asking you each time."
     if getattr(card.p, "notify_only", False) or (job == "tell you" and not steps):
         return f"Tell you {_when_watched(watched, when)}."
-    return f"Watch {watched} and {job} {when}, without asking you each time."
+    # When the condition already names what is watched ("when ready.flag appears"), it leads the sentence.
+    lead = f"{when[:1].upper()}{when[1:]}," if watched in when else f"Watch {watched} and"
+    shown = f"{lead} {job}{',' if watched in when else f' {when},'} without asking you each time."
+    # Said aloud: never a command or a path (they are on the screen), and short enough to be said whole in the
+    # approval sentence (pilot.conversation.handover.approval_sentence) after its lead and before its tail.
+    said_job = (steps_job(steps, spoken=True) if steps else "") or job
+    who = f"{when}," if watched in when else f"{_when_watched(watched, when)},"
+    candidates = [
+        f"Set a trigger: {who} {said_job}, without asking you each time.",
+        f"Set a trigger: {who} run its {plural(len(steps), 'step')}, without asking you each time." if steps else "",
+        "Set a trigger that runs its steps without asking you each time.",
+    ]
+    spoken = next(line for line in candidates if line and len(for_ear(line, limit=10_000)) <= _TRIGGER_SPOKEN_ROOM)
+    return Said(shown=shown, spoken=spoken)
+
+
+# The room a trigger's spoken sentence has inside the approval sentence of a card with several steps.
+_TRIGGER_SPOKEN_ROOM = 90
 
 
 def _effect_trigger_delete(card: Card) -> str:

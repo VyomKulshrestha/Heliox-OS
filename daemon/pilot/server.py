@@ -914,10 +914,16 @@ def _approval_effect_of_type(action: Any) -> str:
     if getattr(getattr(action, "action_type", None), "value", None) in _LOCAL_ADDRESS_STEPS:
         return _local_address_line(action)
     if getattr(action, "action_type", None) == ActionType.TRIGGER_CREATE and getattr(params, "steps", None):
-        from pilot.result_sentences import hidden_commands, steps_job
+        from pilot.result_sentences import effect_said, hidden_commands, steps_job
 
         steps = [step.model_dump(mode="json") for step in params.steps]
-        line = f"Each time this trigger fires, I'll {steps_job(steps)} without asking you again."
+        # The row's sentence (``says``) already states what each fire does; the job is said here only when the row
+        # has no sentence. What follows is what the sentence does not say.
+        line = (
+            ""
+            if effect_said(action) is not None
+            else f"Each time this trigger fires, I'll {steps_job(steps)} without asking you again."
+        )
         # A command said in other words is also shown as it will run, so the person approves the command itself.
         commands = hidden_commands(steps)
         if commands:
@@ -930,7 +936,7 @@ def _approval_effect_of_type(action: Any) -> str:
             every_time = _always_asks_line(step)
             if every_time:
                 line += f" Each fire: {every_time}"
-        return line
+        return line.strip()
     return ""
 
 

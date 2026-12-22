@@ -416,6 +416,10 @@ def test_a_trigger_whose_step_needs_approval_gets_the_card_with_the_fires_line(s
         parameters=TriggerParams(name="watch", trigger_type="file_modified", steps=[step]),
     )
     assert create.requires_confirmation is True
-    assert _approval_effect(create).startswith("Each time this trigger fires, I'll ")
+    from pilot.result_sentences import effect_said
+
+    said = effect_said(create)  # the row's sentence says what each fire does; the "Does" line does not repeat it
+    assert said is not None and said.shown.endswith("without asking you each time.")
+    assert "Each time this trigger fires" not in _approval_effect(create)
     plain = create.model_copy(update={"parameters": TriggerParams(name="watch", steps=[_append_action(Path("a.log"))])})
     assert plain.requires_confirmation is False  # an append alone needs no card, as the second run showed
