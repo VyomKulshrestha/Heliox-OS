@@ -758,6 +758,7 @@ class AutonomousExecutor:
                     if step.status == "running":
                         step.status = JobStatus.INTERRUPTED.value
                 await self._persist(job)
+                self._close_job_sessions(job)
                 self._active_tasks.pop(job.job_id, None)
                 return
             job.status = JobStatus.CANCELLED
@@ -774,6 +775,7 @@ class AutonomousExecutor:
             await self._announce_completion(job)
 
         # Cleanup
+        self._close_job_sessions(job)
         self._active_tasks.pop(job.job_id, None)
         if self._memory is not None:
             try:
@@ -783,6 +785,16 @@ class AutonomousExecutor:
                 )
             except Exception:
                 logger.warning("Could not clear autonomous working memory", exc_info=True)
+
+    @staticmethod
+    def _close_job_sessions(job: AutonomousJob) -> None:
+        """The terminal sessions a job's steps opened (keyed by the job's task) end with the job, whatever its origin."""
+        try:
+            from pilot.system.pty_session import PtySessionManager
+
+            PtySessionManager.close_task(job.job_id)
+        except Exception:
+            logger.warning("Could not close the terminal sessions of job %s", job.job_id, exc_info=True)
 
     async def _announce_completion(self, job: AutonomousJob) -> None:
         """Speaks the job's completion status directly on the daemon's own

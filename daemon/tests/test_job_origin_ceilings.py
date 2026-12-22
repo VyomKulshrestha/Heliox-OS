@@ -584,3 +584,94 @@ def test_a_scope_override_cannot_widen_a_strict_job():
     wide = TaskScopeOverride(max_tier={"shell": 4, "system_control": 4}, deny_action_types=[], allow_root=True)
     _source, scope = job_ceiling(config, JobOrigin.STRICT, override=wide)
     assert set(DESKTOP_INPUT) <= set(scope.deny_action_types) and scope.allow_root is False
+
+
+# ── Where a job ends: its terminal sessions, administrator rights, its variables ──
+
+
+class _Session:
+    def __init__(self) -> None:
+        self.closed = False
+
+    def close(self) -> None:
+        self.closed = True
+
+    def is_alive(self) -> bool:
+        return not self.closed
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("origin", "maker"), [(JobOrigin.TYPED, ""), (JobOrigin.MAKER, ""), (JobOrigin.STRICT, "")])
+async def test_a_jobs_terminal_sessions_close_when_it_ends_whatever_its_origin(monkeypatch, origin, maker):
+    from pilot.system.pty_session import PtySessionManager
+
+    monkeypatch.setattr(PtySessionManager, "_sessions", {})
+    monkeypatch.setattr(PtySessionManager, "_last_used", {})
+    executor = GatewayExecutor(_gateway())
+    autonomous = _autonomous(executor, [_plan(_action(ActionType.NOTIFY, "done"))])
+    autonomous._decomposer = _simple_decomposer()
+    job = await autonomous.submit("say done", origin=origin.value, maker_source=maker)
+    mine, other = _Session(), _Session()
+    PtySessionManager._sessions[(job.job_id, "interactive", "build")] = mine
+    PtySessionManager._sessions[("another-task", "interactive", "build2")] = other
+    await autonomous._active_tasks[job.job_id]
+    assert mine.closed and not other.closed
+    assert [key[0] for key in PtySessionManager._sessions] == ["another-task"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("origin", "maker", "runs"),
+    [
+        (JobOrigin.TYPED, "", True),
+        (JobOrigin.SPOKEN, "", False),
+        (JobOrigin.PHONE, "", False),
+        (JobOrigin.MAKER, "", False),
+        (JobOrigin.STRICT, "", False),
+    ],
+)
+async def test_an_elevated_step_runs_only_in_a_typed_job_and_only_after_its_card(monkeypatch, origin, maker, runs):
+    from pilot.actions import ShellCommandParams
+    from pilot.security import run_rules
+
+    monkeypatch.setattr(run_rules, "elevation_platform", lambda: "linux")  # the one system with an elevation route
+    executor = GatewayExecutor(_gateway())
+    step = Action(
+        action_type=ActionType.SHELL_COMMAND,
+        target="apt-get update",
+        parameters=ShellCommandParams(command="apt-get update", elevated=True),
+    )
+    autonomous = _autonomous(executor, [_plan(step)])
+    cards = AsyncMock(return_value=True)
+    autonomous.set_approval_handler(cards)
+    job = _job(origin, maker)
+    await autonomous._execute_goal_loop(job, JobStep(index=0, title="E", description="", status="running"), job.goal)
+    assert ("apt-get update" in executor.ran) is runs
+    assert cards.await_count == (1 if runs else 0)  # a refused job is refused before any card
+    if not runs:
+        assert job.refusal
+
+
+@pytest.mark.asyncio
+async def test_a_variable_a_job_sets_stays_with_that_job(monkeypatch):
+    from pilot.intelligence.experience import experience_scope
+    from pilot.security import child_env
+
+    monkeypatch.setattr(child_env, "_OVERLAYS", {})
+    first, second = _job(JobOrigin.TYPED, ""), _job(JobOrigin.TYPED, "")
+    first.session_id = second.session_id = "default"  # two jobs of one conversation
+    with experience_scope(session_id="default", task_id=first.job_id):
+        token = RUNNING_JOB.set(first)
+        try:
+            child_env.overlay_set("HELIOX_TEST_JOB_VALUE", "first")
+            assert child_env.overlay_get("HELIOX_TEST_JOB_VALUE") == "first"
+        finally:
+            RUNNING_JOB.reset(token)
+    with experience_scope(session_id="default", task_id=second.job_id):
+        token = RUNNING_JOB.set(second)
+        try:
+            assert child_env.overlay_get("HELIOX_TEST_JOB_VALUE") is None
+        finally:
+            RUNNING_JOB.reset(token)
+    with experience_scope(session_id="default", task_id="typed-request"):
+        assert child_env.overlay_get("HELIOX_TEST_JOB_VALUE") is None  # nor the conversation's own requests

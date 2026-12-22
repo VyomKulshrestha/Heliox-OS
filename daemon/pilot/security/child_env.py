@@ -79,13 +79,18 @@ def current_task() -> str:
 def overlay_key() -> str:
     """Whose variables a step sets and reads: the source of the request or job, and its session (a typed or spoken
     conversation keeps them for that conversation, as env_set has always promised "for this session"), else its task.
-    A background job's variables never reach a person's session, nor the other way round."""
+    A step of an autonomous job keeps them with that job: another job of the same session never gets them. A
+    background job's variables never reach a person's session, nor the other way round."""
     session = ""
     source = ""
+    autonomous = sys.modules.get("pilot.agents.autonomous")  # not loaded: no job is running
+    job = autonomous.RUNNING_JOB.get() if autonomous is not None else None
+    if job is not None:
+        session = f"job:{job.job_id}"
     try:
         from pilot.intelligence.experience import get_experience_context
 
-        session = get_experience_context().session_id
+        session = session or get_experience_context().session_id
     except Exception:
         pass
     try:
