@@ -8,6 +8,7 @@ Temporary folders stand in for the real places (``use_places``); nothing here to
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -197,14 +198,29 @@ def test_a_short_name_reaches_the_same_place(windows_home) -> None:
     assert found is not None
 
 
-def test_a_symbolic_link_into_a_start_up_place_is_followed(windows_home, tmp_path: Path) -> None:
-    _home, startup, _env = windows_home
+def test_a_symbolic_link_into_a_start_up_place_is_followed(tmp_path: Path) -> None:
+    # Links are followed only on the system the places are for (``canonical``), so the places here are this system's
+    # own, as they are for the running daemon: a Windows-shaped profile on a Linux or macOS runner would never meet
+    # its links.
+    home = tmp_path / "home"
+    env = {"PATH": ""}
+    if ON_WINDOWS:
+        appdata = home / "AppData" / "Roaming"
+        startup = appdata / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup"
+        env.update(APPDATA=str(appdata), LOCALAPPDATA=str(home / "AppData" / "Local"))
+    elif sys.platform == "darwin":
+        startup = home / "Library" / "LaunchAgents"
+    else:
+        startup = home / ".config" / "autostart"
+    startup.mkdir(parents=True)
+    use_places(places_for(sys.platform, str(home), env), windows=ON_WINDOWS, home=str(home), env=env)
     link = tmp_path / "pictures"
     try:
         os.symlink(startup, link, target_is_directory=True)
     except (OSError, NotImplementedError):
         pytest.skip("this account may not make symbolic links")
-    assert autorun_places.autorun_finding(str(link / "a.txt")) is not None
+    found = autorun_places.autorun_finding(str(link / "a.txt"))
+    assert found is not None and found.what == autorun_places.STARTS_AT_SIGN_IN
 
 
 def test_canonical_drops_streams_and_trailing_dots_only_on_windows() -> None:
