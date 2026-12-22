@@ -61,5 +61,19 @@ for (const motion of ["normal", "reduce"] as const) {
       await expect(undo.locator(".undo-segment")).toHaveCount(1);
       await expect(undo).toHaveScreenshot(`undo-counts-dark${suffix}.png`);
     });
+
+    test("the Brain section says what comes with the hardware", async ({ page }) => {
+      await clickTab(page, "Settings");
+      await freezeAnimations(page);
+      const brain = page.getByTestId("brain-section");
+      await brain.waitFor({ state: "attached", timeout: 15_000 }); // a late panel (LazyPanel)
+      await brain.scrollIntoViewIfNeeded();
+      await expect(brain.getByText("Comes with the hardware")).toBeVisible();
+      await expect(brain.getByText("Illustration, not a reading")).toBeVisible();
+      await expect(brain.locator("tbody tr")).toHaveCount(6);
+      await expect(brain.locator(".neural-panel")).toHaveCount(0);
+      // Still, whatever the motion setting: the traces are paused under freezeAnimations and with reduced motion.
+      await expect(brain).toHaveScreenshot(`settings-brain-dark${suffix}.png`);
+    });
   });
 }

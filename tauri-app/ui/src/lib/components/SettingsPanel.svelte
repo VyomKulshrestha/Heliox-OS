@@ -2439,7 +2439,7 @@
   </section>
 
   <section class="settings-group feature-panel-section">
-    <LazyPanel load={() => import("./NeuralControlPanel.svelte")} />
+    <LazyPanel load={() => import("./BrainSection.svelte")} />
   </section>
 
   <section class="settings-group feature-panel-section">

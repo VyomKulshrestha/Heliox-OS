@@ -71,6 +71,13 @@ test.describe("Settings rows", () => {
         without.map((row) => `${row.words} (display ${row.display}, ${row.padded ? "padded" : "no padding"})`),
         "rows in Settings without the row layout",
       ).toEqual([]);
+
+      // The Brain section keeps today's research panel closed: none of it is on the page until it is opened.
+      const brain = page.getByTestId("brain-section");
+      await expect(brain.locator(".neural-panel")).toHaveCount(0);
+      await brain.getByRole("button", { name: "Show" }).click();
+      await expect(brain.locator(".neural-panel")).toBeVisible();
+      await expect(page.locator(".settings-panel .lazy-failed")).toHaveCount(0);
     });
   }
 });
