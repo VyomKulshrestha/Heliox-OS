@@ -8,7 +8,11 @@
    * case, without a trailing ".exe". Two names with the same key are the same entry.
    */
   export function appKey(name: string): string {
-    return name.trim().toLowerCase().replace(/\.exe$/, "").trim();
+    return name
+      .trim()
+      .toLowerCase()
+      .replace(/\.exe$/, "")
+      .trim();
   }
 
   /** Why `name` cannot be added to `list`, or "" when it can. */
@@ -93,7 +97,10 @@
   }
 
   function remove(app: string) {
-    void saveList(apps.filter((item) => item !== app), `Removed ${app}.`);
+    void saveList(
+      apps.filter((item) => item !== app),
+      `Removed ${app}.`,
+    );
   }
 </script>
 
