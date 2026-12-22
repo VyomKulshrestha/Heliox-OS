@@ -734,7 +734,8 @@ async def test_process_env_package_and_schedule_lists_say_their_cuts(monkeypatch
     )
     assert (await processes.process_list()).notice == "Only the first 100 of 130 processes are shown."
 
-    monkeypatch.setattr(environment, "os", SimpleNamespace(environ={f"HX_{i:03}": "v" for i in range(120)}))
+    # What a command of this session would see (environment._visible, pilot.security.child_env).
+    monkeypatch.setattr(environment, "_visible", lambda: {f"HX_{i:03}": "v" for i in range(120)})
     assert (await environment.env_list("HX_")).notice == "Only the first 100 of 120 variables are shown."
 
     monkeypatch.setattr(package_mgr, "CURRENT_PLATFORM", Platform.MACOS)

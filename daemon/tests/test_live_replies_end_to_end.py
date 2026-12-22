@@ -27,6 +27,7 @@ def make_server(tmp_path, config=None, text=TEXTS["weekday"]):
     server = PilotServer(config)
     server._broadcast_notification = AsyncMock()
     server._speak_companion_text = AsyncMock()
+    server._prewarm_voice = MagicMock()  # a reply warms the local voice; under tests it stays unloaded
     shown = {"text": text}
 
     async def observe():
