@@ -1,5 +1,6 @@
 version: 2
 updates:
+
   - package-ecosystem: "pip"
     directory: "/daemon"
     schedule:
@@ -17,6 +18,11 @@ updates:
     labels:
       - "dependencies"
       - "dependabot"
+    groups:
+      minor-and-patch:
+        update-types:
+          - "minor"
+          - "patch"
 
   - package-ecosystem: "cargo"
     directory: "/tauri-app/src-tauri"
@@ -26,6 +32,11 @@ updates:
     labels:
       - "dependencies"
       - "dependabot"
+    groups:
+      minor-and-patch:
+        update-types:
+          - "minor"
+          - "patch"
 
   - package-ecosystem: "github-actions"
     directory: "/"
@@ -35,3 +46,7 @@ updates:
     labels:
       - "dependencies"
       - "dependabot"
+    groups:
+      actions:
+        patterns:
+          - "*"
