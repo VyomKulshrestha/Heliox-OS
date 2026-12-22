@@ -35,6 +35,8 @@ class InteractionSnapshot:
     started_at: float = 0.0
     updated_at: float = field(default_factory=time.time)
     sequence: int = 0
+    # While an approval card is open: what Heliox says aloud about it (the step the card asks about, in words).
+    approval_line: str = ""
 
     @property
     def active(self) -> bool:
@@ -47,7 +49,9 @@ class InteractionSnapshot:
 
     def to_dict(self) -> dict[str, Any]:
         now = time.time()
+        approval = {"approval_line": self.approval_line} if self.approval_line else {}
         return {
+            **approval,
             "interaction_id": self.interaction_id,
             "source": self.source,
             "phase": self.phase.value,
@@ -111,13 +115,16 @@ class InteractionRuntime:
         *,
         message: str = "",
         interaction_id: str = "",
+        approval_line: str = "",
     ) -> dict[str, Any]:
+        """``approval_line``: with AWAITING_APPROVAL, what is said aloud about the card; any other phase clears it."""
         resolved = InteractionPhase(phase)
         async with self._lock:
             if interaction_id and interaction_id != self._snapshot.interaction_id:
                 return self._snapshot.to_dict()
             self._snapshot.phase = resolved
             self._snapshot.message = message.strip() or resolved.value.replace("_", " ").capitalize()
+            self._snapshot.approval_line = approval_line if resolved is InteractionPhase.AWAITING_APPROVAL else ""
             self._snapshot.updated_at = time.time()
             self._snapshot.sequence += 1
             payload = self._snapshot.to_dict()

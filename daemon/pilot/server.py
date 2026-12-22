@@ -20,7 +20,7 @@ import time
 import uuid
 import zipfile
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import asdict as _dc_asdict
 from dataclasses import dataclass, field
 from dataclasses import replace as _dc_replace
@@ -996,6 +996,47 @@ def _effect_field(action: Any) -> dict[str, str]:
     """``{"effect": ...}`` for a card's step: what it does on this computer (``_approval_effect``), or nothing."""
     effect = _approval_effect(action)
     return {"effect": effect} if effect else {}
+
+
+def _card_said(action: Any, facts: Any = None) -> Any:
+    """What a card's step will do, shown and spoken (pilot.result_sentences.effect_said), or None."""
+    from pilot.result_sentences import effect_said
+
+    try:
+        return effect_said(action, facts)
+    except Exception:  # noqa: BLE001 - the row keeps the action type and its target
+        logger.warning("Could not word the card step %s", getattr(action, "action_type", "?"), exc_info=True)
+        return None
+
+
+def _says_field(said: Any) -> dict[str, str]:
+    """``{"says": ...}`` for a card's step: the row's main line, what the step will do in plain words."""
+    return {"says": said.shown} if said is not None else {}
+
+
+def card_indices(plan: Any, force_all_actions: bool = False) -> list[int]:
+    """The plan steps an approval card shows: every step when a reviewer paused the plan, else those that ask."""
+    if force_all_actions:
+        return list(range(len(plan.actions)))
+    return [i for i, a in enumerate(plan.actions) if a.requires_confirmation or a.asks_every_time]
+
+
+async def card_facts(actions: Sequence[Any], only: Sequence[int] | None = None) -> list[Any]:
+    """What pilot.effect_facts measured about each step's target, in order (``only``: the steps the card shows; the
+    others are not measured). One metadata lookup per file step at once; a folder's walk off the event loop, within
+    the card's budget. Never raises."""
+    from pilot.effect_facts import NOTHING, look_up, walk_folders
+
+    shown = set(range(len(actions))) if only is None else set(only)
+    steps = [action if index in shown else None for index, action in enumerate(actions)]
+    try:
+        facts, folders = look_up(steps)
+        if not folders:
+            return facts
+        return await asyncio.to_thread(walk_folders, facts, folders)
+    except Exception:  # noqa: BLE001 - the card is shown without numbers
+        logger.warning("Could not measure the card's steps", exc_info=True)
+        return [NOTHING] * len(steps)
 
 
 def _declared_check_line(action: Any) -> dict[str, str]:
@@ -5417,10 +5458,18 @@ class PilotServer:
                 continue
             partially_approved = False
             if needs_confirm:
+                card_force = bool(
+                    world_model_interrupt or gnomon_interrupt or mcp_requires_visible_approval or review_unanswered
+                )
+                # Measured once for the card's sentences, before the card: the spoken request's approval line says
+                # the same first step the card shows.
+                card_steps = card_indices(plan, card_force)
+                card_measured = await card_facts(plan.actions, card_steps)
                 await self._interaction_runtime.transition(
                     InteractionPhase.AWAITING_APPROVAL,
                     message="Waiting for your approval",
                     interaction_id=self._active_interaction_id,
+                    approval_line=self._approval_line(plan, card_steps, card_measured),
                 )
                 if self._durable_tasks is not None and self._active_task_id:
                     await self._durable_tasks.transition(
@@ -5475,13 +5524,9 @@ class PilotServer:
                         ws,
                         reason=world_model_reason,
                         risk_assessment=risk_assessment.to_dict() if show_world_model_block else None,
-                        force_all_actions=(
-                            world_model_interrupt
-                            or gnomon_interrupt
-                            or mcp_requires_visible_approval
-                            or review_unanswered
-                        ),
+                        force_all_actions=card_force,
                         request=request_text,
+                        facts=card_measured,
                     )
                     if card_review is not None and confirmed:
                         # Its own time limit bounds this wait; usually it answered while the card was open.
@@ -7509,6 +7554,21 @@ class PilotServer:
     def _action_signature(action: Any) -> str:
         return json.dumps(action.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
 
+    @staticmethod
+    def _approval_line(plan: Any, indices: Sequence[int], facts: Sequence[Any]) -> str:
+        """What is said aloud when this card opens for a spoken request (pilot.conversation.handover)."""
+        from pilot.conversation.handover import approval_sentence
+
+        spoken = []
+        for index in indices:
+            said = _card_said(plan.actions[index], facts[index] if index < len(facts) else None)
+            spoken.append(said.spoken if said is not None else "")
+        try:
+            return approval_sentence(spoken)
+        except Exception:  # noqa: BLE001 - the plain approval sentence is said instead
+            logger.warning("Could not word the approval sentence", exc_info=True)
+            return ""
+
     async def _wait_for_confirmation(
         self,
         plan_id: str,
@@ -7520,6 +7580,7 @@ class PilotServer:
         force_all_actions: bool = False,
         shown: list[dict[str, Any]] | None = None,
         request: str = "",
+        facts: list[Any] | None = None,
     ) -> tuple[bool, set[int], set[int]]:
         """Send a confirmation request and block until the user responds or timeout.
 
@@ -7527,6 +7588,8 @@ class PilotServer:
             plan_id: Unique identifier for the plan requiring confirmation.
             plan: The plan object containing actions to be confirmed.
             ws: The WebSocket connection for sending/receiving messages.
+            facts: What pilot.effect_facts measured about each of ``plan.actions`` (``card_facts``); measured here
+                when not given.
 
         Returns:
             A (confirmed, approved_indices, required_indices) tuple.
@@ -7544,16 +7607,14 @@ class PilotServer:
             # say yes to hearing it back: no dialog opens, and nothing here can approve it.
             return False, set(), set(range(len(plan.actions)))
 
+        confirm_indices = card_indices(plan, force_all_actions)
+        if shown is None and facts is None:
+            facts = await card_facts(plan.actions, confirm_indices)
+
         pending = PendingConfirmation(
             plan_id=plan_id, event=asyncio.Event(), announces_close=True, waiter_task=asyncio.current_task()
         )
         self._pending_confirms[plan_id] = pending
-
-        confirm_indices = (
-            list(range(len(plan.actions)))
-            if force_all_actions
-            else [i for i, a in enumerate(plan.actions) if a.requires_confirmation or a.asks_every_time]
-        )
         pending.required_indices = frozenset(confirm_indices)
 
         def _dump_confirm_action(idx: int, a: Any) -> dict[str, Any]:
@@ -7566,15 +7627,18 @@ class PilotServer:
             payload["irreversible"] = a.is_irreversible
             payload["undo"] = self._undo_badge(a)
             payload["index"] = idx
+            # The row's main line: what the step will do, in plain words, from what was measured just now.
+            payload.update(_says_field(_card_said(a, facts[idx] if facts and idx < len(facts) else None)))
             effect = _approval_effect(a)
             if effect:
                 payload["effect"] = effect  # what the step does on this computer, shown in the dialog
             payload.update(_declared_check_line(a))
             return payload
 
+        card_rows = [_dump_confirm_action(i, plan.actions[i]) for i in confirm_indices]
         approval_request = {
             "action_indices": confirm_indices,
-            "actions": [_dump_confirm_action(i, plan.actions[i]) for i in confirm_indices],
+            "actions": card_rows,
             "reason": reason,
             "risk_assessment": risk_assessment,
         }
@@ -7619,7 +7683,7 @@ class PilotServer:
                 {
                     "task_id": get_experience_context().task_id,
                     "plan_id": plan_id,
-                    "actions": [_dump_confirm_action(i, plan.actions[i]) for i in confirm_indices],
+                    "actions": copy.deepcopy(card_rows),
                     "reason": reason,
                     "risk_assessment": risk_assessment,
                     **({"request": request_line} if request_line else {}),
@@ -13513,10 +13577,17 @@ class PilotServer:
             if escalated and review.summary()
             else "An autonomous task reached an action that requires explicit approval."
         )
+        shown_steps = sorted(required)
+        measured = await card_facts(plan.actions, shown_steps)
+        said = {index: _card_said(plan.actions[index], measured[index]) for index in shown_steps}
         if not self._clients:
             # Nobody is at the keyboard: the card waits for the person (nothing is approved by its timeout), and the
-            # person is told once, as a waiting trigger fire is; a window that connects meanwhile shows it.
-            await self._job_waits_told_once(job)
+            # person is told once, as a waiting trigger fire is, with the card's first step in words; a window that
+            # connects meanwhile shows it.
+            first = said[shown_steps[0]]
+            await self._job_waits_told_once(
+                job, step=first.spoken if first is not None else "", more=len(shown_steps) - 1
+            )
 
         pending = PendingConfirmation(
             plan_id=plan_id, event=asyncio.Event(), plan=plan, announces_close=True, waiter_task=asyncio.current_task()
@@ -13541,10 +13612,11 @@ class PilotServer:
                             "index": index,
                             "irreversible": plan.actions[index].is_irreversible,
                             "undo": self._undo_badge(plan.actions[index]),
+                            **_says_field(said[index]),
                             **_declared_check_line(plan.actions[index]),
                             **_effect_field(plan.actions[index]),
                         }
-                        for index in sorted(required)
+                        for index in shown_steps
                     ],
                     "reason": reason,
                     "risk_assessment": getattr(review, "risk_assessment", None) if escalated else None,
@@ -13570,16 +13642,17 @@ class PilotServer:
         self.__dict__.setdefault("_waiting_job_cards", {})[plan_id] = payload
         await self._broadcast_notification("confirm_required", payload)
 
-    async def _job_waits_told_once(self, job: Any) -> None:
-        """Tell the person, once per job, that it waits for their approval (the watcher notice). It is shown, and said
-        aloud only while the person's voice is on: with the voice off nothing is spoken and no voice is started."""
+    async def _job_waits_told_once(self, job: Any, *, step: str = "", more: int = 0) -> None:
+        """Tell the person, once per job, that it waits for their approval (the watcher notice), with the card's first
+        step in words (``step``, its spoken sentence) and how many more it holds. It is shown, and said aloud only
+        while the person's voice is on: with the voice off nothing is spoken and no voice is started."""
         told: set[str] = self.__dict__.setdefault("_jobs_told_waiting", set())
         if job.job_id in told:
             return
         told.add(job.job_id)
         from pilot.result_sentences import job_waits_sentence
 
-        sentence = job_waits_sentence(getattr(job, "goal", ""))
+        sentence = job_waits_sentence(getattr(job, "goal", ""), step=step, more=more)
         self._note_work_said(sentence)
         event = {"id": f"job-waits:{job.job_id}", "text": sentence, "kind": "job"}
         if self._voice_in_use():

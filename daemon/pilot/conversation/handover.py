@@ -16,7 +16,7 @@ from __future__ import annotations
 import asyncio
 import re
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
@@ -183,7 +183,39 @@ def progress_sentence(phase: str, message: str) -> str:
 # After the approval sentence, the phases that mean something changed: the approved plan runs.
 # ("correcting" is not one: a change during an approval already has its own line, handover.CHANGING.)
 MOVED_ON_AFTER_APPROVAL = frozenset({"acting", "verifying"})
-APPROVAL_SENTENCE = "This one needs your approval. It's on the screen; press Approve if you want it to go ahead."
+APPROVAL_TAIL = "It's on the screen; press Approve if you want it to go ahead."
+APPROVAL_SENTENCE = f"This one needs your approval. {APPROVAL_TAIL}"
+
+
+def approval_sentence(steps: Sequence[str]) -> str:
+    """What is said when an approval card opens for a spoken request: the card's first step in its own words (each
+    step's spoken sentence, pilot.result_sentences.effect_said), and how many steps the card holds. The plain
+    sentence when no step has one. Within the spoken limit: the step's words are cut at a sentence or a word."""
+    from pilot.reply_rules import SPOKEN_LIMIT, for_ear
+
+    said = [str(step or "").strip() for step in steps]
+    if not said or not said[0]:
+        return APPROVAL_SENTENCE
+    if len(said) == 1:
+        lead = "This one needs your approval."
+        first = said[0]
+    else:
+        lead = f"{len(said)} steps need your approval. The first will"
+        first = said[0][:1].lower() + said[0][1:]
+    room = SPOKEN_LIMIT - len(lead) - len(APPROVAL_TAIL) - 2
+    step = for_ear(first, limit=room)
+    if not step:
+        return APPROVAL_SENTENCE
+    if len(said) > 1:
+        step = step[:1].lower() + step[1:]  # for_ear starts a sentence with a capital; here it goes on one
+    return f"{lead} {step} {APPROVAL_TAIL}"
+
+
+def is_approval_sentence(text: str) -> bool:
+    """Whether a line said was the approval sentence, with or without the card's step in it."""
+    return str(text or "").endswith(APPROVAL_TAIL)
+
+
 # The person changed a request while its dialog was open: that dialog was closed (never approved), and then a new one.
 CHANGING = "Okay, I've closed that one and I'm changing it."
 APPROVAL_CHANGED = "The changed one is on the screen; press Approve if you want it."
@@ -270,7 +302,7 @@ async def _keep_company(
     last_state = ("", "")
     # The first half's approval sentence stands for the joined request: the person was just told to look at the
     # dialog, and the joined plan's dialog takes its place.
-    approval_said = carried is not None and carried[0] == APPROVAL_SENTENCE
+    approval_said = carried is not None and is_approval_sentence(carried[0])
     concern_said = concern is None
     while True:
         await asyncio.sleep(poll)
@@ -293,9 +325,11 @@ async def _keep_company(
             continue  # the reason comes before the approval sentence, if it comes soon
         if phase == "awaiting_approval" and not approval_said:
             approval_said = True
-            outcome = await speak(APPROVAL_SENTENCE, "approval_risk", f"conv-approval:{started}")
+            # The card's own step, in words, when the daemon put it in the state (PilotServer: approval_line).
+            line = str(state.get("approval_line") or "") or APPROVAL_SENTENCE
+            outcome = await speak(line, "approval_risk", f"conv-approval:{started}")
             if outcome in ("spoken", "interrupted"):
-                on_said(APPROVAL_SENTENCE)
+                on_said(line)
             said_at = clock()
             continue
         if now - started < progress_after or (lines and now - said_at < spacing) or phase == "awaiting_approval":

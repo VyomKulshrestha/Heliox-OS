@@ -529,7 +529,7 @@ async def test_a_card_nobody_can_see_is_said_once_and_shown_to_a_window_that_con
     for _ in range(5):
         await asyncio.sleep(0)
     said = [c.args[1]["text"] for c in server._broadcast_notification.await_args_list if c.args[0] == "watch_fired"]
-    assert said == ['"rename the photos" is waiting for your approval. Open Heliox to answer it.']
+    assert said == ['"rename the photos" is waiting for your approval to run a command. Open Heliox to answer it.']
     server._speak_companion_text.assert_not_awaited()  # the voice is off: shown, not spoken
 
     server._broadcast_notification.reset_mock()
@@ -570,7 +570,7 @@ async def test_a_card_nobody_can_see_is_spoken_only_while_the_voice_is_on():
     for _ in range(5):
         await asyncio.sleep(0)
     spoken = [c.args[0] for c in server._speak_companion_text.await_args_list]
-    assert spoken == ['"rename the photos" is waiting for your approval. Open Heliox to answer it.']
+    assert spoken == ['"rename the photos" is waiting for your approval to run a command. Open Heliox to answer it.']
     await server._handle_confirm({"plan_id": "card-3", "confirmed": False}, SimpleNamespace())
     assert await waiting is False
 

@@ -1673,6 +1673,704 @@ def _indexed_count(step: Step) -> str:
     return f", {found.group(1)} {found.group(0).split()[-1]}" if found else ""
 
 
+# ── what a step will do: the approval card ───────────────────────────
+# The forms above say what a finished step did; these say what a step on an approval card will do, in the same words
+# ("Delete the folder drafts in launch (14 files, 2.3 GB)." before, "Deleted the folder drafts in launch." after).
+# Built from the step's own parameters and from what pilot.effect_facts measured just before the card, never from a
+# model. A number is stated only when it was measured. A step whose effect cannot be known from its parameters (a
+# command, a script, code, a tool) says so. EFFECT_FALLBACKS names the action types whose card row stays as the
+# action type and its target, each with why; tests/test_effect_sentences.py fails for a type in neither table.
+
+
+class Card:
+    """One step on an approval card, with what was measured about its target (pilot.effect_facts.Facts)."""
+
+    def __init__(self, action: Any, facts: Any = None) -> None:
+        from pilot.effect_facts import NOTHING
+
+        self.action = action
+        self.type = action.action_type
+        self.p = action.parameters
+        self.facts = facts if facts is not None else NOTHING
+
+    def param(self, *names: str) -> str:
+        for name in names:
+            value = getattr(self.p, name, None)
+            if isinstance(value, str) and value.strip():
+                return " ".join(value.split())
+        return ""
+
+    @property
+    def target(self) -> str:
+        return str(self.action.target or "").strip()
+
+
+UNKNOWN_EFFECT = "I can't tell in advance what it changes."
+_SIZE_UNITS = (("KB", "kilobytes"), ("MB", "megabytes"), ("GB", "gigabytes"), ("TB", "terabytes"))
+
+
+def _size(size: int) -> str:
+    """A measured size as the card shows it: "225 bytes", "267 KB", "2.3 GB" (``_ear`` says the units in words)."""
+    value = float(size)
+    if value < 1024:
+        return plural(int(value), "byte")
+    for short, _words in _SIZE_UNITS:
+        value /= 1024
+        if value < 1024 or short == "TB":
+            figure = f"{value:.1f}".rstrip("0").rstrip(".") if value < 10 else f"{round(value):,}"
+            return f"{figure} {short}"
+    return plural(int(size), "byte")  # pragma: no cover
+
+
+def _ear(shown: str) -> str:
+    """The card's sentence as it is said: sizes in words, then the speech rules (pilot.reply_rules.for_ear)."""
+    spoken = shown
+    for short, words in _SIZE_UNITS:
+        spoken = re.sub(rf"(\d) {short}\b", rf"\1 {words}", spoken)
+    return for_ear(spoken)
+
+
+def _place(path: str) -> str:
+    """A file or folder by its name and the folder it is in: "drafts in launch", "Backup on drive C", "drive C"."""
+    name, folder = name_of(path), folder_of(path)
+    if not folder or folder == name:
+        return name or "it"
+    return f"{name} {'on' if folder.startswith('drive ') else 'in'} {folder}"
+
+
+def _is_drive(path: str) -> bool:
+    return bool(re.fullmatch(r"[A-Za-z]:[\\/]*|/", undoubled(str(path or "")).strip()))
+
+
+def _contents(facts: Any) -> str:
+    """What was measured inside a folder ("14 files, 2.3 GB", "many files"), or "" when nothing was."""
+    if facts.many:
+        return "many files"
+    if facts.files is None:
+        return ""
+    if facts.files == 0:
+        return "empty"
+    return f"{plural(facts.files, 'file')}, {_size(facts.size or 0)}"
+
+
+def _measured(facts: Any) -> str:
+    """The parenthesis a file step ends with: the folder's contents or the file's size, "" when nothing was measured."""
+    if facts.is_dir:
+        inside = _contents(facts)
+        return f" ({inside})" if inside and inside != "empty" else ""
+    return f" ({_size(facts.size)})" if facts.size is not None else ""
+
+
+def _effect_delete(card: Card) -> str:
+    path = card.param("path") or card.target
+    facts = card.facts
+    if facts.exists is False:
+        return f"Delete {_place(path)}; it isn't there now, so nothing would change."
+    if facts.is_dir:
+        if facts.files == 0:
+            return f"Delete the empty folder {_place(path)}."
+        inside = _contents(facts)
+        return (
+            f"Delete the folder {_place(path)} ({inside})."
+            if inside
+            else f"Delete the folder {_place(path)} and everything in it."
+        )
+    return f"Delete {_place(path)}{_measured(facts)}."
+
+
+def _effect_move_or_copy(verb: str) -> Callable[[Card], str]:
+    def build(card: Card) -> str:
+        source = card.param("path") or card.target
+        destination = card.param("destination")
+        facts = card.facts
+        if facts.exists is False:
+            return f"{verb} {_place(source)}; it isn't there now, so this step would fail."
+        if _is_drive(source):
+            what = f"everything on {name_of(source)}"
+        else:
+            what = f"the folder {name_of(source)}" if facts.is_dir else name_of(source)
+        measured = _measured(facts)
+        if not destination:
+            return f"{verb} {what}{measured}."
+        same_folder = folder_of(source) and folder_of(source) == folder_of(destination)
+        if verb == "Move" and same_folder and name_of(source) != name_of(destination):
+            return f"Rename {name_of(source)} to {name_of(destination)} in {folder_of(source)}."
+        if name_of(destination) == name_of(source):
+            return f"{verb} {what} into {folder_of(destination) or name_of(destination)}{measured}."
+        return f"{verb} {what} to {_place(destination)}{measured}."
+
+    return build
+
+
+def _effect_write(card: Card) -> str:
+    path = card.param("path") or card.target
+    facts = card.facts
+    if getattr(card.p, "append", False):
+        lines = [line for line in str(getattr(card.p, "content", "") or "").splitlines() if line.strip()]
+        what = "a line" if len(lines) <= 1 else f"{len(lines):,} lines"
+        return f"Add {what} to {_place(path)}{'' if facts.exists is not False else ', a new file'}."
+    if facts.exists is True and not facts.is_dir and facts.size is not None:
+        return f"Replace {_place(path)} (it exists; {_size(facts.size)})."
+    if facts.exists is False:
+        return f"Create {_place(path)}."
+    return f"Write {_place(path)}."
+
+
+_ARCHIVE_TOKEN = re.compile(r"""-\w+|'[^']*'|"[^"]*"|[^\s'"]+""")
+
+
+def _unquoted(token: str) -> str:
+    return token[1:-1] if len(token) >= 2 and token[0] == token[-1] and token[0] in "'\"" else token
+
+
+def _archive(command: str) -> tuple[str, str] | None:
+    """(what is zipped, the archive) for a command that only makes one archive: PowerShell's Compress-Archive with one
+    source and one destination, ``zip -r`` or ``tar -c``. None for anything else, a second command, a variable or a
+    pipe among them."""
+    text = " ".join(str(command or "").split()).rstrip(";").strip()
+    if not text or re.search(r"[|&;$`<>()\n]|@\(", text):
+        return None
+    tokens = [token for token in _ARCHIVE_TOKEN.findall(text)]
+    head = tokens[0].casefold() if tokens else ""
+    if head == "compress-archive":
+        named: dict[str, str] = {}
+        rest = tokens[1:]
+        index = 0
+        while index < len(rest):
+            flag = rest[index].casefold()
+            if flag in {"-force", "-update"}:
+                index += 1
+                continue
+            if flag in {"-path", "-literalpath", "-destinationpath", "-compressionlevel"} and index + 1 < len(rest):
+                named[flag] = _unquoted(rest[index + 1])
+                index += 2
+                continue
+            return None
+        source = named.get("-path") or named.get("-literalpath") or ""
+        destination = named.get("-destinationpath") or ""
+        if not source or not destination or "," in source:
+            return None
+        return source, destination
+    if head == "zip" and len(tokens) == 4 and tokens[1] in {"-r", "-rq", "-qr"}:
+        return _unquoted(tokens[3]), _unquoted(tokens[2])
+    if head == "tar" and len(tokens) == 4 and re.fullmatch(r"-?c[zjJv]*f", tokens[1]):
+        return _unquoted(tokens[3]), _unquoted(tokens[2])
+    return None
+
+
+def _zipped(source: str, destination: str) -> str:
+    inside = re.sub(r"[\\/]\*(?:\.\*)?$", "", undoubled(source))
+    what = f"what's in {name_of(inside)}" if inside != undoubled(source) else name_of(source)
+    return f"Zip {what} into {_place(destination)}."
+
+
+def _command_effect(command: str, *, lead: str = "Run this command", where: str = "") -> Said:
+    """A command: what it makes when it only makes an archive, else the command itself and that its effect is not
+    known. The command is shown, never said."""
+    archive = _archive(command) if not where else None
+    if archive is not None:
+        return _said(_zipped(*archive))
+    there = f" on {where}" if where else ""
+    unknown = UNKNOWN_EFFECT.replace("changes.", "changes there.") if where else UNKNOWN_EFFECT
+    shown = f"{lead}{there}: {words_cut(command, 24).rstrip('.')}. {unknown}"
+    return Said(shown=shown, spoken=f"Run a command{there}. {unknown}")
+
+
+def _effect_shell_command(card: Card) -> Said:
+    command = " ".join([card.param("command"), *[str(arg) for arg in getattr(card.p, "args", None) or []]]).strip()
+    lead = "Run this command as administrator" if getattr(card.p, "elevated", False) else "Run this command"
+    return _command_effect(command or card.target, lead=lead)
+
+
+def _script_effect(script: str, interpreter: str, *, where: str = "", elevated: bool = False) -> Said:
+    lines = [line for line in str(script or "").splitlines() if line.strip() and not line.strip().startswith("#")]
+    shell = {"powershell": "PowerShell", "pwsh": "PowerShell", "bash": "bash", "sh": "shell", "cmd": "cmd"}.get(
+        (interpreter or "").casefold(), ""
+    )
+    admin = " as administrator" if elevated else ""
+    if len(lines) == 1:
+        lead = f"Run this {shell + ' ' if shell else ''}command{admin}"
+        return _command_effect(lines[0], lead=lead, where=where)
+    there = f" on {where}" if where else ""
+    unknown = UNKNOWN_EFFECT.replace("changes.", "changes there.") if where else UNKNOWN_EFFECT
+    named = f"{shell} script" if shell else "script"
+    shown = f"Run a {len(lines):,}-line {named}{there}{admin} (shown below). {unknown}"
+    return Said(shown=shown, spoken=f"Run a {named}{there}. {unknown}")
+
+
+def _effect_code(card: Card) -> Said:
+    language = (card.param("language") or "python").capitalize().replace("Javascript", "JavaScript")
+    language = language.replace("Powershell", "PowerShell")
+    if card.type is ActionType.CODE_GENERATE_AND_RUN and not card.param("code"):
+        task = card.param("task_description")
+        what = f" to {words_cut(task[:1].lower() + task[1:], 12).rstrip('.')}" if task else ""
+        return Said(
+            shown=f"Write {language} code{what} and run it. {UNKNOWN_EFFECT}",
+            spoken=f"Write some {language} code and run it. {UNKNOWN_EFFECT}",
+        )
+    count = len([line for line in str(getattr(card.p, "code", "") or "").splitlines() if line.strip()])
+    return Said(
+        shown=f"Run {plural(count, 'line')} of {language} code (shown below). {UNKNOWN_EFFECT}",
+        spoken=f"Run some {language} code. {UNKNOWN_EFFECT}",
+    )
+
+
+def _people(to: str) -> str:
+    addresses = [part.strip() for part in re.split(r"[,;]", to or "") if part.strip()]
+    if not addresses:
+        return "the recipient"
+    return addresses[0] if len(addresses) == 1 else f"{len(addresses):,} people"
+
+
+def _effect_email(card: Card) -> str:
+    subject = card.param("subject")
+    return f"Send an email to {_people(card.param('to'))}{f': {_quoted(subject, 10)}' if subject else ''}."
+
+
+def _effect_reply(card: Card) -> str:
+    to = card.param("to")
+    whom = f" to {_people(to)}" if to else ""
+    if not card.param("reply_body"):
+        return f"Write a reply and send it{whom}."
+    subject = card.param("subject")
+    return f"Send your reply{whom}{f': {_quoted(subject, 10)}' if subject else ''}."
+
+
+def _effect_post(service: str) -> Callable[[Card], str]:
+    def build(card: Card) -> str:
+        channel = card.param("channel")
+        if channel:
+            shown = channel if channel.startswith("#") else f"#{channel}"
+            return f"Post to the {shown} channel on {service}."
+        return f"Post a message on {service}."
+
+    return build
+
+
+def _effect_request(card: Card) -> str:
+    method = (card.param("method") or "GET").upper()
+    host = host_of(card.param("url") or card.target) or "the address in this step"
+    if method in {"GET", "HEAD", "OPTIONS"}:
+        return f"Read {host}."
+    return f"Send a {method} request to {host}."
+
+
+def _effect_github(card: Card) -> str:
+    method = (card.param("method") or "GET").upper()
+    endpoint = card.param("endpoint") or card.target
+    title = card.param("title")
+    repo = "/".join(part for part in (card.param("owner"), card.param("repo")) if part)
+    if title and repo and method == "POST":
+        return f"Open the issue {_quoted(title, 10)} in {repo} on GitHub."
+    if method in {"GET", "HEAD", "OPTIONS"}:
+        return f"Read {endpoint} from GitHub."
+    return f"Send a {method} request to GitHub: {endpoint}."
+
+
+def _effect_trigger_create(card: Card) -> str:
+    steps = [step.model_dump(mode="json") for step in getattr(card.p, "steps", None) or []]
+    entry = {
+        "trigger_type": card.param("trigger_type"),
+        "condition": getattr(card.p, "condition", None) or {},
+        "action_command": card.param("action_command"),
+        "steps": steps,
+    }
+    watched, when, job = _trigger_parts(entry)
+    if entry["trigger_type"] == "time_interval":
+        seconds = int(getattr(card.p, "cooldown_seconds", 0) or 0)
+        every = f"every {plural(seconds // 60, 'minute')}" if seconds >= 60 else "on an interval"
+        return f"{job[:1].upper() + job[1:]} {every}, without asking you each time."
+    if getattr(card.p, "notify_only", False) or (job == "tell you" and not steps):
+        return f"Tell you {_when_watched(watched, when)}."
+    return f"Watch {watched} and {job} {when}, without asking you each time."
+
+
+def _effect_trigger_delete(card: Card) -> str:
+    trigger_id = card.param("trigger_id")
+    if trigger_id:
+        try:
+            from pilot.system.triggers import get_engine
+
+            trigger = get_engine().get_trigger(trigger_id)
+        except Exception:  # noqa: BLE001 - the sentence is said without the trigger's words
+            trigger = None
+        if trigger is not None:
+            return f"Remove {trigger_named(trigger)}."
+    target = card.target
+    if target and re.search(r"\.\w{1,6}$|[\\/]", target):
+        return f"Remove the trigger that watches {name_of(target)}."
+    return "Remove a trigger."
+
+
+def _command_job(command: str) -> str:
+    """What a stored command does, in the words a trigger's steps use (``_step_job``)."""
+    command = " ".join(str(command or "").split())
+    return _job(command) if _ECHO_INTO.match(command) else f"run the command {_quoted(command, 12)}"
+
+
+def _effect_schedule(card: Card) -> str:
+    name = card.param("name") or "a task"
+    when = card.param("schedule")
+    job = _command_job(card.param("command")) if card.param("command") else "run it"
+    return f"Schedule {name} to {job}{f' ({when})' if when else ''}, without asking you each time."
+
+
+def _effect_env(card: Card) -> str:
+    name = card.param("name") or "a variable"
+    value = card.param("value")
+    shown = f" to {words_cut(value, 8)}" if value and not private_kind(value) and len(value) <= 80 else ""
+    kept = ", kept for new sessions" if getattr(card.p, "persistent", False) else ""
+    return f"Set the environment variable {name}{shown}{kept}."
+
+
+def _effect_kill(card: Card) -> str:
+    name = card.param("name")
+    pid = getattr(card.p, "pid", None)
+    what = f"the process {name}" if name else (f"the process number {pid}" if pid else "the process")
+    return f"End {what} (anything unsaved in it would be lost)."
+
+
+def _window_named(card: Card) -> str:
+    return card.param("title", "process_name") or "the window in front"
+
+
+def _power(lead: str, *, loses_work: bool) -> Callable[[Card], str]:
+    def build(card: Card) -> str:
+        delay = int(getattr(card.p, "delay_seconds", 0) or 0)
+        later = f" in {plural(delay, 'second')}" if delay else ""
+        lost = " (unsaved work in open programs would be lost)" if loses_work else ""
+        return f"{lead}{later}{lost}."
+
+    return build
+
+
+def _where_typed(card: Card) -> str:
+    return card.param("window_title") or "the window in front"
+
+
+def _keys(card: Card) -> str:
+    keys = getattr(card.p, "keys", None) or []
+    if keys:
+        return "+".join(str(key).capitalize() for key in keys)
+    return (card.param("key") or "the key").capitalize()
+
+
+def _mouse(verb: str) -> Callable[[Card], str]:
+    def build(card: Card) -> str:
+        if card.param("element_ref"):
+            return f"{verb} the element chosen from the window's list."
+        if getattr(card.p, "relative", False):
+            return f"{verb} {card.p.x}, {card.p.y} away from where the pointer is."
+        return f"{verb} at {card.p.x}, {card.p.y} on the screen."
+
+    return build
+
+
+def _browser_thing(card: Card) -> str:
+    text = card.param("text")
+    if text:
+        return _quoted(text, 8)
+    if card.param("element_ref"):
+        return "the element chosen from the page's list"
+    return card.param("selector") or "an element"
+
+
+def _effect_browser_type(card: Card) -> str:
+    count = len(str(getattr(card.p, "text", "") or ""))
+    into = card.param("selector") or (
+        "the element chosen from the page's list" if card.param("element_ref") else "the page"
+    )
+    enter = " and press Enter" if getattr(card.p, "press_enter", False) else ""
+    return f"Type {plural(count, 'character')} into {into}{enter}."
+
+
+def _effect_fill_form(card: Card) -> str:
+    fields = getattr(card.p, "fields", None) or {}
+    submit = " and submit it" if card.param("submit_selector") else ""
+    return f"Fill in {plural(len(fields), 'field')} on the page{submit}."
+
+
+def _host_or(card: Card, fallback: str) -> str:
+    return host_of(card.param("url") or card.target) or fallback
+
+
+def _effect_volume(card: Card) -> str:
+    level = getattr(card.p, "level", None)
+    step = getattr(card.p, "step", None)
+    if level is not None:
+        return f"Set the volume to {level}%."
+    if step:
+        return f"Turn the volume {'up' if step > 0 else 'down'} by {plural(abs(int(step)), 'point')}."
+    return "Change the volume."
+
+
+def _effect_download(card: Card) -> str:
+    output = card.param("output_path")
+    host = host_of(card.param("url") or card.target) or "the address in this step"
+    what = name_of(output) or "a file"
+    into = f" into {folder_of(output)}" if folder_of(output) else ""
+    facts = card.facts
+    sentence = f"Download {what} from {host}{into}"
+    if facts.exists is True and getattr(card.p, "overwrite", False):
+        size = f", {_size(facts.size)}" if facts.size is not None else ""
+        return f"{sentence}, replacing the {what} there{size}."
+    if facts.exists is True:
+        return f"{sentence} ({what} is already there)."
+    return f"{sentence}."
+
+
+def _effect_git_push(card: Card) -> str:
+    branch = card.param("branch") or "the current branch"
+    remote = card.param("remote") or "origin"
+    repo = name_of(card.param("repo_path") or card.target) or "the repository"
+    if getattr(card.p, "force", False):
+        return f"Force-push {branch} of {repo} to {remote}, replacing its history there."
+    return f"Push {branch} of {repo} to {remote}."
+
+
+def _effect_git_commit(card: Card) -> str:
+    repo = name_of(card.param("repo_path") or card.target) or "the repository"
+    message = card.param("message")
+    return f"Commit the staged changes in {repo}{f': {_quoted(message, 10)}' if message else ''}."
+
+
+def _effect_git_stage(card: Card) -> str:
+    repo = name_of(card.param("repo_path") or card.target) or "the repository"
+    files = [str(name) for name in getattr(card.p, "files", None) or [] if str(name).strip()]
+    if len(files) == 1 and files[0] not in {".", "*"}:
+        return f"Stage {name_of(files[0])} in {repo}."
+    if files and all(name not in {".", "*"} for name in files):
+        return f"Stage {plural(len(files), 'file')} in {repo}."
+    return f"Stage every change in {repo}."
+
+
+def _effect_git_branch(card: Card) -> str:
+    repo = name_of(card.param("repo_path") or card.target) or "the repository"
+    name = card.param("name") or "a branch"
+    if getattr(card.p, "create", False):
+        return f"Create the branch {name} in {repo} and switch to it."
+    return f"Switch {repo} to the branch {name}."
+
+
+def _when(stamp: str) -> str:
+    """A local ISO time as a card says it ("2026-12-02 at 10:00"); one with a time zone is shown as it was given."""
+    return re.sub(r"^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})(?::\d{2}(?:\.\d+)?)?$", r"\1 at \2", stamp)
+
+
+def _seconds(value: Any) -> str:
+    seconds = float(value or 0)
+    return f"{seconds:g} second{'' if seconds == 1 else 's'}"
+
+
+def _fixed_effect(sentence: str | Callable[[Card], str]) -> Callable[[Card], str]:
+    return sentence if callable(sentence) else (lambda _card: sentence)
+
+
+EFFECTS: dict[ActionType, Callable[[Card], str | Said]] = {
+    # files
+    ActionType.FILE_WRITE: _effect_write,
+    ActionType.FILE_DELETE: _effect_delete,
+    ActionType.FILE_MOVE: _effect_move_or_copy("Move"),
+    ActionType.FILE_COPY: _effect_move_or_copy("Copy"),
+    ActionType.FILE_PERMISSIONS: lambda c: (
+        f"Set the permissions of {_place(c.param('path') or c.target)} to {c.param('permissions') or 'new ones'}."
+    ),
+    ActionType.DOWNLOAD_FILE: _effect_download,
+    ActionType.GIT_RESOLVE: lambda c: f"Resolve the merge conflict in {_place(c.param('path') or c.target)}.",
+    # git
+    ActionType.GIT_BRANCH: _effect_git_branch,
+    ActionType.GIT_STAGE: _effect_git_stage,
+    ActionType.GIT_COMMIT: _effect_git_commit,
+    ActionType.GIT_PUSH: _effect_git_push,
+    # packages and services
+    ActionType.PACKAGE_INSTALL: lambda c: (
+        f"Install the package {c.param('name') or c.target}"
+        + (f", version {c.param('version')}." if c.param("version") else ".")
+    ),
+    ActionType.PACKAGE_REMOVE: lambda c: f"Remove the package {c.param('name') or c.target}.",
+    ActionType.PACKAGE_UPDATE: lambda c: (
+        f"Update the package {c.param('name')}." if c.param("name") else "Update every installed package."
+    ),
+    ActionType.SERVICE_START: lambda c: f"Start the service {c.param('name') or c.target}.",
+    ActionType.SERVICE_STOP: lambda c: f"Stop the service {c.param('name') or c.target}.",
+    ActionType.SERVICE_RESTART: lambda c: f"Restart the service {c.param('name') or c.target}.",
+    ActionType.SERVICE_ENABLE: lambda c: f"Make the service {c.param('name') or c.target} start on its own.",
+    ActionType.SERVICE_DISABLE: lambda c: f"Stop the service {c.param('name') or c.target} from starting on its own.",
+    ActionType.GNOME_SETTING_WRITE: lambda c: (
+        f"Set the desktop setting {c.param('key') or c.target} to {c.param('value') or 'a new value'}."
+    ),
+    # commands and code
+    ActionType.SHELL_COMMAND: _effect_shell_command,
+    ActionType.SHELL_SCRIPT: lambda c: _script_effect(
+        str(getattr(c.p, "script", "") or ""), c.param("interpreter"), elevated=bool(getattr(c.p, "elevated", False))
+    ),
+    ActionType.PTY_EXEC: lambda c: _command_effect(c.param("command") or c.target),
+    ActionType.SSH_COMMAND: lambda c: _command_effect(
+        c.param("command"), where=c.param("host") or "the other computer"
+    ),
+    ActionType.SSH_SCRIPT: lambda c: _script_effect(
+        str(getattr(c.p, "script", "") or ""), "bash", where=c.param("host") or "the other computer"
+    ),
+    ActionType.CODE_EXECUTE: _effect_code,
+    ActionType.CODE_GENERATE_AND_RUN: _effect_code,
+    ActionType.BROWSER_EXECUTE_JS: lambda c: Said(
+        shown=f"Run a script inside the page{f' on {h}' if (h := host_of(c.param('url'))) else ''} (shown below). "
+        f"{UNKNOWN_EFFECT}",
+        spoken=f"Run a script inside the page. {UNKNOWN_EFFECT}",
+    ),
+    # apps, links, processes, clipboard
+    ActionType.OPEN_URL: lambda c: f"Open {_host_or(c, 'the page')} in your browser.",
+    ActionType.PROCESS_KILL: _effect_kill,
+    ActionType.CLIPBOARD_WRITE: lambda c: (
+        f"Replace what's on the clipboard with {plural(len(getattr(c.p, 'content', '') or ''), 'character')} of text."
+    ),
+    # power
+    ActionType.POWER_SHUTDOWN: _power("Shut down the computer", loses_work=True),
+    ActionType.POWER_RESTART: _power("Restart the computer", loses_work=True),
+    ActionType.POWER_SLEEP: _fixed_effect("Put the computer to sleep."),
+    ActionType.POWER_LOCK: _fixed_effect("Lock the screen."),
+    ActionType.POWER_LOGOUT: _fixed_effect("Sign you out (unsaved work in open programs would be lost)."),
+    # schedules and environment
+    ActionType.SCHEDULE_CREATE: _effect_schedule,
+    ActionType.SCHEDULE_DELETE: lambda c: f"Delete the scheduled task {c.param('name', 'task_id') or c.target}.",
+    ActionType.ENV_SET: _effect_env,
+    # windows, sound, screen
+    ActionType.WINDOW_FOCUS: lambda c: f"Switch to {_window_named(c)}.",
+    ActionType.WINDOW_CLOSE: lambda c: f"Close {_window_named(c)} (unsaved work would be lost).",
+    ActionType.WINDOW_MINIMIZE: lambda c: f"Minimize {_window_named(c)}.",
+    ActionType.WINDOW_MAXIMIZE: lambda c: f"Maximize {_window_named(c)}.",
+    ActionType.VOLUME_SET: _effect_volume,
+    ActionType.VOLUME_MUTE: lambda c: (
+        "Turn the sound back on." if getattr(c.p, "mute", None) is False else "Mute the sound."
+    ),
+    ActionType.BRIGHTNESS_SET: lambda c: f"Set the screen brightness to {getattr(c.p, 'level', None)}%.",
+    # network, disks, registry
+    ActionType.WIFI_CONNECT: lambda c: f"Connect to the Wi-Fi network {c.param('ssid') or c.target}.",
+    ActionType.WIFI_DISCONNECT: _fixed_effect("Disconnect from Wi-Fi."),
+    ActionType.DISK_MOUNT: lambda c: (
+        f"Mount {c.param('device') or 'the disk'} at {c.param('mount_point') or 'its usual place'}."
+    ),
+    ActionType.DISK_UNMOUNT: lambda c: f"Unmount {c.param('mount_point', 'device') or c.target}.",
+    ActionType.REGISTRY_WRITE: lambda c: (
+        f"Set the registry value {c.param('value_name') or '(default)'} in {c.param('key_path') or c.target}"
+        + (f" to {words_cut(c.param('value_data'), 8)}." if c.param("value_data") else ".")
+    ),
+    # mouse and keyboard
+    ActionType.MOUSE_CLICK: _mouse("Click"),
+    ActionType.MOUSE_DOUBLE_CLICK: _mouse("Double-click"),
+    ActionType.MOUSE_RIGHT_CLICK: _mouse("Right-click"),
+    ActionType.MOUSE_MOVE: lambda c: (
+        f"Move the pointer to {c.p.x}, {c.p.y}." if not getattr(c.p, "relative", False) else "Move the pointer."
+    ),
+    ActionType.MOUSE_DRAG: lambda c: (
+        f"Drag from {c.p.x}, {c.p.y} to {c.p.end_x}, {c.p.end_y} on the screen."
+        if c.p.end_x is not None and c.p.end_y is not None
+        else "Drag on the screen."
+    ),
+    ActionType.MOUSE_SCROLL: lambda c: (
+        f"Scroll {'up' if (c.p.amount or 0) > 0 else 'down'} by {plural(abs(int(c.p.amount or 0)), 'step')}."
+    ),
+    ActionType.KEYBOARD_TYPE: lambda c: (
+        f"Type {plural(len(str(getattr(c.p, 'text', '') or '')), 'character')} into {_where_typed(c)}."
+    ),
+    ActionType.KEYBOARD_PRESS: lambda c: (
+        f"Press {_keys(c)}"
+        + (f" {plural(int(c.p.presses), 'time')}" if int(getattr(c.p, "presses", 1) or 1) > 1 else "")
+        + f" in {_where_typed(c)}."
+    ),
+    ActionType.KEYBOARD_HOTKEY: lambda c: f"Press {_keys(c)} in {_where_typed(c)}.",
+    ActionType.KEYBOARD_HOLD: lambda c: f"Hold {_keys(c)} down for {_seconds(getattr(c.p, 'duration', 0.5))}.",
+    # the browser
+    ActionType.BROWSER_NAVIGATE: lambda c: f"Go to {_host_or(c, 'the page')} in the browser.",
+    ActionType.BROWSER_CLICK: lambda c: f"Click {_browser_thing(c)} on the page.",
+    ActionType.BROWSER_CLICK_TEXT: lambda c: f"Click {_browser_thing(c)} on the page.",
+    ActionType.BROWSER_TYPE: _effect_browser_type,
+    ActionType.BROWSER_SELECT: lambda c: (
+        f"Choose {_quoted(c.param('value') or 'an option', 8)} in {c.param('selector') or 'the list'}."
+    ),
+    ActionType.BROWSER_HOVER: lambda c: f"Point at {_browser_thing(c)} on the page.",
+    ActionType.BROWSER_SCROLL: lambda c: f"Scroll the page {c.param('direction') or 'down'}.",
+    ActionType.BROWSER_FILL_FORM: _effect_fill_form,
+    ActionType.BROWSER_NEW_TAB: lambda c: (
+        f"Open {host_of(c.param('url'))} in a new tab." if c.param("url") else "Open a new tab."
+    ),
+    ActionType.BROWSER_CLOSE_TAB: _fixed_effect("Close the browser tab."),
+    ActionType.BROWSER_SWITCH_TAB: lambda c: f"Switch to tab {(getattr(c.p, 'tab_index', 0) or 0) + 1}.",
+    ActionType.BROWSER_BACK: _fixed_effect("Go back a page."),
+    ActionType.BROWSER_FORWARD: _fixed_effect("Go forward a page."),
+    ActionType.BROWSER_REFRESH: _fixed_effect("Reload the page."),
+    ActionType.BROWSER_CLOSE: _fixed_effect("Close the browser."),
+    # triggers
+    ActionType.TRIGGER_CREATE: _effect_trigger_create,
+    ActionType.TRIGGER_DELETE: _effect_trigger_delete,
+    ActionType.TRIGGER_START: _fixed_effect("Turn your triggers on again."),
+    ActionType.TRIGGER_STOP: _fixed_effect("Pause your triggers until you turn them on again."),
+    # calendar
+    ActionType.CALENDAR_SYNC: _fixed_effect("Sync your calendar."),
+    ActionType.CALENDAR_CREATE_EVENT: lambda c: (
+        f"Add {_quoted(c.param('summary') or 'an event', 10)} to your calendar"
+        + (f" for {_when(c.param('start'))}." if c.param("start") else ".")
+    ),
+    ActionType.CALENDAR_DELETE_EVENT: lambda c: (
+        f"Delete {_quoted(c.param('summary'), 10)} from your calendar."
+        if c.param("summary")
+        else "Delete an event from your calendar."
+    ),
+    # the web, messages and mail
+    ActionType.API_REQUEST: _effect_request,
+    ActionType.API_GITHUB: _effect_github,
+    ActionType.API_SEND_EMAIL: _effect_email,
+    ActionType.API_WEBHOOK: lambda c: (
+        f"Send a message to the webhook at {host_of(c.param('url', 'webhook_url')) or 'the address in this step'}."
+    ),
+    ActionType.API_SLACK: _effect_post("Slack"),
+    ActionType.API_DISCORD: _effect_post("Discord"),
+    ActionType.API_SCRAPE: lambda c: f"Read the page at {_host_or(c, 'the address in this step')}.",
+    ActionType.EMAIL_REPLY: _effect_reply,
+    # tools
+    ActionType.WASM_CALL: lambda c: f"Run the WebAssembly tool {c.param('tool') or c.target}.",
+    ActionType.PLUGIN_CALL: lambda c: Said(
+        shown=f"Run the plugin tool {c.param('tool') or c.target}. {UNKNOWN_EFFECT}",
+        spoken=f"Run a plugin tool. {UNKNOWN_EFFECT}",
+    ),
+    ActionType.SKILL_RUN: lambda c: Said(
+        shown=f"Run the skill {c.param('skill_id') or c.target}. {UNKNOWN_EFFECT}",
+        spoken=f"Run a skill. {UNKNOWN_EFFECT}",
+    ),
+    ActionType.MCP_CALL_TOOL: lambda c: Said(
+        shown=f"Use the tool {c.param('mcp_tool') or 'named here'} on the {c.param('mcp_server') or 'MCP'} server. "
+        f"{UNKNOWN_EFFECT}",
+        spoken=f"Use a tool on the {c.param('mcp_server') or 'MCP'} server. {UNKNOWN_EFFECT}",
+    ),
+}
+
+# Action types that can need approval and whose card row stays as the action type and its target, with why.
+EFFECT_FALLBACKS: dict[ActionType, str] = {
+    ActionType.DBUS_CALL: (
+        "A desktop bus call is known only by its service, object and method names; a sentence could only repeat "
+        "them, and what the method does is up to the service."
+    ),
+}
+
+
+def effect_said(action: Any, facts: Any = None) -> Said | None:
+    """What a step on an approval card will do: the shown sentence and the spoken one, or None for a step whose row
+    stays as it is (EFFECT_FALLBACKS, an unknown type, or a sentence that could not be built)."""
+    build = EFFECTS.get(getattr(action, "action_type", None))
+    if build is None:
+        return None
+    try:
+        made = build(Card(action, facts))
+    except Exception:  # noqa: BLE001 - the row keeps the action type and its target
+        return None
+    said = made if isinstance(made, Said) else Said(shown=made, spoken=made)
+    shown = for_screen(" ".join(said.shown.split()), limit=300)
+    kind = private_kind(shown, content=False)
+    if not shown or kind:
+        return None
+    return Said(shown=shown, spoken=_ear(said.spoken) or _ear(shown))
+
+
 def step_said(result: ActionResult, *, limit: int = SPOKEN_LIMIT, request: str = "") -> Said:
     """One finished step's sentence, with the rules of pilot.reply_rules applied to both forms (``limit``: the most
     characters said; the contract test asks for an uncut copy to check a cut never falls inside a word). ``request``:
@@ -1937,10 +2635,17 @@ def plan_said(results: Sequence[ActionResult], request: str = "") -> Said:
     return outcome
 
 
-def job_waits_sentence(goal: str) -> str:
-    """Said once when a job the person started reaches a step that needs their approval while no window is open."""
+def job_waits_sentence(goal: str, *, step: str = "", more: int = 0) -> str:
+    """Said once when a job the person started reaches a step that needs their approval while no window is open.
+    ``step``: the card's first step as it is said (``effect_said``), named after the job; ``more``: how many other
+    steps the card holds."""
     from pilot.reply_rules import for_screen
 
     words = " ".join(str(goal or "").split())
     what = f'"{for_screen(words[:80])}"' if words else "a task you started"
-    return f"{what[:1].upper() + what[1:]} is waiting for your approval. Open Heliox to answer it."
+    lead = f"{what[:1].upper() + what[1:]} is waiting for your approval"
+    first = re.split(r"(?<=[.!?])\s+", " ".join(str(step or "").split()), maxsplit=1)[0].rstrip(".!?")
+    if not first:
+        return f"{lead}. Open Heliox to answer it."
+    also = f", and {plural(more, 'more step')}" if more > 0 else ""
+    return f"{lead} to {first[:1].lower() + first[1:]}{also}. Open Heliox to answer it."

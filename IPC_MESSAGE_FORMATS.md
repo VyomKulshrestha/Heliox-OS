@@ -3730,11 +3730,28 @@ Sent when one or more actions in the plan require explicit user approval (Tier 2
       "destructive": true,
       "irreversible": true,
       "undo": { "kind": "not_undoable", "reason": "Heliox cannot reverse this kind of change automatically." },
+      "says": "Remove the package python3.",
       "index": 0
     }
   ]
 }
 ```
+
+`says` is what the step will do, in one plain sentence, and the row's main line in the dialog; the action type and
+its target are shown under it, muted. It is built in code from the step's parameters (never by a model), in the words
+of the past-tense sentence the step gets once it ran (`pilot.result_sentences.EFFECTS`, beside `SENTENCES`): "Delete
+the folder drafts in launch (14 files, 2.3 GB).", "Copy post-final.md into launch-release (225 bytes).", "Replace
+report.docx in Documents (it exists; 48 KB).", "Send an email to 3 people: "Launch plan".", "Close Notepad (unsaved
+work would be lost).". A number is in it only when it was measured just before the card (`pilot.effect_facts`: one
+metadata lookup per file step, and each folder walked within an equal share of about one second for the whole card);
+a folder whose walk ran out of its share is "many files", and a walk that met a link or an unreadable entry gives no
+number. A command, a script, code or a tool whose effect cannot be known says so ("I can't tell in advance what it
+changes."), with a one-line command shown; a command that only makes one archive (`Compress-Archive`, `zip -r`,
+`tar -c`) is said as the archive it makes. `says` is absent for a step on the fallback list
+(`pilot.result_sentences.EFFECT_FALLBACKS`, with the reason for each), for a setting change and for a sentence that
+would show something that looks like a secret; the dialog then shows the action type and its target as before. A
+spoken request whose plan raises a card is told the card's first step in the same words
+(`interaction_state.approval_line`), and a job's card that waits with no window open is said once with it.
 
 `undo` says whether Heliox can undo the action afterwards, decided from the action type
 alone: `undoable` (file write, move, copy or delete, clipboard writes, environment
@@ -3945,6 +3962,11 @@ model chain-of-thought.
 `phase` is one of `idle`, `listening`, `understanding`, `planning`,
 `awaiting_approval`, `acting`, `verifying`, `correcting`, `speaking`,
 `completed`, `interrupted`, or `failed`.
+
+`approval_line` is present only in the `awaiting_approval` phase of a plan's approval card: what Heliox says aloud
+about the card when the request was spoken ("This one needs your approval. Delete the folder drafts in launch, 14
+files, 2.3 gigabytes. It's on the screen; press Approve if you want it to go ahead."). It names the card's first step
+with that step's `says` sentence as it is spoken, and how many steps the card holds when there are more.
 
 `speaking` is sent when the first piece of a spoken reply goes to the speaker
 (the first `voice_piece` below), with `message` "Speaking". When the reply ends
