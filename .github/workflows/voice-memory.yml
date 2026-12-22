@@ -41,7 +41,7 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Setup Python
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
@@ -61,7 +61,7 @@ jobs:
 
       - name: Restore speech models
         id: models-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: |
             ${{ github.workspace }}/.heliox-bench/.local/share/heliox-os/models
@@ -75,7 +75,7 @@ jobs:
 
       - name: Save speech models
         if: steps.models-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: |
             ${{ github.workspace }}/.heliox-bench/.local/share/heliox-os/models

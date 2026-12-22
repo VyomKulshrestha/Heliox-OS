@@ -74,7 +74,7 @@ jobs:
         run: python3 -m benchmarks.conversation_bench.compare_settings --check "$COMPARE_SETTINGS"
 
       - name: Setup Python
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
@@ -92,7 +92,7 @@ jobs:
       # is stopped or fails (run 43290465258 hit the job's limit) must not cost the next run a full fetch.
       - name: Restore speech models
         id: models-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: |
             ${{ github.workspace }}/.heliox-bench/.local/share/heliox-os/models
@@ -101,7 +101,7 @@ jobs:
 
       - name: Restore rendered synthetic speech
         id: audio-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: ${{ github.workspace }}/.bench-audio
           key: bench-audio-${{ runner.os }}-${{ hashFiles('daemon/benchmarks/conversation_bench/scenarios/*.json', 'daemon/benchmarks/conversation_bench/synth.py') }}
@@ -118,7 +118,7 @@ jobs:
 
       - name: Save speech models
         if: steps.models-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: |
             ${{ github.workspace }}/.heliox-bench/.local/share/heliox-os/models
@@ -127,7 +127,7 @@ jobs:
 
       - name: Save rendered synthetic speech
         if: steps.audio-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: ${{ github.workspace }}/.bench-audio
           key: ${{ steps.audio-cache.outputs.cache-primary-key }}
@@ -232,7 +232,7 @@ jobs:
 
       - name: Upload timelines
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: conversation-timing-${{ matrix.os }}
           path: ${{ runner.temp }}/conversation-timing
