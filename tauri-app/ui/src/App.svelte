@@ -27,6 +27,8 @@
   import NeuralBackground from "./lib/components/NeuralBackground.svelte";
   import ParticleBurst from "./lib/components/ParticleBurst.svelte";
   import RunStatus from "./lib/components/RunStatus.svelte";
+  import PresenceLine from "./lib/components/PresenceLine.svelte";
+  import { presence } from "./lib/stores/presenceNow";
   import AgentRunCard from "./lib/components/AgentRunCard.svelte";
   import PlanChecks from "./lib/components/PlanChecks.svelte";
   import VirtualList from "./lib/components/VirtualList.svelte";
@@ -622,6 +624,7 @@
           <ScrollToBottom show={showScrollFAB} onclick={scrollToBottom} />
         </div>
         <div class="input-row">
+          <PresenceLine mode={$presence} />
           <CommandHistory onReplay={handleReplay} />
           <VoiceControl />
           <CommandInput prefill={prefillText} />

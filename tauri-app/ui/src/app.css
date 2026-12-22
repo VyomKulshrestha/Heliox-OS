@@ -58,6 +58,12 @@
   --dur-fast: 120ms;
   --dur: 180ms;
   --dur-slow: 320ms;
+  /* A rule or a stroke drawing itself; a just-finished state settling to rest; the gap between siblings that answer
+     in order; the width of every state rule. */
+  --dur-draw: 240ms;
+  --dur-settle: 480ms;
+  --stagger: 90ms;
+  --rule: 2px;
 
   --z-raised: 2;
   --z-sticky: 10;

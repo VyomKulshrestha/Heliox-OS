@@ -1,20 +1,44 @@
 <script lang="ts">
+  import { onDestroy } from "svelte";
   import { acquireCurrentMicrophone } from "../utils/audioCapture";
+  import { FrameLoop, pageVisible, reducedMotion } from "../utils/motion";
+  import { voicePresence } from "../stores/presence";
 
   /**
-   * AudioVisualizer — Real-time audio waveform / frequency visualization.
-   * Shows a circular JARVIS-style audio spectrum while listening.
+   * AudioVisualizer: the microphone level while Heliox is listening, for the composer's presence line. It draws
+   * nothing itself: it keeps one analyser on the microphone while `active`, reads the loudness of each frame and
+   * writes it, smoothed, to the presence store. No frame runs while not listening, while the window is hidden, or
+   * with reduced motion (the line then stays full width and still).
    */
 
   let { active = false }: { active: boolean } = $props();
 
-  let canvasEl: HTMLCanvasElement | undefined = $state();
-  let animId = 0;
+  /** How fast the level rises to a louder frame and falls back after it, in milliseconds. */
+  const ATTACK_MS = 60;
+  const RELEASE_MS = 240;
+  /** RMS of normal speech near the microphone is about 0.1 to 0.2 of full scale; this maps it to most of the line. */
+  const FULL_SCALE_RMS = 0.25;
+
   let analyser: AnalyserNode | null = null;
   let audioCtx: AudioContext | null = null;
-  let dataArray: Uint8Array | null = null;
+  let samples: Float32Array | null = null;
   let streamRef: MediaStream | null = null;
   let audioGeneration = 0;
+  let level = 0;
+
+  const loop = new FrameLoop((dt) => {
+    if (!analyser || !samples) return false;
+    analyser.getFloatTimeDomainData(samples as any);
+    let sum = 0;
+    for (let i = 0; i < samples.length; i++) sum += samples[i] * samples[i];
+    const target = Math.min(1, Math.sqrt(sum / samples.length) / FULL_SCALE_RMS);
+    const tau = target > level ? ATTACK_MS : RELEASE_MS;
+    level += (target - level) * (1 - Math.exp(-dt / tau));
+    voicePresence.setLevel(level);
+    return true;
+  });
+
+  let wanted = $derived(active && $pageVisible && !$reducedMotion);
 
   async function startAudio() {
     const generation = ++audioGeneration;
@@ -23,18 +47,17 @@
     try {
       stream = await acquireCurrentMicrophone(
         () => navigator.mediaDevices.getUserMedia({ audio: true }),
-        () => generation === audioGeneration && active,
+        () => generation === audioGeneration && wanted,
       );
       if (!stream) return;
 
       context = new AudioContext();
       const source = context.createMediaStreamSource(stream);
       const nextAnalyser = context.createAnalyser();
-      nextAnalyser.fftSize = 128;
-      nextAnalyser.smoothingTimeConstant = 0.8;
+      nextAnalyser.fftSize = 512;
       source.connect(nextAnalyser);
 
-      if (generation !== audioGeneration || !active) {
+      if (generation !== audioGeneration || !wanted) {
         stream.getTracks().forEach((track) => track.stop());
         void context.close();
         return;
@@ -43,20 +66,19 @@
       streamRef = stream;
       audioCtx = context;
       analyser = nextAnalyser;
-      dataArray = new Uint8Array(nextAnalyser.frequencyBinCount);
-      draw();
+      samples = new Float32Array(nextAnalyser.fftSize);
+      level = 0;
+      loop.start();
     } catch (e) {
       stream?.getTracks().forEach((track) => track.stop());
       if (context && context.state !== "closed") void context.close();
-      if (generation === audioGeneration && active) {
-        console.warn("Audio visualizer failed:", e);
-        drawIdle();
-      }
+      if (generation === audioGeneration && wanted) console.warn("Microphone level unavailable:", e);
     }
   }
 
   function stopAudio() {
     audioGeneration += 1;
+    loop.stop();
     if (streamRef) {
       streamRef.getTracks().forEach((t) => t.stop());
       streamRef = null;
@@ -66,126 +88,15 @@
       audioCtx = null;
     }
     analyser = null;
-    dataArray = null;
-    cancelAnimationFrame(animId);
-  }
-
-  function draw() {
-    if (!canvasEl || !analyser || !dataArray) return;
-    const ctx = canvasEl.getContext("2d");
-    if (!ctx) return;
-
-    analyser.getByteFrequencyData(dataArray as any);
-
-    const w = canvasEl.width;
-    const h = canvasEl.height;
-    const cx = w / 2;
-    const cy = h / 2;
-    const maxR = Math.min(cx, cy) - 4;
-    const minR = maxR * 0.4;
-
-    ctx.clearRect(0, 0, w, h);
-
-    const bars = dataArray.length;
-
-    // Circular frequency bars
-    for (let i = 0; i < bars; i++) {
-      const angle = (Math.PI * 2 * i) / bars - Math.PI / 2;
-      const val = dataArray[i] / 255;
-      const barLen = minR + val * (maxR - minR);
-
-      const x1 = cx + Math.cos(angle) * minR;
-      const y1 = cy + Math.sin(angle) * minR;
-      const x2 = cx + Math.cos(angle) * barLen;
-      const y2 = cy + Math.sin(angle) * barLen;
-
-      const hue = 190 + val * 40;
-      ctx.strokeStyle = `hsla(${hue}, 100%, ${50 + val * 20}%, ${0.4 + val * 0.5})`;
-      ctx.lineWidth = 2;
-      ctx.lineCap = "round";
-      ctx.beginPath();
-      ctx.moveTo(x1, y1);
-      ctx.lineTo(x2, y2);
-      ctx.stroke();
-
-      // Mirror on opposite side
-      const mirrorAngle = angle + Math.PI;
-      const mx1 = cx + Math.cos(mirrorAngle) * minR;
-      const my1 = cy + Math.sin(mirrorAngle) * minR;
-      const mx2 = cx + Math.cos(mirrorAngle) * barLen;
-      const my2 = cy + Math.sin(mirrorAngle) * barLen;
-      ctx.beginPath();
-      ctx.moveTo(mx1, my1);
-      ctx.lineTo(mx2, my2);
-      ctx.stroke();
-    }
-
-    // Inner circle glow
-    const glow = ctx.createRadialGradient(cx, cy, 0, cx, cy, minR);
-    const avgVol = dataArray.reduce((a, b) => a + b, 0) / dataArray.length / 255;
-    glow.addColorStop(0, `rgba(0, 200, 255, ${0.05 + avgVol * 0.15})`);
-    glow.addColorStop(1, "rgba(0, 200, 255, 0)");
-    ctx.fillStyle = glow;
-    ctx.beginPath();
-    ctx.arc(cx, cy, minR, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Inner ring
-    ctx.strokeStyle = `rgba(0, 200, 255, ${0.2 + avgVol * 0.3})`;
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.arc(cx, cy, minR, 0, Math.PI * 2);
-    ctx.stroke();
-
-    animId = requestAnimationFrame(draw);
-  }
-
-  function drawIdle() {
-    if (!canvasEl) return;
-    const ctx = canvasEl.getContext("2d");
-    if (!ctx) return;
-    const w = canvasEl.width;
-    const h = canvasEl.height;
-    const cx = w / 2,
-      cy = h / 2;
-
-    ctx.clearRect(0, 0, w, h);
-    ctx.strokeStyle = "rgba(0, 200, 255, 0.15)";
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.arc(cx, cy, 20, 0, Math.PI * 2);
-    ctx.stroke();
+    samples = null;
+    level = 0;
   }
 
   $effect(() => {
-    if (active) {
-      startAudio();
-    } else {
-      stopAudio();
-      if (canvasEl) drawIdle();
-    }
+    if (wanted) void startAudio();
+    else stopAudio();
     return () => stopAudio();
   });
+
+  onDestroy(stopAudio);
 </script>
-
-{#if active}
-  <div class="audio-viz-container">
-    <canvas bind:this={canvasEl} class="audio-viz" width="80" height="80"></canvas>
-  </div>
-{/if}
-
-<style>
-  .audio-viz-container {
-    position: absolute;
-    top: -90px;
-    left: 50%;
-    transform: translateX(-50%);
-    z-index: 100;
-    pointer-events: none;
-  }
-
-  .audio-viz {
-    width: 80px;
-    height: 80px;
-  }
-</style>

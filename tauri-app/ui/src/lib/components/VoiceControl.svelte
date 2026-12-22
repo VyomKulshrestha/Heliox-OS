@@ -19,6 +19,7 @@
   import { get } from "svelte/store";
   import { settings } from "../stores/settings";
   import { daemonStarting, LISTENING_STARTS_LINE } from "../stores/startup";
+  import { voicePresence } from "../stores/presence";
 
   // ── State ──
   let isListening = $state(false);
@@ -37,6 +38,20 @@
   let listenerHealthTimer: ReturnType<typeof setInterval> | null = null;
   let listenerRetryAfter = 0;
   let listenerStartFailures = 0;
+  // Always listening: between the wake phrase (or a reply window's first words) and the final words, Heliox is
+  // taking in speech meant for it. The rest of the time always-listening is at rest, and nothing moves for it.
+  let attentive = $state(false);
+  let attentiveTimer: ReturnType<typeof setTimeout> | null = null;
+  /** With no word for this long, attention ends even if no final words came. */
+  const ATTENTIVE_MS = 8000;
+  function setAttentive(on: boolean) {
+    if (attentiveTimer) clearTimeout(attentiveTimer);
+    attentiveTimer = on ? setTimeout(() => (attentive = false), ATTENTIVE_MS) : null;
+    attentive = on;
+  }
+  let hearingYou = $derived((isListening && !wakeWordActive) || attentive);
+  $effect(() => voicePresence.setListening(hearingYou));
+  $effect(() => voicePresence.setSpeaking(isSpeaking));
 
   function resetListenerRetry() {
     listenerRetryAfter = 0;
@@ -381,11 +396,14 @@
     if (method === "voice_partial") {
       holding = false;
       showCaption(String(payload.text ?? ""));
+      if (wakeWordActive) setAttentive(true);
       return;
     }
     if (method === "voice_command") {
       holding = false;
       interimTranscript = "";
+      setAttentive(false);
+      voicePresence.markHeard();
       return;
     }
     if (method !== "voice_status") return;
@@ -496,6 +514,7 @@
     }
     if (status === "holding") {
       holding = true;
+      if (wakeWordActive) setAttentive(true);
       showCaption(interimTranscript);
       pulseIntensity = 0.5;
       return;
@@ -505,6 +524,7 @@
       companion.humanSpeechEnded();
       transcript = String(payload.transcript ?? "");
       pulseIntensity = 1;
+      setAttentive(true);
     } else if (status === "follow_up_ready") {
       // A reply without the wake phrase is taken for these few seconds; then the bar goes back to plain listening.
       pulseIntensity = 0.6;
@@ -520,6 +540,7 @@
       companion.humanSpeechEnded();
       error = String(payload.message ?? "Voice command timed out.");
       pulseIntensity = 0;
+      setAttentive(false);
     } else if (status === "listening") {
       pulseIntensity = 0.4;
     }
@@ -552,6 +573,9 @@
     if (preparingTimer) clearTimeout(preparingTimer);
     if (replyTimer) clearTimeout(replyTimer);
     if (deviceTimer) clearTimeout(deviceTimer);
+    if (attentiveTimer) clearTimeout(attentiveTimer);
+    voicePresence.setListening(false);
+    voicePresence.setSpeaking(false);
     offNotification(voiceStatusHandler);
     offNotification(offerHandler);
     window.removeEventListener("heliox:voice-command-request", handleVoiceCommandRequest);
@@ -601,6 +625,8 @@
     }
 
     const wasTaskRunning = get(session).loading;
+    // The words arrived: the presence line draws in to its centre now, before the daemon's spoken hum.
+    voicePresence.markHeard();
 
     // Feed the same finalized transcript into the bounded fusion window
     // before execution. Fusion observes context/cancellation only; the
@@ -690,6 +716,7 @@
   <button
     class="voice-btn"
     class:listening={isListening && !wakeWordActive}
+    class:hearing={hearingYou}
     class:disabled={waitingForHeliox || (!pushToTalkEnabled && !wakeWordActive)}
     onclick={toggleListening}
     disabled={waitingForHeliox || (!pushToTalkEnabled && !wakeWordActive)}
@@ -727,7 +754,8 @@
   {#if waitingForHeliox}<span class="voice-starting" role="status">{LISTENING_STARTS_LINE}</span>{/if}
 
   <!-- Audio Visualizer -->
-  <AudioVisualizer active={isListening} />
+  <!-- The microphone level for the composer's presence line; it draws nothing itself. -->
+  <AudioVisualizer active={hearingYou} />
 
   <!-- Wake Word Toggle -->
   <button
@@ -869,7 +897,6 @@
     border-color: var(--danger);
     background: var(--danger-bg);
     color: var(--danger);
-    animation: breathe 1.5s ease-in-out infinite;
   }
 
   .voice-starting {
@@ -894,8 +921,13 @@
     inset: -4px;
     border-radius: 50%;
     border: 2px solid color-mix(in srgb, var(--accent) calc(var(--intensity, 0) * 60%), transparent);
-    animation: pulse-expand 1s ease-out infinite;
+    opacity: 0;
     pointer-events: none;
+  }
+
+  /* The ring pulses only while Heliox is taking in speech; always-listening at rest keeps it still. */
+  .voice-btn.hearing .pulse-ring {
+    animation: pulse-expand 1s ease-out infinite;
   }
 
   .voice-btn.listening .pulse-ring {
@@ -910,14 +942,6 @@
     100% {
       transform: scale(1.6);
       opacity: 0;
-    }
-  }
-
-  @keyframes breathe {
-    0%,
-    100% {
-    }
-    50% {
     }
   }
 
