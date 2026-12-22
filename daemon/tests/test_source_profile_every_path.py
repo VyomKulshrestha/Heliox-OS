@@ -30,7 +30,9 @@ from pilot.workflows.checkpoints import POLICY_DENIED_STATUS, WorkflowCheckpoint
 GATEWAY_DENIED = "gateway_denied"
 
 # Refused by every source's profile except the typed one (deny lists or the system-control ceiling), allowed for the
-# system agent, which carries it on the orchestrator path. Each test checks that before relying on it.
+# system agent, which carries it on the orchestrator path. Each test checks that before relying on it. A person
+# speaking may ask for it too and gets a card only a click approves (tests/test_spoken_requests_ask_for_a_click.py),
+# so the spoken paths below use a step only a typed request may run (``_typed_only``).
 REFUSED = ActionType.POWER_SHUTDOWN
 # Allowed for every source: the paths below still run what a source may do.
 ALLOWED = ActionType.NOTIFY
@@ -59,6 +61,27 @@ def _action(action_type: ActionType, target: str = "x") -> Action:
 
 def _plan(*types: ActionType) -> ActionPlan:
     return ActionPlan(actions=[_action(t, f"step{i}") for i, t in enumerate(types)], explanation="p", raw_input="do it")
+
+
+def _typed_only(target: str = "x") -> Action:
+    """A step only a typed request may run: it asks for administrator rights."""
+    from pilot.actions import ShellCommandParams
+
+    return Action(
+        action_type=ActionType.SHELL_COMMAND,
+        target=target,
+        parameters=ShellCommandParams(command="apt-get update", elevated=True),
+    )
+
+
+def _refused_plan(source: str, *types: ActionType) -> ActionPlan:
+    """``_plan``, with REFUSED for a spoken source replaced by a step only a typed request may run."""
+    plan = _plan(*types)
+    if source == InvocationSource.VOICE.value:
+        plan.actions = [
+            _typed_only(action.target) if action.action_type == REFUSED else action for action in plan.actions
+        ]
+    return plan
 
 
 def _gateway(config: PilotConfig | None = None) -> AgentGateway:
@@ -200,9 +223,11 @@ def _refused_by(source: InvocationSource, override: TaskScopeOverride | None = N
 def test_the_refused_step_is_refused_by_every_source_but_the_typed_one():
     assert not _refused_by(InvocationSource.INTERACTIVE)
     assert not _refused_by(InvocationSource.SYSTEM_AGENT)
+    # Spoken: asked for with a card, not refused; what only typing may do stays refused.
+    assert not _refused_by(InvocationSource.VOICE)
+    assert source_scope.refusals(_gateway(), [_typed_only()], InvocationSource.VOICE, None)
     for source in (
         InvocationSource.AUTONOMOUS,
-        InvocationSource.VOICE,
         InvocationSource.GESTURE,
         InvocationSource.MCP,
         InvocationSource.NEURAL,
@@ -319,7 +344,7 @@ async def test_a_voice_or_gesture_workflow_runs_under_its_profile_on_every_path(
     gateway = _gateway()
     executor = GatewayExecutor(gateway)
     orch = orchestrator(gateway, executor) if path == "orchestrator" else None
-    autonomous = _autonomous(executor, [_plan(REFUSED)], orch)
+    autonomous = _autonomous(executor, [_refused_plan(source.value, REFUSED)], orch)
 
     step = await autonomous.execute_goal("do it", invocation_source=source)
 
@@ -375,10 +400,10 @@ async def test_a_protocol_specialist_is_checked_under_the_plans_source_too():
         calendar = ProtocolSpecialist(AgentRole.CALENDAR)
         orch._agents[AgentRole.CALENDAR] = calendar
         orch._action_registry[ActionType.CALENDAR_DELETE_EVENT] = AgentRole.CALENDAR
-        plan = _plan(ActionType.CALENDAR_DELETE_EVENT)  # DESTRUCTIVE: the calendar agent may, a voice request may not
+        plan = _plan(ActionType.CALENDAR_DELETE_EVENT)  # DESTRUCTIVE: the calendar agent may, a phone request may not
 
-        voice = await orch.execute_plan("do it", plan, source=InvocationSource.VOICE)
-        assert voice[0].success is False and calendar.ran == []
+        phone = await orch.execute_plan("do it", plan, source=InvocationSource.PHONE)
+        assert phone[0].success is False and calendar.ran == []
         typed = await orch.execute_plan("do it", plan, source=InvocationSource.INTERACTIVE)
         assert typed[0].success is True and calendar.ran == ["step0"]
     finally:
@@ -434,7 +459,7 @@ async def test_a_resumed_plan_runs_under_the_source_it_was_made_under(tmp_path, 
     server, executor, person = _resume_server(checkpoints, gateway)
     if path == "orchestrator":
         server._orchestrator = orchestrator(gateway, executor)
-    plan = _plan(ALLOWED, REFUSED)
+    plan = _refused_plan(stored, ALLOWED, REFUSED)
     await checkpoints.start_plan("plan-1", "do it", plan, source=stored)
     await checkpoints.record_result("plan-1", ActionResult(action=plan.actions[0], success=True, output="a"))
     if approval == "approved":

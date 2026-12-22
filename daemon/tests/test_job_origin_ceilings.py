@@ -483,11 +483,20 @@ async def test_each_entry_records_the_origin_it_is():
 
 
 @pytest.mark.asyncio
-async def test_a_spoken_job_refused_what_typing_allows_says_the_spoken_sentence():
+async def test_a_spoken_job_refused_what_typing_allows_says_the_spoken_sentence(monkeypatch):
+    from pilot.actions import ShellCommandParams
     from pilot.failure_sentences import SPOKEN_REFUSAL
+    from pilot.security import run_rules
     from pilot.server import GATEWAY_SPOKEN_SENTENCE
 
-    job, executor, _ = await _run(JobOrigin.SPOKEN, _action(ActionType.SHELL_COMMAND, "whoami"))
+    # Administrator rights: only a typed request may ask for them (the system with an elevation route).
+    monkeypatch.setattr(run_rules, "elevation_platform", lambda: "linux")
+    step = Action(
+        action_type=ActionType.SHELL_COMMAND,
+        target="whoami",
+        parameters=ShellCommandParams(command="whoami", elevated=True),
+    )
+    job, executor, _ = await _run(JobOrigin.SPOKEN, step)
     assert executor.ran == [] and job.refusal == SPOKEN_REFUSAL == GATEWAY_SPOKEN_SENTENCE
 
 

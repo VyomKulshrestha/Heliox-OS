@@ -44,10 +44,12 @@ async def test_a_family_missing_from_a_profile_is_read_only():
         max_tier={ActionFamily.BROWSING.value: int(PermissionTier.SYSTEM_MODIFY)}
     )
 
-    shell = await _gateway(config).authorize(_plan(ActionType.SHELL_COMMAND), InvocationSource.VOICE)
+    gateway = _gateway(config)
+    shell = _plan(ActionType.SHELL_COMMAND).actions
 
-    assert shell.allowed is False
-    assert "READ_ONLY" in shell.reasons[0]
+    # What the voice profile allows without a card: nothing of the missing family.
+    refused = gateway.preview_denials(shell, [InvocationSource.VOICE], spoken=False)
+    assert refused and "READ_ONLY" in refused[0][1]
 
 
 @pytest.mark.asyncio
