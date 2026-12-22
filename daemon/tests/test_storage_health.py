@@ -161,8 +161,16 @@ async def test_a_daemon_that_cannot_write_its_data_folder_keeps_answering_and_st
     from pilot import server as server_module
 
     store, told = health
-    checks = iter([OSError(errno.EROFS, "Read-only file system"), None])
-    monkeypatch.setattr(storage_health, "preflight", lambda _folder: next(checks))
+    # The folder stays read-only until the test says otherwise. The rechecks run on their own timer, so on a slow
+    # runner several can happen before the first assertion; none of them may find a writable folder by chance.
+    folder = {"writable": False}
+    checks: list[str] = []
+
+    def preflight(_folder):
+        checks.append("writable" if folder["writable"] else "read_only")
+        return None if folder["writable"] else OSError(errno.EROFS, "Read-only file system")
+
+    monkeypatch.setattr(storage_health, "preflight", preflight)
     monkeypatch.setattr(server_module, "STORAGE_RECHECK_SECONDS", 0.05)
     monkeypatch.setattr("pilot.config.RUNTIME_DIR", tmp_path / "runtime")  # never the real token files
     config = PilotConfig()
@@ -175,11 +183,14 @@ async def test_a_daemon_that_cannot_write_its_data_folder_keeps_answering_and_st
     try:
         assert server._server is not None  # listening: ping, health and status answer
         assert store.status()["kind"] == "read_only"
-        for _ in range(100):
-            if server.initialize.await_count:
-                break
-            await asyncio.sleep(0.02)
+        assert server._startup.state == "waiting_for_storage"
+        assert server.initialize.await_count == 0  # nothing that needs the folder starts while it is read-only
+
+        folder["writable"] = True  # the folder is fixed; the next timed recheck finds it
+        async with asyncio.timeout(60):  # a ceiling for a test that is already failing, not a timing
+            await server._storage_wait_task
         server.initialize.assert_awaited_once()  # started once the folder could be written again
+        assert checks[0] == "read_only" and checks[-1] == "writable" and checks.count("writable") == 1
         assert store.status() is None
         said = [
             call.args for call in server._broadcast_notification.await_args_list if call.args[0] == "storage_problem"
