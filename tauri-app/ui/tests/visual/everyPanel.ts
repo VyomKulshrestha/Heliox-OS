@@ -2,10 +2,11 @@
  * The daemon's answers that make every Settings panel show its rows, for gotoApp's everyPanel option.
  *
  * Without them the mock leaves these reads unanswered and the panels stay on "Loading" or their empty state, so a
- * test of Settings' rows would never see them: the Agent Gateway editor's 27 source profiles, narration,
+ * test of Settings' rows would never see them: the Agent Gateway editor's 29 source profiles, narration,
  * supervision, the speech-model list. The shapes are the daemon's own: the speech models come from the manifest
  * the daemon serves (daemon/pilot/system/speech_models.json), the gateway profiles from
- * pilot.security.gateway.DEFAULT_SOURCE_PROFILES (fixtures/gateway-source-profiles.json, written from it).
+ * pilot.security.gateway.DEFAULT_SOURCE_PROFILES as the daemon's gateway_policy_get answers them, the denials
+ * Heliox fixes apart (fixtures/gateway-source-profiles.json, written from that answer).
  */
 
 import { readFileSync } from "node:fs";

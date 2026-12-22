@@ -21,6 +21,7 @@
     "autonomous",
     "web_agent",
     "voice",
+    "phone",
     "gesture",
     "self_healing",
     // One profile per AgentOrchestrator specialist role -- see
@@ -35,6 +36,16 @@
     "calendar_agent",
     "semantic_search_agent",
   ];
+
+  // Why a profile's fixed denials are fixed, said under them; the background profiles share the default.
+  const FIXED_NOTES: Record<string, string> = {
+    phone:
+      "A request from a paired phone never runs these: they read this computer's screen, clipboard, environment " +
+      "or command lines, call the desktop bus or schedule system tasks. No setting here lifts them.",
+  };
+  const FIXED_NOTE =
+    "A job nobody started never runs these: they read the screen, the clipboard or secrets, or run commands that " +
+    "nothing isolates. No setting here lifts them.";
 
   let profiles = $state<Record<string, SourceProfile>>({});
   // The policy as the daemon last reported or accepted it; edits are measured against this.
@@ -237,10 +248,7 @@
                 <code class="deny-tag">{actionType}</code>
               {/each}
             </div>
-            <p class="fixed-note">
-              A job nobody started never runs these: they read the screen, the clipboard or secrets, or run commands
-              that nothing isolates. No setting here lifts them.
-            </p>
+            <p class="fixed-note">{FIXED_NOTES[name] ?? FIXED_NOTE}</p>
           {/if}
         </div>
       {/each}

@@ -7,7 +7,8 @@
       "other": 4
     },
     "deny_action_types": [],
-    "allow_root": true
+    "allow_root": true,
+    "fixed_deny_action_types": []
   },
   "autonomous": {
     "max_tier": {
@@ -17,17 +18,29 @@
       "other": 2
     },
     "deny_action_types": [
+      "power_restart",
+      "power_shutdown",
+      "registry_write"
+    ],
+    "allow_root": false,
+    "fixed_deny_action_types": [
       "browser_execute_js",
       "clipboard_read",
       "code_execute",
       "dbus_call",
       "env_get",
       "env_list",
-      "power_restart",
-      "power_shutdown",
+      "keyboard_hold",
+      "keyboard_hotkey",
+      "keyboard_press",
+      "keyboard_type",
+      "mouse_click",
+      "mouse_double_click",
+      "mouse_drag",
+      "mouse_right_click",
+      "plugin_call",
       "process_info",
       "pty_exec",
-      "registry_write",
       "schedule_create",
       "screen_accessibility_snapshot",
       "screen_analyze",
@@ -38,10 +51,10 @@
       "screenshot",
       "shell_command",
       "shell_script",
+      "skill_run",
       "ssh_command",
       "ssh_script"
-    ],
-    "allow_root": false
+    ]
   },
   "trigger_steps": {
     "max_tier": {
@@ -51,7 +64,8 @@
       "other": 3
     },
     "deny_action_types": [],
-    "allow_root": false
+    "allow_root": false,
+    "fixed_deny_action_types": []
   },
   "web_agent": {
     "max_tier": {
@@ -63,7 +77,33 @@
     "deny_action_types": [
       "browser_execute_js"
     ],
-    "allow_root": false
+    "allow_root": false,
+    "fixed_deny_action_types": []
+  },
+  "phone": {
+    "max_tier": {
+      "shell": 1,
+      "browsing": 1,
+      "system_control": 1,
+      "other": 2
+    },
+    "deny_action_types": [],
+    "allow_root": false,
+    "fixed_deny_action_types": [
+      "clipboard_read",
+      "dbus_call",
+      "env_get",
+      "env_list",
+      "process_info",
+      "schedule_create",
+      "screen_accessibility_snapshot",
+      "screen_analyze",
+      "screen_detect_elements",
+      "screen_element_map",
+      "screen_find_text",
+      "screen_ocr",
+      "screenshot"
+    ]
   },
   "voice": {
     "max_tier": {
@@ -73,7 +113,8 @@
       "other": 2
     },
     "deny_action_types": [],
-    "allow_root": false
+    "allow_root": false,
+    "fixed_deny_action_types": []
   },
   "gesture": {
     "max_tier": {
@@ -83,7 +124,8 @@
       "other": 1
     },
     "deny_action_types": [],
-    "allow_root": false
+    "allow_root": false,
+    "fixed_deny_action_types": []
   },
   "neural": {
     "max_tier": {
@@ -245,7 +287,8 @@
       "mcp_list_tools",
       "mcp_call_tool"
     ],
-    "allow_root": false
+    "allow_root": false,
+    "fixed_deny_action_types": []
   },
   "mcp": {
     "max_tier": {
@@ -261,7 +304,8 @@
       "power_logout",
       "registry_write"
     ],
-    "allow_root": false
+    "allow_root": false,
+    "fixed_deny_action_types": []
   },
   "self_healing": {
     "max_tier": {
@@ -271,18 +315,30 @@
       "other": 2
     },
     "deny_action_types": [
+      "power_logout",
+      "power_restart",
+      "power_shutdown",
+      "registry_write"
+    ],
+    "allow_root": false,
+    "fixed_deny_action_types": [
       "browser_execute_js",
       "clipboard_read",
       "code_execute",
       "dbus_call",
       "env_get",
       "env_list",
-      "power_logout",
-      "power_restart",
-      "power_shutdown",
+      "keyboard_hold",
+      "keyboard_hotkey",
+      "keyboard_press",
+      "keyboard_type",
+      "mouse_click",
+      "mouse_double_click",
+      "mouse_drag",
+      "mouse_right_click",
+      "plugin_call",
       "process_info",
       "pty_exec",
-      "registry_write",
       "schedule_create",
       "screen_accessibility_snapshot",
       "screen_analyze",
@@ -293,10 +349,10 @@
       "screenshot",
       "shell_command",
       "shell_script",
+      "skill_run",
       "ssh_command",
       "ssh_script"
-    ],
-    "allow_root": false
+    ]
   },
   "system_agent": {
     "max_tier": {
@@ -306,7 +362,8 @@
       "other": 4
     },
     "deny_action_types": [],
-    "allow_root": true
+    "allow_root": true,
+    "fixed_deny_action_types": []
   },
   "ssh_agent": {
     "max_tier": {
@@ -316,7 +373,8 @@
       "other": 0
     },
     "deny_action_types": [],
-    "allow_root": false
+    "allow_root": false,
+    "fixed_deny_action_types": []
   },
   "code_agent": {
     "max_tier": {
@@ -326,7 +384,8 @@
       "other": 1
     },
     "deny_action_types": [],
-    "allow_root": false
+    "allow_root": false,
+    "fixed_deny_action_types": []
   },
   "monitor_agent": {
     "max_tier": {
@@ -336,7 +395,8 @@
       "other": 1
     },
     "deny_action_types": [],
-    "allow_root": false
+    "allow_root": false,
+    "fixed_deny_action_types": []
   },
   "comm_agent": {
     "max_tier": {
@@ -346,7 +406,8 @@
       "other": 2
     },
     "deny_action_types": [],
-    "allow_root": false
+    "allow_root": false,
+    "fixed_deny_action_types": []
   },
   "rss_agent": {
     "max_tier": {
@@ -356,7 +417,8 @@
       "other": 1
     },
     "deny_action_types": [],
-    "allow_root": false
+    "allow_root": false,
+    "fixed_deny_action_types": []
   },
   "calendar_agent": {
     "max_tier": {
@@ -366,7 +428,8 @@
       "other": 3
     },
     "deny_action_types": [],
-    "allow_root": false
+    "allow_root": false,
+    "fixed_deny_action_types": []
   },
   "forensics_agent": {
     "max_tier": {
@@ -376,7 +439,8 @@
       "other": 0
     },
     "deny_action_types": [],
-    "allow_root": false
+    "allow_root": false,
+    "fixed_deny_action_types": []
   },
   "semantic_search_agent": {
     "max_tier": {
@@ -386,7 +450,8 @@
       "other": 0
     },
     "deny_action_types": [],
-    "allow_root": false
+    "allow_root": false,
+    "fixed_deny_action_types": []
   },
   "file_agent": {
     "max_tier": {
@@ -396,7 +461,8 @@
       "other": 1
     },
     "deny_action_types": [],
-    "allow_root": false
+    "allow_root": false,
+    "fixed_deny_action_types": []
   },
   "package_agent": {
     "max_tier": {
@@ -406,7 +472,8 @@
       "other": 3
     },
     "deny_action_types": [],
-    "allow_root": false
+    "allow_root": false,
+    "fixed_deny_action_types": []
   },
   "service_agent": {
     "max_tier": {
@@ -416,7 +483,8 @@
       "other": 0
     },
     "deny_action_types": [],
-    "allow_root": false
+    "allow_root": false,
+    "fixed_deny_action_types": []
   },
   "desktop_agent": {
     "max_tier": {
@@ -426,7 +494,8 @@
       "other": 1
     },
     "deny_action_types": [],
-    "allow_root": false
+    "allow_root": false,
+    "fixed_deny_action_types": []
   },
   "automation_agent": {
     "max_tier": {
@@ -436,7 +505,8 @@
       "other": 3
     },
     "deny_action_types": [],
-    "allow_root": false
+    "allow_root": false,
+    "fixed_deny_action_types": []
   },
   "integration_agent": {
     "max_tier": {
@@ -446,7 +516,8 @@
       "other": 2
     },
     "deny_action_types": [],
-    "allow_root": false
+    "allow_root": false,
+    "fixed_deny_action_types": []
   },
   "vision_agent": {
     "max_tier": {
@@ -456,7 +527,8 @@
       "other": 0
     },
     "deny_action_types": [],
-    "allow_root": false
+    "allow_root": false,
+    "fixed_deny_action_types": []
   },
   "plugin_runtime_agent": {
     "max_tier": {
@@ -466,7 +538,8 @@
       "other": 2
     },
     "deny_action_types": [],
-    "allow_root": false
+    "allow_root": false,
+    "fixed_deny_action_types": []
   },
   "network_agent": {
     "max_tier": {
@@ -476,7 +549,8 @@
       "other": 1
     },
     "deny_action_types": [],
-    "allow_root": false
+    "allow_root": false,
+    "fixed_deny_action_types": []
   },
   "git_agent": {
     "max_tier": {
@@ -486,6 +560,7 @@
       "other": 2
     },
     "deny_action_types": [],
-    "allow_root": false
+    "allow_root": false,
+    "fixed_deny_action_types": []
   }
 }

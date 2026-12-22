@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import GatewayPolicyEditor from "./GatewayPolicyEditor.svelte";
+import daemonProfiles from "../../../tests/visual/fixtures/gateway-source-profiles.json";
 
 const daemonMocks = vi.hoisted(() => ({ call: vi.fn(), onNotification: vi.fn(), offNotification: vi.fn() }));
 
@@ -215,5 +216,17 @@ describe("gateway policy editing", () => {
         { profile: "autonomous", max_tier: { shell: 0 } },
       ]),
     );
+  });
+
+  it("shows the phone profile, with the reads only someone at the computer may do as fixed", async () => {
+    serve(daemonProfiles as unknown as Record<string, Profile>);
+
+    render(GatewayPolicyEditor);
+    const fixed = await screen.findByLabelText("Fixed denials for phone");
+    for (const actionType of ["screenshot", "clipboard_read", "env_get", "process_info", "schedule_create"]) {
+      expect(fixed.textContent).toContain(actionType);
+    }
+    expect(screen.getByText(/A request from a paired phone never runs these/)).toBeTruthy();
+    expect(screen.getByLabelText("shell ceiling for phone")).toBeTruthy();
   });
 });

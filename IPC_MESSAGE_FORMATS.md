@@ -988,17 +988,21 @@ Verify the HMAC hash-chain integrity of the Agent Gateway audit log — a separa
 
 #### `gateway_policy_get`
 Return the current per-`InvocationSource` enforced floors. The shipped set has
-25 profiles:
+29 profiles:
 
-`interactive`, `autonomous`, `voice`, `gesture`, `self_healing`,
-`system_agent`, `ssh_agent`, `code_agent`, `web_agent`, `monitor_agent`,
-`comm_agent`, `rss_agent`, `calendar_agent`, `forensics_agent`,
-`semantic_search_agent`, `file_agent`, `package_agent`, `service_agent`,
-`desktop_agent`, `automation_agent`, `integration_agent`, `vision_agent`,
-`plugin_runtime_agent`, `network_agent`, and `git_agent`.
+`interactive`, `autonomous`, `trigger_steps`, `web_agent`, `phone`, `voice`, `gesture`, `neural`, `mcp`,
+`self_healing`, `system_agent`, `ssh_agent`, `code_agent`, `monitor_agent`, `comm_agent`, `rss_agent`,
+`calendar_agent`, `forensics_agent`, `semantic_search_agent`, `file_agent`, `package_agent`, `service_agent`,
+`desktop_agent`, `automation_agent`, `integration_agent`, `vision_agent`, `plugin_runtime_agent`,
+`network_agent`, and `git_agent`.
 
 Communication and Email are separate runtime providers that intentionally share
-the `comm_agent` gateway profile.
+the `comm_agent` gateway profile. `phone` is a request from a paired phone; `trigger_steps` is a trigger's stored
+steps.
+
+`fixed_deny_action_types` lists the denials Heliox fixes in code for a source (`autonomous`, `self_healing` and
+`phone`; empty for the others), enforced whatever the saved profile says; `deny_action_types` is then the saved list
+without them. The fixed ones are never sent back with `gateway_policy_update`.
 
 **Params:** `{}`
 
@@ -1010,8 +1014,9 @@ the `comm_agent` gateway profile.
   "profiles": {
     "autonomous": {
       "max_tier": { "shell": 2, "browsing": 2, "system_control": 1, "other": 2 },
-      "deny_action_types": ["browser_execute_js", "power_shutdown", "power_restart", "registry_write"],
-      "allow_root": false
+      "deny_action_types": ["power_restart", "power_shutdown", "registry_write"],
+      "allow_root": false,
+      "fixed_deny_action_types": ["browser_execute_js", "clipboard_read", "screenshot", "shell_command"]
     }
   }
 }
@@ -2299,10 +2304,14 @@ Submit a goal for fire-and-forget autonomous background execution.
     "goal": "organize my Downloads folder",
     "status": "pending",
     "steps": [],
-    "source": "text"
+    "source": "text",
+    "origin": "typed"
   }
 }
 ```
+`origin` is who started the job, recorded once when it is born: `typed`, `spoken`, `gesture`, `phone`,
+`suggestion`, `maker` (a trigger, a scheduled run or a recording, run with what its maker could do) or `strict` (a
+job nobody started). It decides the job's ceiling (`pilot.security.source_scope.job_ceiling`).
 
 #### `autonomous_cancel`
 Cancel a running autonomous job, or dismiss an interrupted one.
@@ -4064,6 +4073,10 @@ the notice is the sentence alone, by the file's name (`{"text": "watched.txt cha
 action answers with the removed entry plus `deleted`, `watched` (the file's name) and `others_watching`, how many
 triggers still watch the same file ("I've removed the trigger that tells you when watched.txt changes. The other
 one still watches it.").
+
+A job's approval card raised while no window is open arrives the same way once per job, with `"kind": "job"` and
+`"id": "job-waits:<job id>"` (`{"text": "\"rename the photos\" is waiting for your approval. Open Heliox to answer
+it."}`); it is spoken only while the voice is on, and the card is shown to a window that connects while it waits.
 
 #### `verification_late`
 Broadcast, and spoken, when a check that went on behind a reply (the reply waits about 3 s for a plan's checks)

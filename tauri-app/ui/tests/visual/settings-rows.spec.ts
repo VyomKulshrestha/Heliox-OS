@@ -40,7 +40,7 @@ test.describe("Settings rows", () => {
       await expect(page.getByTestId("disagree")).toBeVisible();
       await expect(page.getByTestId("planner-model")).toBeVisible();
       if (provider === "cloud") await expect(page.getByTestId("talk-model")).toBeVisible();
-      await expect(page.locator(".settings-panel .profile-card")).toHaveCount(27);
+      await expect(page.locator(".settings-panel .profile-card")).toHaveCount(29);
       await expect(
         page
           .locator(".settings-panel .setting-row")
