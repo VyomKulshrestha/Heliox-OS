@@ -85,9 +85,9 @@ User intent → Planner → Permission and risk gates → Specialist → Executo
                     ↘ durable task state, memory, audit, cancellation and recovery ↗
 ```
 
-Published release: **v0.16.0** · Windows is the primary hardware-development platform.
+Published release: **v0.17.0** · Windows is the primary hardware-development platform.
 
-v0.16.0 adds a to-do list, "tell me when" watchers, repeating reminders and reminders for when an app opens, good morning and good night, habits, focus history, quick answers (sums, conversions, dates and world time), a password generator, answers about your files and downloads, a "why is my computer slow?" health check, opt-in clipboard history kept in memory, snippets and focus heads-ups. All 91 built-in commands are answered in code without a model. It builds on v0.15.0's per-task undo, signed task receipts, activity timeline and Today tab, and on v0.14.0's consented co-adaptation study, accessibility-grounded desktop control, durable autonomy, MCP tools and fail-closed approvals. Provider subscriptions, integrations, peers, hardware inputs, and host actions remain subject to their documented availability and safety boundaries.
+v0.17.0 adds spoken conversation in real time (Heliox stops when you start speaking), the live companion that points out a slip at your next pause, approval cards that say in one sentence what each step will do with the three reviewers' answers in one strip, a click in the window as the only approval for anything a spoken request asks, independent checks after 85 of the 106 actions that change something, an undo that names what it could not put back, background jobs and triggers limited to what the person who made them could do, a dark window, a "Speak aloud" switch and a first run that shows each download's size before it starts ([release notes](docs/releases/v0.17.0.md)). It builds on v0.16.0's built-in commands answered in code, v0.15.0's per-task undo, signed task receipts and activity timeline, and v0.14.0's MCP tools and fail-closed approvals. Provider subscriptions, integrations, peers, hardware inputs, and host actions remain subject to their documented availability and safety boundaries.
 
 ## Why Heliox
 

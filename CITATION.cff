@@ -1,11 +1,11 @@
 cff-version: 1.2.0
 message: "If you use Heliox OS in research or a public project, please cite this software."
-title: "Heliox OS: Open-Source AI System Control Agent"
+title: "Heliox OS: an open-source desktop agent that shows the plan, has it checked before it acts, and can put things back afterwards"
 type: software
 authors:
   - family-names: Kulshrestha
     given-names: Vyom
-version: 0.16.0
+version: 0.17.0
 license: MIT
 repository-code: "https://github.com/VyomKulshrestha/Heliox-OS"
 url: "https://www.helioxos.dev/"

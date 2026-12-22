@@ -6,6 +6,13 @@
     <description>Verified release milestones generated from the Heliox daemon changelog.</description>
     <language>en</language>
     <item>
+      <title>Heliox OS 0.17.0 — Conversation, the Live Companion and Plain Approval Cards</title>
+      <link>https://github.com/VyomKulshrestha/Heliox-OS/releases/tag/v0.17.0</link>
+      <guid isPermaLink="false">heliox-0.17.0</guid>
+      <pubDate>Wed, 23 Dec 2026 00:00:00 +0000</pubDate>
+      <description>Real-time spoken conversation, the live companion, approval cards that say what each step does, clicked approvals for spoken requests, checks after actions, undo that names what it left, jobs limited to their maker, a dark window and a new first run</description>
+    </item>
+    <item>
       <title>Heliox OS 0.16.0 — To-dos, Watchers, Habits and Quick Answers</title>
       <link>https://github.com/VyomKulshrestha/Heliox-OS/releases/tag/v0.16.0</link>
       <guid isPermaLink="false">heliox-0.16.0</guid>

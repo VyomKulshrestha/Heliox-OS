@@ -1,11 +1,11 @@
 # Heliox OS Source Repository
 
-> Heliox OS is an open-source desktop AI system-control agent. This index routes language models and coding agents to the repository's authoritative product, architecture, safety, and contribution documentation.
+> Heliox OS is an open-source desktop agent: tell it what you want done on your computer, and it shows the plan, has it checked before it acts, and can put things back afterwards. This index routes language models and coding agents to the repository's authoritative product, architecture, safety, and contribution documentation.
 
 Important interpretation notes:
 
 - Heliox OS is a desktop application, not an operating-system kernel or a replacement for Windows, macOS, or Linux.
-- The published v0.16.0 installers declare 162 action types across 21 executable specialists. Provider coverage does not establish universal host availability or independent outcome verification.
+- The published v0.17.0 installers declare 162 action types across 21 executable specialists. Provider coverage does not establish universal host availability or independent outcome verification.
 - Commands run through typed permissions, confirmation gates, verification, and recovery controls; documentation must not imply unrestricted autonomy.
 - Neural-intent support is research infrastructure. Synthetic and recorded-EEG tests do not establish live brain control, human accuracy, medical use, or clinical efficacy.
 - Local-first features can still call explicitly configured model or integration providers. Current `main` supports local Ollama plus Gemini, OpenAI, OpenRouter, Claude, and Meta adapters. OpenRouter accepts exact catalog model IDs, including current DeepSeek IDs; this is not a claim that every catalog model is a separately integrated backend. Consult the privacy and security documents before making data-handling claims.
@@ -30,6 +30,8 @@ Important interpretation notes:
 - [Evidence and Limitations](https://github.com/VyomKulshrestha/Heliox-OS/blob/main/proof.md): Generated action coverage, live CI links, measured local latency, hardware claim boundaries, known limitations, and representative closed regressions.
 - [Current software benchmark bundle](https://github.com/VyomKulshrestha/Heliox-OS/blob/main/docs/evidence/software-benchmarks-2026-10-26.json): v0.16.0 measurements from 26 October 2026, including the built-in command suite (91/91 commands answered in code), with the measured source commit, host environment, sample counts and exclusions.
 - [Security: undo, receipts, timeline and your data](https://github.com/VyomKulshrestha/Heliox-OS/blob/main/docs/SECURITY_DESIGN.md): Per-task undo computed in code (never by a model), Ed25519-signed hash-chained task receipts, the opt-in activity timeline (names and titles only, never pixels or screen text), focus sessions that never hold approvals, phone requests the phone can never approve, and backups that never include settings, tokens or keys.
+- [Security: code, commands, jobs and approvals](https://github.com/VyomKulshrestha/Heliox-OS/blob/main/docs/SECURITY_DESIGN.md): Code a model writes runs isolated or asks; shell commands and writes into places the system runs by itself ask every time; a background job or a trigger's stored steps may do only what the person who started or made them could do; a spoken request may ask for what a typed one may, and only a click in the window approves it.
+- [Spoken conversation, measured](https://github.com/VyomKulshrestha/Heliox-OS/blob/main/docs/INTERACTION_MODEL.md#3-measured): Time from the last spoken word to the answer's first sound, per voice, median and slowest turn, with the date and conditions of the measurement.
 - [Security: lists, watchers, clipboard and helpers](https://github.com/VyomKulshrestha/Heliox-OS/blob/main/docs/SECURITY_DESIGN.md): The v0.16.0 built-in commands run no action; watchers only look; clipboard history is opt-in and memory-only; text that looks like a password or key is never kept, saved or read aloud; generated passwords go to the clipboard only.
 - [Assistance co-adaptation](https://github.com/VyomKulshrestha/Heliox-OS/blob/main/docs/COADAPTATION.md): Opt-in selection study, purpose-specific consent, presentation-only authority and simulated-user evidence. Tuning-family results do not establish an improvement for real people.
 - [Neural Intent](https://github.com/VyomKulshrestha/Heliox-OS/blob/main/docs/NEURAL_INTENT.md): Synthetic-board, recorded-EEG, provenance, calibration, and live-hardware claim boundaries.
@@ -39,8 +41,8 @@ Important interpretation notes:
 ## Releases and Support
 
 - [Releases](https://github.com/VyomKulshrestha/Heliox-OS/releases): Published desktop installers and release notes.
-- [v0.16.0 release notes](https://github.com/VyomKulshrestha/Heliox-OS/blob/main/docs/releases/v0.16.0.md): Current features, verification snapshot, upgrade guidance, and evidence boundaries.
-- [v0.15.0 release notes](https://github.com/VyomKulshrestha/Heliox-OS/blob/main/docs/releases/v0.15.0.md): Previous release (undo, signed receipts, activity timeline).
+- [v0.17.0 release notes](https://github.com/VyomKulshrestha/Heliox-OS/blob/main/docs/releases/v0.17.0.md): Current features, upgrade guidance, known limits, and fixed issues.
+- [v0.16.0 release notes](https://github.com/VyomKulshrestha/Heliox-OS/blob/main/docs/releases/v0.16.0.md): Previous release (to-dos, watchers, habits, quick answers).
 - [Generated Changelog](https://github.com/VyomKulshrestha/Heliox-OS/blob/main/changelog.md): Release milestones generated from the changelog shipped by the daemon.
 - [Machine-readable Releases](https://github.com/VyomKulshrestha/Heliox-OS/blob/main/releases.json): Current version and structured release features.
 - [JSON Feed](https://github.com/VyomKulshrestha/Heliox-OS/blob/main/releases.feed.json): JSON Feed 1.1 release updates.

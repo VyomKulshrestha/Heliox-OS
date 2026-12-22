@@ -72,7 +72,7 @@ jobs:
         run: |
           required_checks=(
             "Svelte (Prettier + Build)"
-            "Visual Regression (ubuntu-latest)"
+            "Visual Regression (ubuntu-24.04)"
             "Visual Regression (windows-latest)"
             "Visual Regression (macos-latest)"
             "Rust (Clippy + Fmt)"

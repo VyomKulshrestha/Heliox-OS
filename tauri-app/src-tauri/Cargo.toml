@@ -1,8 +1,8 @@
 [package]
 name = "heliox-os"
-version = "0.16.0"
+version = "0.17.0"
 edition = "2021"
-description = "Heliox OS — AI System Control Agent"
+description = "Heliox OS: tell it what you want done on your computer. It shows the plan, has it checked before it acts, and can put things back afterwards."
 license = "MIT"
 
 [build-dependencies]

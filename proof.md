@@ -4,7 +4,7 @@
 
 Evidence snapshot date: **2026-10-26**
 
-Product version: **0.16.0**
+Product version: **0.17.0**
 
 ## Capability and routing evidence
 

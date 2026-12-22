@@ -10,11 +10,85 @@ from typing import Any
 
 logger = logging.getLogger("pilot.changelog")
 
-VERSION = "0.16.0"
-PUBLIC_RELEASE_VERSION = "0.16.0"
-PUBLISHED_RELEASE_VERSIONS = ("0.16.0", "0.15.0", "0.14.0", "0.13.0", "0.12.0", "0.11.1", "0.9.0")
+VERSION = "0.17.0"
+PUBLIC_RELEASE_VERSION = "0.17.0"
+PUBLISHED_RELEASE_VERSIONS = ("0.17.0", "0.16.0", "0.15.0", "0.14.0", "0.13.0", "0.12.0", "0.11.1", "0.9.0")
 
 CHANGELOG = {
+    "0.17.0": {
+        "title": "Conversation, the Live Companion and Plain Approval Cards",
+        "date": "2026-12-23",
+        "features": [
+            {
+                "name": "Conversation in Real Time",
+                "description": (
+                    "Heliox answers out loud as a conversation and stops when you start speaking. An optional face "
+                    "moves its mouth with the voice. Replies are written as sentences, and the planner plans the "
+                    "request in front of it."
+                ),
+                "jarvis_announce": "You can talk with me now, and I stop as soon as you start speaking.",
+            },
+            {
+                "name": "Plain Approval Cards",
+                "description": (
+                    "Each step on the card says in one sentence what it will do and whether it can be undone, under "
+                    "what you asked. The three reviewers answer in one strip: Clear, Flagged, Stopped or Did not run. "
+                    "A spoken request may ask for what a typed one may; only a click in the window approves it."
+                ),
+                "jarvis_announce": "Each approval card now says what every step will do. Only a click approves it.",
+            },
+            {
+                "name": "Live Companion",
+                "description": (
+                    'Turned on in Settings or by saying "be my live companion", it notices a slip while you type or '
+                    "speak (a weekday that does not match its date, a wrong sum, a pasted key, a risky command) and "
+                    "says so at your next pause. It never reads password fields, Heliox's own window or the apps on "
+                    'the "Apps Heliox never reads" list, which you can edit.'
+                ),
+                "jarvis_announce": "Turn on the live companion, and I'll point out a slip at your next pause.",
+            },
+            {
+                "name": "Checks After Actions and Undo",
+                "description": (
+                    "85 of the 106 actions that change something are checked independently afterwards, and 15 more "
+                    "when the plan declares a check. Undo names anything it could not put back."
+                ),
+                "jarvis_announce": "I check more of my work afterwards, and undo says what it could not put back.",
+            },
+            {
+                "name": "Jobs Keep to Their Maker",
+                "description": (
+                    "A background job or a trigger's stored steps may do only what the person who started or made "
+                    "them could do directly. Code a model writes runs isolated or asks, and a write into a place the "
+                    "system runs by itself asks every time."
+                ),
+                "jarvis_announce": "Background jobs and triggers can now do only what you could do yourself.",
+            },
+            {
+                "name": "A Dark Window and Speak Aloud",
+                "description": (
+                    'The window is dark unless you choose light. "Speak aloud" in Settings, Voice turns Heliox\'s '
+                    "speech off and keeps everything on screen. Settings has a Brain interface section that says what "
+                    "works in software today and what waits for a headset."
+                ),
+                "jarvis_announce": "Turn off Speak aloud in Settings, Voice, and I'll answer on screen only.",
+            },
+            {
+                "name": "First Run and Checked Downloads",
+                "description": (
+                    "Nothing is installed until you press Set up Heliox, and every part shows its size first. A "
+                    "computer without a suitable Python gets a private one. The release workflow attaches SHA256SUMS.txt "
+                    "and makes build attestations for every file."
+                ),
+                "jarvis_announce": "Every part I install now shows its size before it downloads.",
+            },
+        ],
+        "summary": (
+            "Real-time spoken conversation, the live companion, approval cards that say what each step does, clicked "
+            "approvals for spoken requests, checks after actions, undo that names what it left, jobs limited to "
+            "their maker, a dark window and a new first run"
+        ),
+    },
     "0.16.0": {
         "title": "To-dos, Watchers, Habits and Quick Answers",
         "date": "2026-10-26",

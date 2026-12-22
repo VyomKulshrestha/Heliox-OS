@@ -1,12 +1,30 @@
 ---
 title: Heliox OS changelog
 canonical_url: https://www.helioxos.dev/changelog.md
-last_updated: 2026-10-26
+last_updated: 2026-12-23
 ---
 
 # Heliox OS changelog
 
 This page is generated from the changelog shipped by the Heliox daemon. It distinguishes published installers from draft and source-only milestones; current limitations remain in the proof center.
+
+## 0.17.0 — Conversation, the Live Companion and Plain Approval Cards
+
+Status: **Published**
+
+Released: **2026-12-23**
+
+Real-time spoken conversation, the live companion, approval cards that say what each step does, clicked approvals for spoken requests, checks after actions, undo that names what it left, jobs limited to their maker, a dark window and a new first run
+
+- **Conversation in Real Time** — Heliox answers out loud as a conversation and stops when you start speaking. An optional face moves its mouth with the voice. Replies are written as sentences, and the planner plans the request in front of it.
+- **Plain Approval Cards** — Each step on the card says in one sentence what it will do and whether it can be undone, under what you asked. The three reviewers answer in one strip: Clear, Flagged, Stopped or Did not run. A spoken request may ask for what a typed one may; only a click in the window approves it.
+- **Live Companion** — Turned on in Settings or by saying "be my live companion", it notices a slip while you type or speak (a weekday that does not match its date, a wrong sum, a pasted key, a risky command) and says so at your next pause. It never reads password fields, Heliox's own window or the apps on the "Apps Heliox never reads" list, which you can edit.
+- **Checks After Actions and Undo** — 85 of the 106 actions that change something are checked independently afterwards, and 15 more when the plan declares a check. Undo names anything it could not put back.
+- **Jobs Keep to Their Maker** — A background job or a trigger's stored steps may do only what the person who started or made them could do directly. Code a model writes runs isolated or asks, and a write into a place the system runs by itself asks every time.
+- **A Dark Window and Speak Aloud** — The window is dark unless you choose light. "Speak aloud" in Settings, Voice turns Heliox's speech off and keeps everything on screen. Settings has a Brain interface section that says what works in software today and what waits for a headset.
+- **First Run and Checked Downloads** — Nothing is installed until you press Set up Heliox, and every part shows its size first. A computer without a suitable Python gets a private one. The release workflow attaches SHA256SUMS.txt and makes build attestations for every file.
+
+[Release artifacts](https://github.com/VyomKulshrestha/Heliox-OS/releases/tag/v0.17.0)
 
 ## 0.16.0 — To-dos, Watchers, Habits and Quick Answers
 
