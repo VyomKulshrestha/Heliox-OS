@@ -219,3 +219,37 @@ async def test_a_spoken_job_asks_and_a_phone_or_strict_job_is_still_refused():
 
 async def _true() -> bool:
     return True
+
+
+class _ListeningSocket(_Socket):
+    """The window's socket, also keeping what Heliox says aloud about the card while it is open."""
+
+    def __init__(self, server, click: bool) -> None:
+        super().__init__(server, click)
+        self.said_about_card: list[str] = []
+
+    async def send(self, message):
+        if json.loads(message).get("method") == "confirm_required":
+            self.said_about_card.append(str(self.server._interaction_runtime.status().get("approval_line") or ""))
+        await super().send(message)
+
+
+@pytest.mark.asyncio
+async def test_a_spoken_delete_says_its_card_in_the_step_words_and_a_spoken_yes_approves_nothing():
+    from pilot.conversation.handover import APPROVAL_TAIL, is_approval_sentence
+
+    executor = _GatewayExecutor(AgentGateway(PilotConfig(), MagicMock()))
+    server = _server(_Planner(ActionPlan(actions=[_delete()], explanation="As asked.")), executor)
+    server._agent_gateway = executor.gateway
+    server._permission_checker = PermissionChecker(server.config)
+    socket = _ListeningSocket(server, click=False)
+
+    await server._handle_execute({"input": "delete old.md in drafts", "source": "voice"}, socket)
+
+    assert socket.cards() == 1 and len(socket.said_about_card) == 1
+    line = socket.said_about_card[0]
+    assert line.startswith("This one needs your approval. Delete ") and "old.md" in line
+    assert line.endswith(APPROVAL_TAIL) and is_approval_sentence(line) and not ear_faults(line)
+    reply = socket.spoken_yes[0]
+    assert reply["status"] == "approval_requires_dialog" and "never approve" in reply["message"]
+    assert executor.runs == 0  # the spoken yes approved nothing, and the card was declined in the window
