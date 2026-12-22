@@ -57,6 +57,7 @@
             <strong class="title"
               ><span class="sr-only">{`${URGENCY_WORDS[card.urgency] ?? ""} `}</span>{card.title}</strong
             >
+            {#if card.app}<span class="app" data-testid="live-card-app">{card.app}</span>{/if}
             {#if note}<span class="note">{note}</span>{:else if card.spoken}<span
                 class="said"
                 data-testid="live-card-said">Said aloud</span
@@ -74,9 +75,7 @@
           <p class="message">{card.message}</p>
           {#if card.evidence}
             <p class="evidence">
-              <span class="sr-only">About: </span><q>{card.evidence}</q>{#if card.app}<span class="where"
-                  >in {card.app}</span
-                >{/if}
+              <span class="sr-only">About: </span><q>{card.evidence}</q>
             </p>
           {/if}
           {#if $live.explanations[card.id]}
@@ -120,13 +119,24 @@
     border: 1px solid var(--border-strong);
     border-radius: var(--radius-md);
     box-shadow: var(--shadow);
-    animation: arrive var(--dur-slow) var(--ease-out) both;
+    position: relative;
+    animation: arrive var(--dur) var(--ease-out) both;
     transition: opacity var(--dur) ease;
   }
 
-  /* Urgency shows in the header icon (shape and colour) and, for urgent cards, a 1 px danger edge. */
-  .live-card.urgent {
-    border-color: var(--danger);
+  /* Urgency shows in the header icon (shape and colour) and the words read before the title; an urgent card also
+     carries a 3 px danger rule on its left edge, drawn top to bottom once the card has arrived. */
+  .live-card.urgent::before {
+    content: "";
+    position: absolute;
+    top: -1px;
+    bottom: -1px;
+    left: -1px;
+    width: 3px;
+    background: var(--danger);
+    border-radius: var(--radius-md) 0 0 var(--radius-md);
+    transform-origin: 50% 0;
+    animation: rule-down var(--dur-draw) var(--ease-out) var(--dur) both;
   }
 
   .live-card.done {
@@ -169,6 +179,16 @@
     font-size: var(--text-base);
     font-weight: 600;
     color: var(--text-primary);
+  }
+
+  .app {
+    flex: none;
+    max-width: 30%;
+    overflow: hidden;
+    font-size: var(--text-xs);
+    color: var(--text-muted);
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .note {
@@ -222,14 +242,11 @@
     white-space: nowrap;
   }
 
+  /* The exact text Heliox read, in the mono face. */
   .evidence q {
     font-family: var(--font-mono);
+    font-size: var(--text-sm);
     color: var(--text-primary);
-  }
-
-  .where {
-    margin-left: 0.35em;
-    color: var(--text-muted);
   }
 
   .actions {
@@ -274,11 +291,27 @@
   @keyframes arrive {
     from {
       opacity: 0;
-      transform: translateY(8px) scale(0.98);
+      transform: translateX(12px);
     }
     to {
       opacity: 1;
       transform: none;
+    }
+  }
+
+  @keyframes rule-down {
+    from {
+      transform: scaleY(0);
+    }
+    to {
+      transform: scaleY(1);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .live-card,
+    .live-card.urgent::before {
+      animation: none;
     }
   }
 </style>

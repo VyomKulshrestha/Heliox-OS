@@ -88,6 +88,9 @@ describe("Live companion UI", () => {
     await tick();
     expect(screen.getByText("14 November is a Saturday, not a Tuesday.")).toBeTruthy();
     expect(screen.getByText("Tuesday, 14 November")).toBeTruthy();
+    // The app it was read in sits in the title row, beside the close button.
+    expect(screen.getByTestId("live-card-app").textContent).toBe("notepad.exe");
+    expect(screen.getByTestId("live-card-app").closest("header")).not.toBeNull();
 
     await fireEvent.click(screen.getByRole("button", { name: "Why?" }));
     await waitFor(() => expect(screen.getByText("Explained: 17 November is the Tuesday.")).toBeTruthy());
@@ -97,7 +100,7 @@ describe("Live companion UI", () => {
     await waitFor(() => expect(screen.getByText("Copied")).toBeTruthy());
   });
 
-  it("says each card's urgency in words, with no side stripe", async () => {
+  it("says each card's urgency in words, not by colour alone", async () => {
     render(LiveCards);
     emit("live_interjection", card({ id: "u", urgency: "urgent", title: "That deletes your repo" }));
     emit("live_interjection", card({ id: "n", urgency: "normal", title: "14 November is a Saturday" }));
