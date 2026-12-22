@@ -174,9 +174,16 @@ def score_outcome(
     config: PilotConfig,
     *,
     baseline_disk_usage: float | None = None,
+    plan_start_disk_usage: float | None = None,
 ) -> tuple[float, list[str]]:
     """Scores a single action's predicted outcome for risk. Returns
-    (risk in [0,1], human-readable reasons — empty list if none fired)."""
+    (risk in [0,1], human-readable reasons — empty list if none fired).
+
+    ``plan_start_disk_usage``: the drive's usage before the plan, given by the plan gate. ``outcome`` is a prediction
+    (the rule table's fixed share of the drive, or the learned model), never a measured size: when the drive was
+    already past the threshold before the plan, it adds no disk reason. A measured addition is judged by the gate's
+    size lookahead instead (pilot.security.risk_gate), and a prediction that takes a drive from below the threshold to
+    above it still scores."""
     risk = 0.0
     reasons: list[str] = []
 
@@ -185,7 +192,8 @@ def score_outcome(
     # it. The plan gate supplies the observed pre-action baseline; direct
     # callers without a baseline retain the conservative absolute check.
     disk_increased = baseline_disk_usage is None or outcome.disk_usage_after > baseline_disk_usage + 1e-6
-    if disk_increased and outcome.disk_usage_after > DISK_USAGE_RISK_THRESHOLD:
+    full_before = plan_start_disk_usage is not None and plan_start_disk_usage > DISK_USAGE_RISK_THRESHOLD
+    if disk_increased and not full_before and outcome.disk_usage_after > DISK_USAGE_RISK_THRESHOLD:
         risk += DISK_USAGE_RISK_WEIGHT
         reasons.append(f"predicted disk usage {outcome.disk_usage_after:.0%} exceeds the safe threshold")
 

@@ -716,6 +716,7 @@ class RiskGate:
                     cumulative_outcome,
                     config,
                     baseline_disk_usage=simulated.disk_usage_fraction,
+                    plan_start_disk_usage=snapshot.disk_usage_fraction,
                 )
                 if risk > action_risk or not action_reasons:
                     action_risk = risk
