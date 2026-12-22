@@ -298,15 +298,20 @@ def test_a_stored_request_is_said_as_what_it_sends_and_a_created_file_by_its_nam
 
 
 def test_a_trigger_is_said_aloud_whole_without_its_command_or_a_path():
-    from pilot.conversation.handover import APPROVAL_TAIL, approval_sentence
+    from pilot.conversation.handover import APPROVAL_TAIL, approval_sentence, step_room
+    from pilot.conversation.layer import SPOKEN_WORD_CAP
 
     said = effect_said(_backup_trigger("D:\\backup\\ready.flag"))
     assert said is not None
-    assert said.spoken.startswith("Set a trigger: when ready.flag appears, ") and said.spoken.endswith(".")
+    # The trigger's own words fit a one-step card's approval sentence; the longer forms name the condition.
+    assert said.spoken.startswith("Set a trigger") and said.spoken.endswith(".")
+    assert "without asking you each time" in said.spoken and len(said.spoken.split()) <= step_room()
     assert "robocopy" not in said.spoken and "notes" not in said.spoken and "\\" not in said.spoken
-    for line in (approval_sentence([said.spoken]), approval_sentence([said.spoken, "Delete drafts in launch."])):
+    one = approval_sentence([said.spoken])
+    assert said.spoken in one  # the step is said whole, not cut away
+    for line in (one, approval_sentence([said.spoken, "Delete drafts in launch."])):
         assert len(line) <= SPOKEN_LIMIT and line.endswith(APPROVAL_TAIL) and not ear_faults(line)
-        assert said.spoken[:-1].split(": ", 1)[1][:20] in line.lower()  # the step is said, not cut away
+        assert len(line.split()) <= SPOKEN_WORD_CAP
 
 
 def test_an_approval_sentence_never_ends_inside_a_cut_step():
@@ -496,6 +501,34 @@ def test_the_approval_sentence_names_the_cards_first_step():
     assert all(is_approval_sentence(line) for line in (one, several, long, APPROVAL_SENTENCE))
 
 
+def test_the_approval_line_keeps_within_the_spoken_word_cap_and_leaves_the_figures_on_the_card():
+    from pilot.conversation.handover import APPROVAL_SENTENCE, APPROVAL_TAIL
+    from pilot.conversation.layer import SPOKEN_WORD_CAP
+    from pilot.server import PilotServer
+
+    drafts = _step(ActionType.FILE_DELETE, FileParams(path=f"{W}\\launch\\drafts"))
+    gone = _step(ActionType.FILE_DELETE, FileParams(path=f"{W}\\Downloads\\screenshots"))
+    copy = _step(ActionType.FILE_COPY, FileParams(path=f"{W}\\post.md", destination=f"{W}\\release\\post.md"))
+    trigger = _backup_trigger("D:\\backup\\ready.flag")
+    folder = Facts(exists=True, is_dir=True, files=14, size=2_300_000_000)
+
+    def line(actions: list[Action], facts: list[Facts]) -> str:
+        return PilotServer._approval_line(ActionPlan(actions=actions), list(range(len(actions))), facts)
+
+    measured = line([drafts], [folder])
+    assert measured == f"This one needs your approval. Delete drafts in launch. {APPROVAL_TAIL}"
+    missing = line([gone], [Facts(exists=False)])
+    assert missing == f"This one needs your approval. Delete screenshots in Downloads. {APPROVAL_TAIL}"
+    several = line([copy, drafts, gone], [Facts(exists=True, size=225), folder, Facts(exists=False)])
+    assert several == f"3 steps need your approval. The first will copy post.md into release. {APPROVAL_TAIL}"
+    long = line([trigger], [NOTHING])
+    for said in (measured, missing, several, long):
+        assert len(said.split()) <= SPOKEN_WORD_CAP and len(said) <= SPOKEN_LIMIT and not ear_faults(said)
+        assert said.endswith(APPROVAL_TAIL) and "\\" not in said and "robocopy" not in said
+    assert "Set a trigger" in long and "without asking you each time" in long  # the trigger's own words fit
+    assert APPROVAL_TAIL == "Press Approve on the screen to go ahead."  # an acceptance script matches these words
+
+
 async def test_a_spoken_request_hears_the_line_the_daemon_put_in_the_state():
     import asyncio
 
@@ -580,8 +613,9 @@ async def test_the_card_carries_each_steps_sentence_beside_its_action_type_and_t
     card = next(message["params"] for message in socket.sent if message["method"] == "confirm_required")
     assert [row["says"] for row in card["actions"]][2] == "Delete the folder drafts in launch (4 files, 8.8 KB)."
     assert all(row["action_type"] and row["target"] for row in card["actions"])  # the raw row is still there
+    # Said aloud without the figures, which the card shows: the line stays within the spoken word cap.
     assert server._approval_line(plan, [2, 3], facts).startswith(
-        "2 steps need your approval. The first will delete the folder drafts in launch, 4 files, 8.8 kilobytes."
+        "2 steps need your approval. The first will delete drafts in launch."
     )
     await server._handle_confirm({"plan_id": "card-launch", "confirmed": False}, SimpleNamespace())
     assert (await waiting)[0] is False

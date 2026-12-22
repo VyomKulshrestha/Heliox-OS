@@ -906,7 +906,7 @@ work goes on, a new line every 9 s: what changed, which step it is on, or a "sti
 takes a while."), never the same sentence twice running and never while the person is talking; the first long
 plan from a model on this computer says once that it is slow the first time (**Fakes only**: a 40 s planner on an
 injected clock, `tests/test_conversation_company.py`); and, when an approval is needed, "This one needs your
-approval. It's on the screen; press Approve if you want it to go ahead." The server cancels it when the planner
+approval. Press Approve on the screen to go ahead." The server cancels it when the planner
 returns and speaks the result as before; the layer records the result so the next question can refer to it. A
 sentence the listener split at a pause and joined is acknowledged once.
 

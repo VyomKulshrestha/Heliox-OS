@@ -3975,9 +3975,10 @@ model chain-of-thought.
 `completed`, `interrupted`, or `failed`.
 
 `approval_line` is present only in the `awaiting_approval` phase of a plan's approval card: what Heliox says aloud
-about the card when the request was spoken ("This one needs your approval. Delete the folder drafts in launch, 14
-files, 2.3 gigabytes. It's on the screen; press Approve if you want it to go ahead."). It names the card's first step
-with that step's `says` sentence as it is spoken, and how many steps the card holds when there are more.
+about the card when the request was spoken ("This one needs your approval. Delete the folder drafts in launch.
+Press Approve on the screen to go ahead."). It names the card's first step with that step's `says` sentence as it is
+spoken, without the measured figures (they are on the card), and how many steps the card holds when there are more.
+The whole line stays within the spoken word cap (`pilot.conversation.layer.SPOKEN_WORD_CAP`).
 
 `speaking` is sent when the first piece of a spoken reply goes to the speaker
 (the first `voice_piece` below), with `message` "Speaking". When the reply ends

@@ -183,39 +183,61 @@ def progress_sentence(phase: str, message: str) -> str:
 # After the approval sentence, the phases that mean something changed: the approved plan runs.
 # ("correcting" is not one: a change during an approval already has its own line, handover.CHANGING.)
 MOVED_ON_AFTER_APPROVAL = frozenset({"acting", "verifying"})
-APPROVAL_TAIL = "It's on the screen; press Approve if you want it to go ahead."
+APPROVAL_TAIL = "Press Approve on the screen to go ahead."
 APPROVAL_SENTENCE = f"This one needs your approval. {APPROVAL_TAIL}"
 
 
-def approval_sentence(steps: Sequence[str]) -> str:
-    """What is said when an approval card opens for a spoken request: the card's first step in its own words (each
-    step's spoken sentence, pilot.result_sentences.effect_said), and how many steps the card holds. The plain
-    sentence when no step has one. Within the spoken limit, and never cut inside a sentence: a step too long to say
-    whole is said by its first sentence when that fits, and otherwise only the number of steps is said."""
-    import re
+ONE_STEP_LEAD = "This one needs your approval."
 
-    from pilot.reply_rules import SPOKEN_LIMIT, for_ear
+
+def step_room() -> int:
+    """How many words a one-step card's step sentence has in the approval sentence: the conversation layer's
+    SPOKEN_WORD_CAP less the lead and the closing words."""
+    from pilot.conversation.layer import SPOKEN_WORD_CAP
+
+    return SPOKEN_WORD_CAP - len(ONE_STEP_LEAD.split()) - len(APPROVAL_TAIL.split())
+
+
+def _step_forms(measured: str, plain: str) -> list[str]:
+    """The ways a card's first step may be said, in the order they are tried: its sentence without the measured
+    figures (they are on the card), the sentence with them, then the first sentence of each. Each is whole: a sentence
+    is never cut inside."""
+    from pilot.reply_rules import for_ear
+
+    wholes = [for_ear(text, limit=10_000) for text in (plain, measured) if text]
+    openings = [re.split(r"(?<=[.!?])\s+", whole)[0] for whole in wholes if whole]
+    forms: list[str] = []
+    for form in [*wholes, *openings]:
+        if form and form[-1:] in ".!?" and form not in forms:
+            forms.append(form)
+    return forms
+
+
+def approval_sentence(steps: Sequence[str], plain: Sequence[str] = ()) -> str:
+    """What is said when an approval card opens for a spoken request: how many steps need approval, the card's first
+    step in its own words (each step's spoken sentence, pilot.result_sentences.effect_said; ``plain``: the same
+    sentences without what was measured), and to press Approve on the screen. The plain sentence when no step has one.
+
+    The whole line stays within what Heliox says without being asked for detail (the conversation layer's
+    SPOKEN_WORD_CAP, which the session contract enforces) and the spoken character limit. The step is said without
+    its figures (they are on the card, and the result said after a click in the same turn needs the words), with them
+    only when no plain sentence is given; else by its first sentence; else only the number of steps is said."""
+    from pilot.conversation.layer import SPOKEN_WORD_CAP
+    from pilot.reply_rules import SPOKEN_LIMIT
 
     said = [str(step or "").strip() for step in steps]
     if not said or not said[0]:
         return APPROVAL_SENTENCE
-    if len(said) == 1:
-        lead = "This one needs your approval."
-        first = said[0]
-    else:
-        lead = f"{len(said)} steps need your approval. The first will"
-        first = said[0][:1].lower() + said[0][1:]
-    room = SPOKEN_LIMIT - len(lead) - len(APPROVAL_TAIL) - 2
-    whole = for_ear(first, limit=10_000)
-    step = whole if len(whole) <= room else ""
-    if not step and whole:
-        opening = re.split(r"(?<=[.!?])\s+", whole)[0]
-        step = opening if len(opening) <= room and opening[-1:] in ".!?" else ""
-    if not step:
-        return APPROVAL_SENTENCE if len(said) == 1 else f"{len(said)} steps need your approval. {APPROVAL_TAIL}"
-    if len(said) > 1:
-        step = step[:1].lower() + step[1:]  # for_ear starts a sentence with a capital; here it goes on one
-    return f"{lead} {step} {APPROVAL_TAIL}"
+    several = len(said) > 1
+    lead = f"{len(said)} steps need your approval. The first will" if several else ONE_STEP_LEAD
+    first_plain = str(plain[0] or "").strip() if plain else ""
+    for step in _step_forms(said[0], first_plain):
+        if several:
+            step = step[:1].lower() + step[1:]  # for_ear starts a sentence with a capital; here it goes on one
+        line = f"{lead} {step} {APPROVAL_TAIL}"
+        if len(line.split()) <= SPOKEN_WORD_CAP and len(line) <= SPOKEN_LIMIT:
+            return line
+    return f"{len(said)} steps need your approval. {APPROVAL_TAIL}" if several else APPROVAL_SENTENCE
 
 
 def is_approval_sentence(text: str) -> bool:

@@ -7583,8 +7583,10 @@ class PilotServer:
         for index in indices:
             said = _card_said(plan.actions[index], facts[index] if index < len(facts) else None)
             spoken.append(said.spoken if said is not None else "")
+        # The first step's sentence without what was measured, for a line too long with the figures in it.
+        unmeasured = _card_said(plan.actions[indices[0]]) if indices else None
         try:
-            return approval_sentence(spoken)
+            return approval_sentence(spoken, [unmeasured.spoken if unmeasured is not None else ""])
         except Exception:  # noqa: BLE001 - the plain approval sentence is said instead
             logger.warning("Could not word the approval sentence", exc_info=True)
             return ""

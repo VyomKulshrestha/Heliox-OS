@@ -2027,11 +2027,24 @@ def _effect_trigger_create(card: Card) -> str:
         f"Set a trigger: {who} run its {plural(len(steps), 'step')}, without asking you each time." if steps else "",
         "Set a trigger that runs its steps without asking you each time.",
     ]
-    spoken = next(line for line in candidates if line and len(for_ear(line, limit=10_000)) <= _TRIGGER_SPOKEN_ROOM)
+    from pilot.conversation.handover import step_room
+
+    words = step_room()
+    spoken = next(
+        (
+            line
+            for line in candidates
+            if line
+            and len(for_ear(line, limit=10_000)) <= _TRIGGER_SPOKEN_ROOM
+            and len(for_ear(line, limit=10_000).split()) <= words
+        ),
+        candidates[-1],
+    )
     return Said(shown=shown, spoken=spoken)
 
 
-# The room a trigger's spoken sentence has inside the approval sentence of a card with several steps.
+# The room in characters a trigger's spoken sentence has inside the approval sentence of a card with several steps;
+# the room in words is the approval sentence's own (pilot.conversation.handover.step_room).
 _TRIGGER_SPOKEN_ROOM = 90
 
 
