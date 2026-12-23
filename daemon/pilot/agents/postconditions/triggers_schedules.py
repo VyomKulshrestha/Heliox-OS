@@ -208,6 +208,32 @@ async def trigger_absent(result: ActionResult) -> Outcome:
     return verified(f"No trigger with id or name {target} is left in the trigger store or the engine")
 
 
+def _one_switched(result: ActionResult, store: dict[str, Any], engine: Any, *, on: bool) -> Outcome | None:
+    """A pause or resume of one trigger: the store and the engine both have it as asked. None when the step is about
+    every trigger (no trigger named)."""
+    from pilot.system.triggers import names_every_trigger
+
+    params: TriggerParams = result.action.parameters  # type: ignore[assignment]
+    asked = params.trigger_id or params.name
+    if names_every_trigger(asked):
+        return None
+    target = _created_id(result)
+    if not target:
+        found = engine.resolve(asked)
+        if len(found) != 1:
+            return mismatch("No single trigger fits the words of this step")
+        target = found[0].id
+    entry = next((item for item in store["triggers"] if isinstance(item, dict) and item.get("id") == target), None)
+    held = engine.get_trigger(target)
+    if entry is None or held is None:
+        return mismatch(f"Trigger {target} is not in the trigger store and the engine any more")
+    if (entry.get("enabled") is True) is not on or held.enabled is not on:
+        return mismatch(f"Trigger {target} is still {'paused' if on else 'on'}")
+    if on and (store.get("engine_running") is not True or not engine.is_running()):
+        return mismatch(f"Trigger {target} is on, but the trigger engine is not running")
+    return verified(f"Trigger {target} is {'on' if on else 'paused'} in the trigger store and the engine")
+
+
 @register(ActionType.TRIGGER_START, method="trigger_engine_running_postcondition", precheck=True)
 async def trigger_engine_running(result: ActionResult) -> Outcome:
     """The store says the engine should run, and its evaluation loop is alive."""
@@ -217,6 +243,9 @@ async def trigger_engine_running(result: ActionResult) -> Outcome:
     store = _store(engine)
     if store is None:
         return unobserved(_NO_STORE, kind=Kind.NOT_OBSERVABLE)
+    one = _one_switched(result, store, engine, on=True)
+    if one is not None:
+        return one
     if store.get("engine_running") is not True:
         return mismatch("The trigger store does not record the engine as running, so a restart would leave it off")
     if not engine.is_running():
@@ -233,6 +262,9 @@ async def trigger_engine_stopped(result: ActionResult) -> Outcome:
     store = _store(engine)
     if store is None:
         return unobserved(_NO_STORE, kind=Kind.NOT_OBSERVABLE)
+    one = _one_switched(result, store, engine, on=False)
+    if one is not None:
+        return one
     if store.get("engine_running") is not False:
         return mismatch("The trigger store still records the engine as running, so a restart would start it again")
     if engine.is_running():

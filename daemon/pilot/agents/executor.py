@@ -2972,12 +2972,14 @@ class Executor:
     async def _exec_trigger_start(self, action: Action) -> str:
         from pilot.system.triggers import trigger_start_engine
 
-        return await trigger_start_engine()
+        p: TriggerParams = action.parameters  # type: ignore[assignment]
+        return await trigger_start_engine(p.trigger_id or p.name)
 
     async def _exec_trigger_stop(self, action: Action) -> str:
         from pilot.system.triggers import trigger_stop_engine
 
-        return await trigger_stop_engine()
+        p: TriggerParams = action.parameters  # type: ignore[assignment]
+        return await trigger_stop_engine(p.trigger_id or p.name)
 
     # ======================================================================
     # TIER 2: CODE EXECUTION

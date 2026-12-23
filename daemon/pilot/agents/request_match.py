@@ -153,6 +153,7 @@ def _mark_ranges() -> str:
 
 
 _W = r"\w" + _mark_ranges()  # a letter, digit or underscore of any script, or a combining mark
+WORD_CHARACTERS = _W
 # Scripts written without spaces between words: a path or file name there can run straight into the next word
 # ("C:\\w\\報告書.txtを削除して").
 _NO_SPACE = (

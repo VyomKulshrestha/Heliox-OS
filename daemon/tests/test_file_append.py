@@ -326,7 +326,7 @@ async def test_both_of_them_after_the_which_question_deletes_exactly_those_two(t
     assert expanded is not None
     request, note = expanded
     assert request == f"Delete the triggers with the ids {made[0].id} and {made[1].id}."
-    assert note.startswith('Deleting "watched-txt-log"')
+    assert note.startswith("Deleting: the one that watches watched.txt and is set to add a line to fired.log and ")
 
     from pilot.agents.planner import Planner
 
@@ -354,7 +354,7 @@ async def test_the_first_one_and_neither(two_triggers) -> None:
         await triggers.trigger_delete("watched.txt")
     assert triggers.pick_request("the second one") == (
         f"Delete the trigger with the id {made[1].id}.",
-        'Deleting "watched-txt-change" (file modified: watched.txt)',
+        "Deleting: the one that watches watched.txt and is set to tell you",
     )
     assert triggers.pick_request("neither") is None
     assert triggers.kept_sentence("neither") == "Okay, I've kept both triggers; nothing was deleted."

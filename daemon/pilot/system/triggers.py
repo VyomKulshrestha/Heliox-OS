@@ -15,10 +15,11 @@ import operator
 import os
 import re
 import time
+import unicodedata
 import uuid
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable, Coroutine, Sequence
 from dataclasses import asdict, dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
 from typing import Any
@@ -478,11 +479,37 @@ def describe_steps(steps: list[dict[str, Any]]) -> str:
 
 
 def describe_trigger(trigger: Trigger) -> str:
-    """'"name" (file modified: watched.txt)': how a sentence names one trigger."""
-    watched = trigger.condition.get("path") or trigger.condition.get("name") or trigger.condition.get("expression")
-    kind = trigger.trigger_type.value.replace("_", " ")
-    target = Path(str(watched)).name if trigger.condition.get("path") else str(watched or "")
-    return f'"{trigger.name}" ({kind}: {target})' if target else f'"{trigger.name}" ({kind})'
+    """How a sentence names one trigger among others: 'the one that watches watched.txt and is set to add "seen a
+    change" to fired.log'. Never its generated name or id, which the person has not seen."""
+    from pilot.result_sentences import trigger_as_one
+
+    return trigger_as_one(trigger)
+
+
+def described_apart(chosen: Sequence[Trigger]) -> list[str]:
+    """``describe_trigger`` of each, told apart when two read the same: by when they fire, then by when they were
+    made."""
+    from pilot.result_sentences import trigger_fires_when
+
+    said = [describe_trigger(trigger) for trigger in chosen]
+    for more in (trigger_fires_when, _made_said):
+        said = [
+            f"{text}, {more(trigger)}" if said.count(text) > 1 and more(trigger) else text
+            for text, trigger in zip(said, chosen, strict=True)
+        ]
+    return said
+
+
+def _made_said(trigger: Trigger) -> str:
+    made = _made_at(trigger)
+    return f"made on {made.day} {made:%B} at {made:%H:%M:%S}" if made else ""
+
+
+def _made_at(trigger: Trigger) -> datetime | None:
+    try:
+        return datetime.fromisoformat(trigger.created_at)
+    except ValueError:
+        return None
 
 
 # Words a description of a trigger uses that say nothing about which trigger it is.
@@ -547,12 +574,94 @@ _DESCRIPTION_FILLER = frozenset(
         "runs",
         "run",
     ]
+) | frozenset(
+    # A condition or a job told in a person's words, beside the thing it is about.
+    re.findall(
+        r"\S+",
+        """
+    i me you we us your is are be it's has have was been as there any going goes go gets reaches hits above over below
+    under high low more less than percent full use usage used using level line text word words set setup up made make
+    created create asked added gave new just that's does do so fired firing pause paused resume turn turned off back
+    again disable enable start watched modify by path program app process
+""",
+    )
+)
+# Different words for one fact, both in a description and in what a trigger is set to do.
+_SAME_FACT = {
+    word: fact
+    for fact, words in {
+        "tell": "tell tells notify notifies alert alerts warn warns inform informs ping pings remind reminds let lets "
+        "know say says",
+        "add": "add adds append appends write writes put puts",
+        "cpu": "cpu processor",
+        "memory": "memory ram",
+        "disk": "disk drive storage",
+        "interval": "interval timer regularly",
+    }.items()
+    for word in words.split()
+}
+# Words that say which change a trigger waits for. They choose between triggers that fit the rest of the words, and
+# rule out one that waits for another change ("when notes.txt is deleted").
+_CHANGE_SAID: dict[str, frozenset[TriggerType]] = {
+    word: frozenset(types)
+    for words, types in (
+        ("changes changed change modified edited updated", (TriggerType.FILE_MODIFIED, TriggerType.FILE_CREATED)),
+        ("appears appeared arrives arrived", (TriggerType.FILE_CREATED,)),
+        ("deleted removed disappears gone", (TriggerType.FILE_DELETED,)),
+        ("starts started opens opened launches", (TriggerType.PROCESS_STARTED,)),
+        ("stops stopped closes closed quits exits ends", (TriggerType.PROCESS_STOPPED,)),
+    )
+    for word in words.split()
+}
+_CHANGE_TYPES = frozenset().union(*_CHANGE_SAID.values())
+_WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+_MADE_WHEN = re.compile(
+    rf"(?<![\w.\\/-])(?:(?P<day>today|yesterday|{'|'.join(_WEEKDAYS)})|this (?P<part>morning|afternoon|evening)|"
+    r"(?P<newest>newest|latest|last|most recent)(?= (?:\S+ ){0,2}trigger)|(?P<oldest>oldest|first)(?= (?:\S+ ){0,2}trigger))"
+    r"(?![\w\\/-]|\.\w)",
+    re.IGNORECASE,
 )
 
 
+def _made_when(description: str, pool: list[Trigger]) -> tuple[str, list[Trigger], str]:
+    """The description without the words that say when the trigger was made ("the one I made yesterday", "the newest
+    trigger"), the triggers made then, and which end of them it asks for ("newest", "oldest" or "")."""
+    found = _MADE_WHEN.search(description)
+    if found is None:
+        return description, pool, ""
+    rest = description[: found.start()] + " " + description[found.end() :]
+    if found["newest"] or found["oldest"]:
+        return rest, pool, "newest" if found["newest"] else "oldest"
+    today = datetime.now().date()
+    day = (found["day"] or "today").casefold()
+    back = {"today": 0, "yesterday": 1}.get(day)
+    if back is None:
+        back = (today.weekday() - _WEEKDAYS.index(day)) % 7
+    hours = {"morning": range(0, 12), "afternoon": range(12, 18), "evening": range(17, 24)}.get(
+        (found["part"] or "").casefold(), range(24)
+    )
+    wanted = today - timedelta(days=back)
+    made = [(trigger, _made_at(trigger)) for trigger in pool]
+    return rest, [trigger for trigger, at in made if at and at.date() == wanted and at.hour in hours], ""
+
+
+def _facts(words: set[str]) -> set[str]:
+    """Words as facts to compare: one spelling for words that mean the same, and no plural or verb ending."""
+    facts = set()
+    for word in words:
+        fact = _SAME_FACT.get(word)
+        if fact is None and word.isalpha() and len(word) > 4:
+            fact = word[:-3] + "y" if word.endswith("ies") else re.sub(r"(?:ing|ed|es|s)$", "", word)
+            fact = _SAME_FACT.get(fact, fact)
+        facts.add((fact or word).rstrip("e") or word)
+    return facts
+
+
 def _words(text: str) -> set[str]:
-    raw = str(text or "").lower()
-    words = set(re.findall(r"[a-z0-9]+(?:[._-][a-z0-9]+)*", raw))
+    from pilot.agents.request_match import WORD_CHARACTERS  # letters of every script, with their combining marks
+
+    raw = unicodedata.normalize("NFC", str(text or "")).lower()
+    words = set(re.findall(rf"[{WORD_CHARACTERS}]+(?:[.'-][{WORD_CHARACTERS}]+)*", raw))
     for word in list(words):
         words.update(part for part in re.split(r"[._-]", word) if part)
     return words
@@ -604,10 +713,13 @@ class TriggerEngine:
         # from them ("both of them", "the first one"). Kept in memory only: a reply after a restart is not a pick.
         self._offer: list[str] = []
         self._offer_at = 0.0
+        self.offer_verb = "delete"  # what the question was about: a pick with no verb of its own means that
 
-    def offer(self, trigger_ids: list[str]) -> None:
-        """Remember the triggers a question just listed, so "both of them" in the next reply means these."""
+    def offer(self, trigger_ids: list[str], verb: str = "delete") -> None:
+        """Remember the triggers a question just listed, so "both of them" in the next reply means these. ``verb``:
+        delete, pause or resume."""
         self._offer = [trigger_id for trigger_id in trigger_ids if trigger_id in self._triggers]
+        self.offer_verb = verb
         self._offer_at = time.monotonic()
 
     def offered(self, max_age: float = OFFER_SECONDS) -> list[Trigger]:
@@ -684,8 +796,9 @@ class TriggerEngine:
         return trigger
 
     def resolve(self, description: str) -> list[Trigger]:
-        """The triggers a description names: its id or name exactly (any case), else the triggers whose name, type
-        and target share the most telling words with it ("the trigger that watches watched.txt"). [] when none do."""
+        """The triggers a description fits: its id or name exactly (any case), else every trigger whose own facts hold
+        all of its telling words: what it watches, its condition, what it does and when it was made ("the trigger that
+        watches watched.txt", "the one I made yesterday that adds to fired.log"). [] when none does."""
         wanted = str(description or "").strip()
         if not wanted:
             return []
@@ -696,30 +809,59 @@ class TriggerEngine:
         ]
         if exact:
             return exact
-        words = _words(wanted) - _DESCRIPTION_FILLER
-        if not words:
-            # "delete the trigger", "stop watching that file": the one trigger there is (of that kind), if only one.
-            pool = list(self._triggers.values())
-            if _words(wanted) & {"file", "files", "folder"}:
-                pool = [trigger for trigger in pool if trigger.trigger_type in FILE_TRIGGERS]
-            return pool
+        rest, pool, end = _made_when(wanted, list(self._triggers.values()))
+        said = _words(rest)
+        words = _facts(said - _DESCRIPTION_FILLER - _CHANGE_SAID.keys())
+        changes = [_CHANGE_SAID[word] for word in said if word in _CHANGE_SAID]
+        if not words and not changes and said & {"file", "files", "folder"}:
+            # "stop watching that file": one trigger of that kind, if only one.
+            pool = [trigger for trigger in pool if trigger.trigger_type in FILE_TRIGGERS]
         # Every telling word must be the trigger's: one shared word ("alert") never picks a trigger to delete.
-        matches = []
-        for trigger in self._triggers.values():
-            haystack = (
-                _words(trigger.name)
-                | _words(trigger.trigger_type.value)
-                | _words(trigger.action_command)
-                | {trigger.id.lower()}
-            )
-            for value in trigger.condition.values():
-                if isinstance(value, (str, int, float)) and not isinstance(value, bool):
-                    haystack |= _words(str(value))
-                    if isinstance(value, str) and value:
-                        haystack |= _words(Path(value).name)
-            if words <= haystack:
-                matches.append(trigger)
+        matches = [
+            trigger
+            for trigger in pool
+            if words <= self._facts_of(trigger)
+            and (trigger.trigger_type not in _CHANGE_TYPES or all(trigger.trigger_type in kinds for kinds in changes))
+        ]
+        if end and matches:
+            pick = max if end == "newest" else min
+            return [pick(matches, key=lambda trigger: trigger.created_at)]
         return matches
+
+    @staticmethod
+    def _facts_of(trigger: Trigger) -> set[str]:
+        """The words of everything a trigger is: what it watches and its condition, what it does, its type and name."""
+        from pilot.result_sentences import trigger_words
+
+        texts = [trigger.name, trigger.id, trigger.trigger_type.value, trigger.action_command, trigger_words(trigger)]
+        for value in trigger.condition.values():
+            if isinstance(value, (str, int, float)) and not isinstance(value, bool):
+                texts += [str(value), Path(str(value)).name]
+        for step in trigger.steps:
+            params = step.get("parameters") if isinstance(step.get("parameters"), dict) else {}
+            texts += [
+                str(params.get(key) or "") for key in ("path", "destination", "content", "url", "message", "command")
+            ]
+        words: set[str] = set()
+        for text in texts:
+            words |= _words(text)
+        return _facts(words)
+
+    def set_enabled(self, trigger_id: str, enabled: bool) -> Trigger | None:
+        """Pause one trigger, or let it fire again, and keep that in the store. A file trigger looks at its files
+        afresh when it is turned on, so what changed while it was paused does not fire."""
+        trigger = self._triggers.get(trigger_id)
+        if trigger is None:
+            return None
+        before = trigger.enabled
+        trigger.enabled = enabled
+        self._file_cache.pop(trigger_id, None)
+        try:
+            self._save()
+        except OSError as error:
+            trigger.enabled = before
+            raise RuntimeError(f"The trigger store could not be saved, so nothing was changed: {error}") from error
+        return trigger
 
     def set_pending(self, trigger_id: str, pending: dict[str, Any] | None, outcome: str = "") -> None:
         """Record a fire that waits for the person (or clear it), and the sentence the person was told."""
@@ -955,11 +1097,11 @@ class TriggerEngine:
         steps: list[Any] | None = None,
         notify_only: bool = False,
     ) -> Trigger | None:
-        """An enabled trigger that already has exactly these settings, if one exists."""
+        """A trigger that already has exactly these settings, if one exists: on, or paused by the person."""
         records = validate_steps(steps)
         for trigger in self._triggers.values():
             if (
-                trigger.enabled
+                (trigger.enabled or not trigger.disabled_reason)
                 and trigger.name == name.strip()
                 and trigger.trigger_type.value == trigger_type
                 and trigger.condition == condition
@@ -1268,6 +1410,9 @@ async def trigger_create(
         existing.created_source, existing.created_scope = _creator_fields(created_by)
         existing.pending = None
         _engine._save()
+    was_paused = existing is not None and not existing.enabled
+    if existing is not None and was_paused:
+        _engine.set_enabled(existing.id, True)  # asked for again: it is on again, not made twice
     trigger = existing or _engine.create_trigger(
         name,
         trigger_type,
@@ -1288,7 +1433,7 @@ async def trigger_create(
         await _engine.start()
 
     answer = _entry_for_store(trigger)
-    if existing is not None:
+    if existing is not None and not was_paused:
         answer["note"] = "An identical trigger already existed and was kept; no new trigger was made."
     return json.dumps(answer, indent=2)
 
@@ -1321,7 +1466,7 @@ def deleted_record(trigger: Trigger) -> dict[str, Any]:
         else 0
     )
     record["deleted"] = True
-    record["text"] = f"Deleted the trigger {describe_trigger(trigger)} (id {trigger.id})."
+    record["text"] = f"Deleted {describe_trigger(trigger)} (id {trigger.id})."
     return record
 
 
@@ -1350,39 +1495,87 @@ def picked_triggers(request: str) -> list[Trigger] | None:
     return None if picked is None else [offered[index] for index in picked]
 
 
-_DELETE_BY_IDS = re.compile(r"^Delete the triggers? with the ids? (?P<ids>[\w-]+(?: and [\w-]+)*)\.?$")
+_BY_IDS = re.compile(r"^(?P<verb>Delete|Pause|Resume) the triggers? with the ids? (?P<ids>[\w-]+(?: and [\w-]+)*)\.?$")
+_DOING = {"delete": "Deleting", "pause": "Pausing", "resume": "Turning on again"}
+_DONE_TO_IT = {"delete": "deleted", "pause": "paused", "resume": "turned on"}
 
 
 def pick_request(request: str) -> tuple[str, str] | None:
-    """A reply that picks triggers to delete, written out as the request it means (by id, so nothing is guessed),
-    with the note shown in the chat. None for anything else, and for "neither" (``kept_sentence`` answers that)."""
+    """A reply that picks from the triggers just listed, written out as the request it means (by id, so nothing is
+    guessed), with the note shown in the chat. None for anything else, and for "neither" (``kept_sentence`` answers
+    that)."""
     picked = picked_triggers(request)
     if not picked:
         return None
+    verb = _engine.offer_verb
+    if verb != "delete" and re.search(r"\b(?:delete|remove|drop|rid)\b", request, re.IGNORECASE):
+        verb = "delete"
     ids = " and ".join(trigger.id for trigger in picked)
     noun = "trigger" if len(picked) == 1 else "triggers"
-    names = " and ".join(describe_trigger(trigger) for trigger in picked)
-    return f"Delete the {noun} with the id{'s' if len(picked) > 1 else ''} {ids}.", f"Deleting {names}"
+    names = " and ".join(described_apart(picked))
+    plural = "s" if len(picked) > 1 else ""
+    return f"{verb.capitalize()} the {noun} with the id{plural} {ids}.", f"{_DOING[verb]}: {names}"
 
 
-def ids_to_delete(request: str) -> list[str] | None:
-    """The ids of a request ``pick_request`` wrote, or None for any other request."""
-    found = _DELETE_BY_IDS.match(str(request or "").strip())
-    return found["ids"].split(" and ") if found else None
+def picked_by_id(request: str) -> tuple[str, list[str]] | None:
+    """What a request ``pick_request`` wrote asks for (delete, pause or resume) and the ids, or None for any other."""
+    found = _BY_IDS.match(str(request or "").strip())
+    return (found["verb"].lower(), found["ids"].split(" and ")) if found else None
 
 
 def kept_sentence(request: str) -> str | None:
-    """The answer to "neither" (or "none", "keep them") after Heliox asked which trigger to delete."""
+    """The answer to "neither" (or "none", "keep them") after Heliox asked which trigger it should be."""
     picked = picked_triggers(request)
     if picked is None or picked:
         return None
     offered = _engine.offered()
     _engine.clear_offer()
+    done = _DONE_TO_IT[_engine.offer_verb]
     if len(offered) == 1:
-        return f"Okay, I've kept the trigger {describe_trigger(offered[0])}."
+        return f"Okay, nothing was {done}. I've kept {describe_trigger(offered[0])}."
     if len(offered) == 2:
-        return "Okay, I've kept both triggers; nothing was deleted."
-    return f"Okay, I've kept all {len(offered)} triggers; nothing was deleted."
+        return f"Okay, I've kept both triggers; nothing was {done}."
+    return f"Okay, I've kept all {len(offered)} triggers; nothing was {done}."
+
+
+def _listed(chosen: Sequence[Trigger]) -> str:
+    said = described_apart(chosen)
+    return said[0] if len(said) == 1 else "; ".join(said[:-1]) + "; and " + said[-1]
+
+
+def several_fit(matches: Sequence[Trigger], verb: str = "delete") -> str:
+    """The question when a description fits several triggers; the next reply may pick from them (``pick_request``)."""
+    _engine.offer([trigger.id for trigger in matches], verb)
+    return (
+        f"{len(matches)} triggers match that, so nothing was {_DONE_TO_IT[verb]}. Which one should I "
+        f"{_VERB_SAID[verb]}? {_sentence(_listed(matches))}"
+    )
+
+
+def candidates(request: str) -> list[tuple[str, str, str]]:
+    """The triggers a request fits, each as (id, the words it is said with, the words it is shown with): the form a
+    general "which one do you mean?" question takes its choices in. Never a generated name."""
+    matches = _engine.resolve(request)
+    return [(trigger.id, words, words) for trigger, words in zip(matches, described_apart(matches), strict=True)]
+
+
+def none_fits(verb: str = "delete") -> str:
+    """The sentence when a description fits no trigger, with the ones there are. ``verb``: "" for a question."""
+    there = list(_engine._triggers.values())
+    if verb:
+        _engine.offer([trigger.id for trigger in there], verb)  # listed below: "both of them" next means these
+    lead = f"No trigger matches that, so nothing was {_DONE_TO_IT[verb]}." if verb else "No trigger matches that."
+    if not there:
+        return f"{lead} There are no triggers."
+    are = "There is one" if len(there) == 1 else f"There are {len(there)}"
+    return f"{lead} {are}: {_listed(there)}."
+
+
+_VERB_SAID = {"delete": "delete", "pause": "pause", "resume": "turn on again"}
+
+
+def _sentence(words: str) -> str:
+    return f"{words[:1].upper()}{words[1:]}."
 
 
 class TriggerNotFound(LookupError):
@@ -1390,42 +1583,67 @@ class TriggerNotFound(LookupError):
     know better (the sentence lists the triggers there are)."""
 
 
+def _the_one(description: str, verb: str) -> Trigger:
+    """The one trigger ``description`` fits (its id, its name, or words such as "the trigger that watches
+    watched.txt"). Several or none: nothing is done and the sentence says which there are."""
+    matches = _engine.resolve(description)
+    if len(matches) != 1:
+        raise TriggerNotFound(several_fit(matches, verb) if matches else none_fits(verb))
+    return matches[0]
+
+
 async def trigger_delete(description: str) -> str:
-    """Delete the one trigger ``description`` names: its id, its name, or words such as "the trigger that watches
-    watched.txt" (resolved against the stored triggers by name, type and target). Several matches or none: nothing
-    is deleted and the sentence says which there are. The answer ends with "(id <id>)" for the post-condition."""
-    wanted = str(description or "").strip()
-    matches = _engine.resolve(wanted)
-    if len(matches) == 1:
-        found = matches[0]
-        if not _engine.delete_trigger(found.id):
-            raise TriggerNotFound(f"The trigger {describe_trigger(found)} was already gone, so nothing was deleted.")
-        _engine.clear_offer()
-        return json.dumps(deleted_record(found), indent=2, ensure_ascii=False)
-    if matches:
-        _engine.offer([trigger.id for trigger in matches])  # the next reply may pick from these
-        listed = ", ".join(describe_trigger(trigger) for trigger in matches)
-        raise TriggerNotFound(
-            f'{len(matches)} triggers match "{wanted}": {listed}. Nothing was deleted; say which one to delete.'
-        )
-    there = [describe_trigger(trigger) for trigger in _engine._triggers.values()]
-    _engine.offer(list(_engine._triggers))  # listed below: "delete both of them" next means these
-    known = f" The triggers there are: {', '.join(there)}." if there else " There are no triggers."
-    raise TriggerNotFound(f'No trigger matches "{wanted}", so nothing was deleted.{known}')
+    """Delete the one trigger ``description`` fits (``_the_one``). The answer names its id for the post-condition."""
+    found = _the_one(description, "delete")
+    if not _engine.delete_trigger(found.id):
+        raise TriggerNotFound("That trigger was already gone, so nothing was deleted.")
+    _engine.clear_offer()
+    return json.dumps(deleted_record(found), indent=2, ensure_ascii=False)
 
 
-async def trigger_start_engine() -> str:
-    """Start the trigger evaluation engine, and keep it running after a restart."""
+def names_every_trigger(description: str) -> bool:
+    """Whether a pause or a resume is about the whole engine: no trigger named, or all of them ("all my triggers")."""
+    words = _words(description)
+    return (
+        not words
+        or bool(words & {"all", "every", "everything", "each"})
+        or ("triggers" in words and not words - _DESCRIPTION_FILLER)
+    )
+
+
+async def trigger_start_engine(description: str = "") -> str:
+    """Start the evaluation of every trigger, paused ones too, and keep it running after a restart; or, with a
+    ``description``, let the one trigger it fits fire again."""
+    if names_every_trigger(description):
+        for trigger in list(_engine._triggers.values()):
+            if not trigger.enabled and not trigger.disabled_reason:
+                _engine.set_enabled(trigger.id, True)
+        _engine.set_wanted_running(True)
+        await _engine.start()
+        return f"Trigger engine started with {sum(t.enabled for t in _engine._triggers.values())} triggers"
+    found = _the_one(description, "resume")
+    if found.disabled_reason:
+        raise ValueError(f"That trigger cannot be turned on: {found.disabled_reason}")
+    others = [t for t in _engine._triggers.values() if t.enabled and t.id != found.id]
+    woken = 0 if _engine.is_running() else len(others)  # they were paused with the engine, which has to run
+    _engine.set_enabled(found.id, True)
     _engine.set_wanted_running(True)
     await _engine.start()
-    return f"Trigger engine started with {len(_engine._triggers)} triggers"
+    _engine.clear_offer()
+    return json.dumps({**_entry_for_store(found), "resumed": True, "others_resumed": woken}, indent=2)
 
 
-async def trigger_stop_engine() -> str:
-    """Stop the trigger evaluation engine, and keep it stopped after a restart."""
-    _engine.set_wanted_running(False)
-    await _engine.stop()
-    return "Trigger engine stopped"
+async def trigger_stop_engine(description: str = "") -> str:
+    """Stop the evaluation of every trigger, and keep it stopped after a restart; or, with a ``description``, pause
+    the one trigger it fits and leave the others on."""
+    if names_every_trigger(description):
+        _engine.set_wanted_running(False)
+        await _engine.stop()
+        return "Trigger engine stopped"
+    found = _the_one(description, "pause")
+    _engine.set_enabled(found.id, False)
+    _engine.clear_offer()
+    return json.dumps({**_entry_for_store(found), "paused": True}, indent=2)
 
 
 async def resume_triggers(store_path: Path) -> bool:

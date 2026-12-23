@@ -218,7 +218,7 @@ async def test_a_name_two_triggers_share_asks_which_and_deletes_neither(engine, 
     result = await _run(ActionType.TRIGGER_DELETE, TriggerParams(name="watch-downloads"))
 
     assert result.success is False
-    assert (result.error or "").startswith('2 triggers match "watch-downloads"')
+    assert (result.error or "").startswith("2 triggers match that, so nothing was deleted")
     assert len(_stored(engine)["triggers"]) == 2
 
 

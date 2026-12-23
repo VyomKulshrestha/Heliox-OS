@@ -289,7 +289,7 @@ async def test_trigger_delete_of_an_unknown_trigger_fails(monkeypatch: pytest.Mo
     result = await _run(ActionType.TRIGGER_DELETE, "_exec_trigger_delete", TriggerParams(name="cpu-alert"))
 
     assert result.success is False
-    assert 'No trigger matches "cpu-alert", so nothing was deleted.' in (result.error or "")
+    assert "No trigger matches that, so nothing was deleted." in (result.error or "")
     assert [t["name"] for t in engine.list_triggers()] == ["disk-alert"]
 
 
@@ -306,7 +306,7 @@ async def test_trigger_delete_of_a_known_trigger_succeeds(monkeypatch: pytest.Mo
     assert result.success is True
     record = json.loads(result.output)
     assert record["id"] == made.id and record["name"] == "cpu-alert" and record["trigger_type"] == "cpu_threshold"
-    assert record["text"] == f'Deleted the trigger "cpu-alert" (cpu threshold) (id {made.id}).'
+    assert record["text"] == f"Deleted the one that watches the processor and is set to tell you (id {made.id})."
     assert engine.list_triggers() == []
 
 

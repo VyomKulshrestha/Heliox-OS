@@ -320,10 +320,7 @@ async def test_one_match_is_deleted_and_the_check_verifies_it(engine, two, descr
         "watched.txt",
         "append",
     )
-    assert (
-        record["text"]
-        == f'Deleted the trigger "watched_txt_seen_a_change" (file modified: watched.txt) (id {watched.id}).'
-    )
+    assert record["text"] == f"Deleted the one that watches watched.txt and is set to append (id {watched.id})."
     assert [t["id"] for t in engine.list_triggers()] == [cpu.id]
     outcome = await trigger_absent(result)
     assert watched.id in str(outcome)
@@ -334,8 +331,10 @@ async def test_several_matches_ask_which_and_delete_nothing(engine, tmp_path: Pa
         engine.create_trigger(name, "file_modified", {"path": str(tmp_path / f"{name}.txt")}, "x")
     result = await _delete("the notes trigger")
     assert result.success is False
-    assert (result.error or "").startswith('2 triggers match "the notes trigger": "notes_a"')
-    assert (result.error or "").endswith("Nothing was deleted; say which one to delete.")
+    assert result.error == (
+        "2 triggers match that, so nothing was deleted. Which one should I delete? The one that watches notes_a.txt "
+        "and is set to x; and the one that watches notes_b.txt and is set to x."
+    )
     assert len(engine.list_triggers()) == 2
 
 
@@ -345,8 +344,8 @@ async def test_a_name_that_matches_nothing_says_so_and_no_repair_round_guesses(e
     result = await _delete("nonexistent-trigger-42")
     assert result.success is False
     assert result.error == (
-        'No trigger matches "nonexistent-trigger-42", so nothing was deleted. The triggers there are: '
-        '"watched_txt_seen_a_change" (file modified: watched.txt), "cpu_alert" (cpu threshold).'
+        "No trigger matches that, so nothing was deleted. There are 2: the one that watches watched.txt and is set "
+        "to append; and the one that watches the processor and is set to tell you."
     )
     assert len(engine.list_triggers()) == 2
     assert _is_terminal_execution_failure([result]) is True

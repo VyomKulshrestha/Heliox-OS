@@ -1188,6 +1188,40 @@ def trigger_named(trigger: Any) -> str:
     return f"the trigger that watches {watched}"
 
 
+def trigger_as_one(trigger: Any) -> str:
+    """How a sentence names one trigger among several: by what it watches and what it does ("the one that watches
+    notes.txt and is set to tell you")."""
+    watched, _when, job_words = _trigger_parts(trigger_entry(trigger))
+    if trigger_entry(trigger).get("trigger_type") == "time_interval":
+        return f"the one that runs on an interval and is set to {job_words}"
+    return f"the one that watches {watched} and is set to {job_words}"
+
+
+def trigger_fires_when(trigger: Any) -> str:
+    """When a trigger fires, in words ("when it is deleted"); "" for one that runs on an interval."""
+    entry = trigger_entry(trigger)
+    return "" if entry.get("trigger_type") == "time_interval" else _trigger_parts(entry)[1]
+
+
+def trigger_words(trigger: Any) -> str:
+    """Every word Heliox would use about a trigger: what a person's description of it may repeat."""
+    return " ".join(_trigger_parts(trigger_entry(trigger)))
+
+
+def trigger_described(trigger: Any) -> str:
+    """The answer to "what does the trigger that watches notes.txt do?"."""
+    entry = trigger_entry(trigger)
+    named = "The trigger that runs on an interval"
+    when = ""
+    if entry.get("trigger_type") != "time_interval":
+        watched, when, _job_words = _trigger_parts(entry)
+        named, when = f"The trigger that watches {watched}", f" {when}"
+    fired = int(entry.get("fire_count") or 0)
+    times = "It has not fired yet." if not fired else f"It has fired {'once' if fired == 1 else f'{fired:,} times'}."
+    off = " It is paused." if entry.get("enabled") is False else ""
+    return f"{named} is set to {_trigger_parts(entry)[2]}{when}. {times}{off}"
+
+
 def _shares_its_target(entry: dict) -> bool:
     """Whether another stored trigger watches the same thing, so a sentence must say which one this is."""
     from pilot.system.triggers import get_engine
@@ -1313,6 +1347,7 @@ def _when_watched(watched: str, when: str) -> str:
 def _what_it_watches(entry: dict) -> str:
     watched, when, _job_words = _trigger_parts(entry)
     waiting = ", and a fire is waiting for your approval" if entry.get("pending") else ""
+    waiting = ", and it is paused" if entry.get("enabled") is False else waiting
     if entry.get("trigger_type") == "time_interval":
         return f"it runs on an interval{waiting}"
     return f"it watches {watched} {when.replace('when it changes', 'for changes')}{waiting}"
@@ -1342,7 +1377,8 @@ def _trigger_list(step: Step) -> Said:
     lines = []
     for item in items[:50]:
         watched, when, job = _trigger_parts(item)
-        lines.append(f"- {watched}, {when}: {job} ({item.get('name') or item.get('id')})")
+        paused = " (paused)" if item.get("enabled") is False else ""
+        lines.append(f"- {watched}, {when}: {job}{paused}")
     return Said(shown=for_screen("\n".join([spoken, *lines])), spoken=spoken)
 
 
@@ -1375,7 +1411,29 @@ def _trigger_delete(step: Step) -> Said:
     return _said("I've removed that trigger.")
 
 
+def _one_trigger(step: Step, what: str) -> dict | None:
+    """The stored trigger a pause or a resume of one trigger answers with (pilot.system.triggers), else None."""
+    return step.data if isinstance(step.data, dict) and step.data.get(what) is True else None
+
+
+def _trigger_stop(step: Step) -> Said:
+    one = _one_trigger(step, "paused")
+    if one is not None:
+        return _said(f"I've paused {trigger_named(one)}. It won't fire until you turn it on again.")
+    return _said("Your triggers are paused until you turn them on again.")
+
+
 def _trigger_start(step: Step) -> Said:
+    one = _one_trigger(step, "resumed")
+    if one is not None:
+        named = trigger_named(one)
+        others = int(one.get("others_resumed") or 0)
+        rest = ""
+        if others:
+            rest = (
+                f" All your triggers were paused, so the other {f'{others:,} are' if others > 1 else 'one is'} on too."
+            )
+        return _said(f"{named[:1].upper()}{named[1:]} is on again.{rest}")
     found = re.search(r"with (\d+) triggers", step.out)
     count = int(found.group(1)) if found else 0
     return _said(
@@ -1665,7 +1723,7 @@ SENTENCES: dict[ActionType, Callable[[Step], Said]] = {
     ActionType.TRIGGER_LIST: _trigger_list,
     ActionType.TRIGGER_DELETE: _trigger_delete,
     ActionType.TRIGGER_START: _trigger_start,
-    ActionType.TRIGGER_STOP: _fixed("Your triggers are paused until you turn them on again."),
+    ActionType.TRIGGER_STOP: _trigger_stop,
     # calendar
     ActionType.CALENDAR_PARSE: _count_lines("The file holds {n}", "event", names=_before_columns),
     ActionType.CALENDAR_SYNC: _fixed("Synced your calendar."),
@@ -2055,17 +2113,36 @@ def _effect_trigger_create(card: Card) -> str:
 _TRIGGER_SPOKEN_ROOM = 90
 
 
-def _effect_trigger_delete(card: Card) -> str:
-    trigger_id = card.param("trigger_id")
-    if trigger_id:
-        try:
-            from pilot.system.triggers import get_engine
+def _card_trigger(card: Card) -> Any:
+    """The one stored trigger a delete, pause or resume step is about, or None."""
+    asked = card.param("trigger_id") or card.param("name")
+    if not asked:
+        return None
+    try:
+        from pilot.system.triggers import get_engine
 
-            trigger = get_engine().get_trigger(trigger_id)
-        except Exception:  # noqa: BLE001 - the sentence is said without the trigger's words
-            trigger = None
-        if trigger is not None:
-            return f"Remove {trigger_named(trigger)}."
+        found = get_engine().resolve(asked)
+    except Exception:  # noqa: BLE001 - the sentence is said without the trigger's words
+        return None
+    return found[0] if len(found) == 1 else None
+
+
+def _effect_trigger_stop(card: Card) -> str:
+    trigger = _card_trigger(card)
+    if trigger is not None:
+        return f"Pause {trigger_named(trigger)} until you turn it on again."
+    return "Pause your triggers until you turn them on again."
+
+
+def _effect_trigger_start(card: Card) -> str:
+    trigger = _card_trigger(card)
+    return f"Turn on {trigger_named(trigger)} again." if trigger is not None else "Turn your triggers on again."
+
+
+def _effect_trigger_delete(card: Card) -> str:
+    trigger = _card_trigger(card)
+    if trigger is not None:
+        return f"Remove {trigger_named(trigger)}."
     target = card.target
     if target and re.search(r"\.\w{1,6}$|[\\/]", target):
         return f"Remove the trigger that watches {name_of(target)}."
@@ -2374,8 +2451,8 @@ EFFECTS: dict[ActionType, Callable[[Card], str | Said]] = {
     # triggers
     ActionType.TRIGGER_CREATE: _effect_trigger_create,
     ActionType.TRIGGER_DELETE: _effect_trigger_delete,
-    ActionType.TRIGGER_START: _fixed_effect("Turn your triggers on again."),
-    ActionType.TRIGGER_STOP: _fixed_effect("Pause your triggers until you turn them on again."),
+    ActionType.TRIGGER_START: _effect_trigger_start,
+    ActionType.TRIGGER_STOP: _effect_trigger_stop,
     # calendar
     ActionType.CALENDAR_SYNC: _fixed_effect("Sync your calendar."),
     ActionType.CALENDAR_CREATE_EVENT: lambda c: (

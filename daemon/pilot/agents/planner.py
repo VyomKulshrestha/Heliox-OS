@@ -184,8 +184,11 @@ REACTIVE TRIGGERS:
   if", "alert me when") give "notify_only": true and no "steps" and no "action_command": Heliox says it itself.
 - The trigger types Heliox watches, with the keys of their "condition":
 <<TRIGGER_TYPES>>
-- trigger_list, trigger_delete — Params: {{}} / {{"name": "alert"}}
-- trigger_start, trigger_stop — Params: {{"name": "alert"}}
+- trigger_list — Params: {{}}
+- trigger_delete — Params: {{"name": "the trigger that watches notes.txt"}}: what the trigger watches or does, in the
+  person's words. Heliox finds it by them, so never list the triggers first and never ask for a trigger's name.
+- trigger_stop pauses and trigger_start turns on again — Params: {{"name": "the trigger that watches notes.txt"}} for
+  one trigger, {{}} for all of them
 
 # === TIER 2: MASSIVE MULTIPLIERS ===
 
@@ -777,12 +780,6 @@ def _expand_text_edits(raw_actions: list[Any]) -> list[Any]:
         )
         logger.info("Plan: expanded a one-step prepend (%s) of %s into file_read then file_write", kind, path)
     return expanded
-
-
-def _trigger_ids_to_delete(request: str) -> list[str] | None:
-    from pilot.system.triggers import ids_to_delete
-
-    return ids_to_delete(request)
 
 
 _DELETE_WORDS = re.compile(r"\b(delete|remove|stop|cancel|drop|get rid of)\b", re.IGNORECASE)
@@ -1580,22 +1577,14 @@ class Planner:
         failed when this call is a repair round (``error_context`` says what went wrong); the repair is then held to
         that plan's own targets (pilot.agents.request_match.check_repair).
         """
-        picked_ids = None if error_context else _trigger_ids_to_delete(user_input)
-        if picked_ids:
-            # A pick from the triggers Heliox just offered, written out by id (pilot.system.triggers.pick_request):
-            # the plan is those deletes, made in code.
-            return ActionPlan(
-                actions=[
-                    Action(
-                        action_type=ActionType.TRIGGER_DELETE,
-                        target=trigger_id,
-                        parameters=TriggerParams(trigger_id=trigger_id),
-                    )
-                    for trigger_id in picked_ids
-                ],
-                explanation="Delete the triggers you picked.",
-                raw_input=user_input,
-            )
+        if not error_context:
+            from pilot.agents.trigger_requests import plan_for
+
+            # A request to delete, pause or turn on a trigger, or a pick from the ones Heliox just listed: found among
+            # the stored triggers in code. A model does not know them, and asked the person for a generated name.
+            made = plan_for(user_input)
+            if made is not None:
+                return made
         try:
             # Conversation uses the configured model for the actual wording,
             # while this narrow classifier guarantees that a greeting or thanks

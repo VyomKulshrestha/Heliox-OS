@@ -862,6 +862,8 @@ def _is_terminal_execution_failure(results: list[Any], request: str = "") -> boo
         "api_scrape": ("needs beautifulsoup",),
         # No trigger, or several, match what the person said: another plan would only guess which to delete.
         "trigger_delete": ("no trigger matches", "triggers match"),
+        "trigger_start": ("no trigger matches", "triggers match"),
+        "trigger_stop": ("no trigger matches", "triggers match"),
     }
     for result in failed:
         action_type = getattr(result.action.action_type, "value", str(result.action.action_type))
@@ -9335,10 +9337,12 @@ class PilotServer:
         return pick_request(text)
 
     async def _trigger_pick_request(self, text: str) -> str | None:
-        """ "Neither" (or "keep them") after Heliox asked which trigger to delete: nothing is deleted."""
+        """ "Neither" (or "keep them") after Heliox asked which trigger to delete: nothing is deleted. And "what does
+        the trigger that watches notes.txt do?", answered from the stored trigger."""
+        from pilot.agents.trigger_requests import described
         from pilot.system.triggers import kept_sentence
 
-        return kept_sentence(text)
+        return kept_sentence(text) or described(text)
 
     async def _routine_request(self, text: str) -> str | None:
         """ "Do that every day at 9": propose a routine made from the last task. Creating it needs a click."""

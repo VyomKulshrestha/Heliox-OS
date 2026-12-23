@@ -375,7 +375,9 @@ _VERBS = {
     "api_slack": "post to",
     "api_discord": "post to",
     "process_kill": "stop",
-    "trigger_delete": "delete the trigger",
+    "trigger_delete": "delete",
+    "trigger_stop": "pause",
+    "trigger_start": "turn on",
     "workspace_index": "index",
     "log_analyze": "read",
     "registry_write": "change",
@@ -390,9 +392,16 @@ _NETWORK_ACTIONS = frozenset(
 )
 
 
+_TRIGGER_STEPS = frozenset({"trigger_delete", "trigger_stop", "trigger_start"})
+# What pilot.system.triggers answers when the words fit no trigger or several: whole sentences for the person.
+_WHICH_TRIGGER = re.compile(r"(?:No trigger matches|\d+ triggers match) that\b|That trigger ")
+
+
 def _thing(action: object, error: str) -> tuple[str, str]:
     """(what the step was about, by its name; the folder it is in, or "")."""
     action_type = str(getattr(getattr(action, "action_type", None), "value", getattr(action, "action_type", "")))
+    if action_type in _TRIGGER_STEPS:
+        return "that trigger", ""  # its own name is one the person has not seen
     params = getattr(action, "parameters", None)
     if action_type in _NETWORK_ACTIONS or action_type.startswith("api_"):
         url = str(getattr(params, "url", "") or getattr(params, "webhook_url", "") or getattr(action, "target", ""))
@@ -427,6 +436,8 @@ def failure_sentence(action: object, error: str, *, platform: str | None = None)
     from pilot.reply_rules import for_ear
 
     action_type = str(getattr(getattr(action, "action_type", None), "value", getattr(action, "action_type", "")))
+    if action_type in _TRIGGER_STEPS and _WHICH_TRIGGER.match(str(error or "")):
+        return str(error), for_ear(str(error))
     verb = _VERBS.get(action_type, "do")
     kind = classify(error, platform=platform)
     # A system failure names the path it hit; any other error is about the step's own target.
