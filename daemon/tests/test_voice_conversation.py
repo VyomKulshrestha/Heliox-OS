@@ -539,7 +539,7 @@ async def test_stop_cancel_and_no_deny_a_waiting_approval(said):
     server = PilotServer(PilotConfig())
     server._broadcast_notification = AsyncMock()
     server._speak_voice_response = AsyncMock()
-    server._pending_confirms["plan-1"] = MagicMock()
+    server._pending_confirms["plan-1"] = MagicMock(offered_cap_usd=0.0)  # a plan, not a reached limit
     server._handle_confirm = AsyncMock(return_value={"status": "ok"})
     await server._voice_command_dispatch(said)
     server._handle_confirm.assert_awaited_once_with(
