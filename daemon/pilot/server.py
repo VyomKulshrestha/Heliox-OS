@@ -4040,8 +4040,8 @@ class PilotServer:
         finally:
             HANDED_OVER_TURNS.reset(token)
         if handed and isinstance(response, dict):
-            # A typed request the conversation handed over: the conversation keeps how it ended, as for a spoken one,
-            # so the talk model never sees it as a request still open.
+            # A typed request the conversation handed over, or the answer to "which one do you mean?": the conversation
+            # keeps how it ended, as for a spoken one, so the talk model never sees it as a request still open.
             said = self._question_kept(response) or str(response.get("spoken") or response.get("message") or "")
             handed[-1].finish(_ended_as(response), said, said)
         return response
@@ -4080,9 +4080,20 @@ class PilotServer:
         # shared confirmation/cancellation slot.
         self._interactive_request_active = True
         try:
+            # What the person typed; a pressed choice has no words of theirs, and spoken ones are kept where heard.
+            spoken = str(params.get("source") or "").strip().lower() == "voice"
+            typed = "" if spoken or params.get("question_id") is not None else str(params.get("input") or "")
             params, ended = await self._question_turn(params, ws)
             if ended is not None:
                 return ended
+            from pilot.agents.clarify import Choice
+
+            handed = HANDED_OVER_TURNS.get()
+            if isinstance(params.get("_question_choice"), Choice) and handed is not None and self._conversation_ready():
+                # The answer completes the request that asked: the conversation keeps how that ended too.
+                from pilot.conversation import layer_for
+
+                handed.append(layer_for(self).answered(typed))
             return await self._handle_execute_reserved(params, ws)
         finally:
             self._interactive_request_active = False
@@ -4155,13 +4166,10 @@ class PilotServer:
 
     def _clarifier(self) -> Any:
         from pilot.agents.clarify import Clarifier
-        from pilot.system.triggers import describe_trigger, get_engine
+        from pilot.system.triggers import candidates
 
         finder = self._file_finder
-        return Clarifier(
-            roots=finder.roots if finder is not None else list,
-            triggers=lambda request: [(t.id, t.name, describe_trigger(t)) for t in get_engine().resolve(request)],
-        )
+        return Clarifier(roots=finder.roots if finder is not None else list, triggers=candidates)
 
     def _question_counts(self) -> Any:
         """The question counts in the state folder (pilot.conversation.open_question)."""
@@ -4186,12 +4194,18 @@ class PilotServer:
         try:
             if plan.actions:
                 self._question_counts().add("plans")
-            return await bounded(
+            unclear = await bounded(
                 asyncio.to_thread(self._clarifier().find, request, plan, settled_by=settled_by), CLARIFY_SECONDS
             )
         except Exception:
             logger.warning("Could not check whether the request fits several things", exc_info=True)
             return None
+        if getattr(unclear, "kind", "") == "trigger":
+            # The planner offered the same triggers in words. One question waits, so one place reads the answer.
+            from pilot.system.triggers import get_engine
+
+            get_engine().clear_offer()
+        return unclear
 
     async def _settling_texts(self, conversation_context: Any, session_id: str) -> tuple[str, ...]:
         """What may already say which one is meant, the latest first: the conversation before the request, the last

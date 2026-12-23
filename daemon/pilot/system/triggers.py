@@ -688,6 +688,7 @@ def read_trigger_store(path: Path) -> dict[str, Any] | None:
     return data
 
 
+MOST_CHOICES = 4  # as many as one question names (pilot.agents.clarify.MOST)
 OFFER_SECONDS = 600.0  # a pick ("both of them") refers to a list Heliox gave at most this long ago
 
 
@@ -1500,6 +1501,12 @@ _DOING = {"delete": "Deleting", "pause": "Pausing", "resume": "Turning on again"
 _DONE_TO_IT = {"delete": "deleted", "pause": "paused", "resume": "turned on"}
 
 
+def request_by_id(verb: str, ids: Sequence[str]) -> str:
+    """A request about these triggers with nothing left to guess, which ``picked_by_id`` reads."""
+    one = len(ids) == 1
+    return f"{verb.capitalize()} the {'trigger' if one else 'triggers'} with the id{'' if one else 's'} {' and '.join(ids)}."
+
+
 def pick_request(request: str) -> tuple[str, str] | None:
     """A reply that picks from the triggers just listed, written out as the request it means (by id, so nothing is
     guessed), with the note shown in the chat. None for anything else, and for "neither" (``kept_sentence`` answers
@@ -1510,11 +1517,8 @@ def pick_request(request: str) -> tuple[str, str] | None:
     verb = _engine.offer_verb
     if verb != "delete" and re.search(r"\b(?:delete|remove|drop|rid)\b", request, re.IGNORECASE):
         verb = "delete"
-    ids = " and ".join(trigger.id for trigger in picked)
-    noun = "trigger" if len(picked) == 1 else "triggers"
     names = " and ".join(described_apart(picked))
-    plural = "s" if len(picked) > 1 else ""
-    return f"{verb.capitalize()} the {noun} with the id{plural} {ids}.", f"{_DOING[verb]}: {names}"
+    return request_by_id(verb, [trigger.id for trigger in picked]), f"{_DOING[verb]}: {names}"
 
 
 def picked_by_id(request: str) -> tuple[str, list[str]] | None:
@@ -1544,12 +1548,15 @@ def _listed(chosen: Sequence[Trigger]) -> str:
 
 
 def several_fit(matches: Sequence[Trigger], verb: str = "delete") -> str:
-    """The question when a description fits several triggers; the next reply may pick from them (``pick_request``)."""
+    """The question when a description fits several triggers; the next reply may pick from them (``pick_request``).
+    More than ``MOST_CHOICES`` are listed with no question: the person says which one in words that fit fewer."""
+    lead = f"{len(matches)} triggers match that, so nothing was {_DONE_TO_IT[verb]}."
+    if len(matches) > MOST_CHOICES:
+        return (
+            f"{lead} Say what the one you mean watches, what it does or when you made it. {_sentence(_listed(matches))}"
+        )
     _engine.offer([trigger.id for trigger in matches], verb)
-    return (
-        f"{len(matches)} triggers match that, so nothing was {_DONE_TO_IT[verb]}. Which one should I "
-        f"{_VERB_SAID[verb]}? {_sentence(_listed(matches))}"
-    )
+    return f"{lead} Which one should I {_VERB_SAID[verb]}? {_sentence(_listed(matches))}"
 
 
 def candidates(request: str) -> list[tuple[str, str, str]]:

@@ -4,8 +4,9 @@ A person makes a trigger by saying what it watches and does, and later names it 
 watches notes.txt". A model planning that request does not have the stored triggers in front of it: it asked for the
 trigger's name, or listed the triggers and stopped. The words are held against each stored trigger's own facts instead
 (``pilot.system.triggers.TriggerEngine.resolve``): exactly one that fits is planned, with the checks and the approval
-every trigger step has; several are named by what they watch and do, and the next reply picks one
-(``pilot.system.triggers.pick_request``); none fits: the sentence says which there are.
+every trigger step has; two to four are the choices of one question (``pilot.agents.clarify``), or, where that is
+turned off, of the plan's own sentence, and the next reply picks one (``pilot.system.triggers.pick_request``); more than
+that, or none: the sentence says which there are.
 
 A request this does not read (another language, two jobs in one sentence, "all my triggers") goes to the planner's
 model, whose step carries the person's words for the trigger and is resolved the same way when it runs.
@@ -52,7 +53,7 @@ _MORE = re.compile(
     r"|\btriggers\b",
     re.IGNORECASE,
 )
-_ACTIONS = {
+ACTIONS = {
     "delete": ActionType.TRIGGER_DELETE,
     "pause": ActionType.TRIGGER_STOP,
     "resume": ActionType.TRIGGER_START,
@@ -80,9 +81,18 @@ def asked(request: str) -> tuple[str, str] | None:
 
 def _steps(verb: str, ids: list[str]) -> list[Action]:
     return [
-        Action(action_type=_ACTIONS[verb], target=trigger_id, parameters=TriggerParams(trigger_id=trigger_id))
+        Action(action_type=ACTIONS[verb], target=trigger_id, parameters=TriggerParams(trigger_id=trigger_id))
         for trigger_id in ids
     ]
+
+
+def picked_plan(verb: str, ids: list[str], request: str) -> ActionPlan:
+    """The plan for the triggers the person picked."""
+    return ActionPlan(
+        actions=_steps(verb, ids),
+        explanation=f"{_EXPLAINED[verb]} the {'trigger' if len(ids) == 1 else 'triggers'} you picked.",
+        raw_input=request,
+    )
 
 
 def plan_for(request: str) -> ActionPlan | None:
@@ -92,12 +102,7 @@ def plan_for(request: str) -> ActionPlan | None:
 
     picked = triggers.picked_by_id(request)
     if picked is not None:
-        verb, ids = picked
-        return ActionPlan(
-            actions=_steps(verb, ids),
-            explanation=f"{_EXPLAINED[verb]} the {'trigger' if len(ids) == 1 else 'triggers'} you picked.",
-            raw_input=request,
-        )
+        return picked_plan(*picked, request)
     found = asked(request)
     if found is None:
         return None
@@ -132,4 +137,4 @@ def described(request: str) -> str | None:
     return "\n".join(trigger_described(trigger) for trigger in matches[:5])
 
 
-__all__ = ["asked", "described", "plan_for"]
+__all__ = ["ACTIONS", "asked", "described", "picked_plan", "plan_for"]

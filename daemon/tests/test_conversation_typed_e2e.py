@@ -177,6 +177,43 @@ async def test_the_conversation_keeps_how_a_typed_request_ended(running):
 
 
 @pytest.mark.asyncio
+async def test_the_conversation_keeps_how_an_answered_question_ended(running, tmp_path, monkeypatch):
+    """ "Which one do you mean?" is kept without the names found on this computer; the answer and what was done after it
+    are kept as for any request, so "did you pause it?" next cannot be answered with no."""
+    uri, server, planner = running
+    from pilot.actions import Action, ActionPlan, ActionResult, ActionType, TriggerParams
+    from pilot.conversation import layer_for
+    from pilot.system import triggers
+
+    engine = triggers.TriggerEngine()
+    engine.attach_store(tmp_path / "triggers.json")
+    monkeypatch.setattr(triggers, "_engine", engine)
+    for kind in ("file_modified", "file_deleted"):
+        engine.create_trigger(kind, kind, {"path": str(tmp_path / "ledger.txt")}, f"print page {kind[5:]}")
+    step = Action(action_type=ActionType.TRIGGER_STOP, target="x", parameters=TriggerParams(name="ledger"))
+    planner.return_value = ActionPlan(actions=[step], explanation="Pause it.", raw_input="x")
+    ran = []
+
+    async def execute(plan, **_kwargs):
+        for action in plan.actions:
+            ran.append(action.parameters.trigger_id)
+            output = await triggers.trigger_stop_engine(action.parameters.trigger_id)
+        return [ActionResult(action=action, success=True, output=output)]
+
+    monkeypatch.setattr(server._executor, "execute", execute)
+    monkeypatch.setattr(server._permission_checker, "plan_requires_confirmation", lambda _plan: False)  # no window here
+    server.config.narration.proactive_review_enabled = False  # and no model to review the plan
+    await _asked(uri, "Pause the ledger trigger")
+    layer = layer_for(server)
+    assert layer.last_result == "answered: Which trigger do you mean?"
+    await _asked(uri, "the second one")
+    assert ran == [engine.list_triggers()[1]["id"]]
+    turns = [(turn.role, turn.text) for turn in layer.memory.recent()]
+    assert turns[1:3] == [("assistant", "Which trigger do you mean?"), ("user", "the second one")]
+    assert layer.last_result.startswith("success: I've paused the trigger that watches ledger.txt")
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("layer_on", [True, False])
 async def test_a_typed_key_to_use_gets_the_fixed_sentence_and_no_model(running, layer_on):
     uri, server, planner = running

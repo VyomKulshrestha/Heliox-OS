@@ -11,7 +11,7 @@ Everything here is decided in code from evidence, never from a model saying it i
   candidate is another file whose name, folder and kind match exactly the same words;
 - the person's folders, listed for about a second at most; nothing is opened, except that two candidates of the same
   size are compared so that identical copies are not asked about when either would do;
-- the stored triggers, for a request to delete one.
+- the stored triggers, for a request to delete, pause or turn on one.
 
 No question is made when the words already choose ("all", "the newest", a full path, "the one from March"), when the
 conversation, the window in front or the person's profile names the planner's pick and no other candidate, when the
@@ -38,7 +38,8 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from pilot.actions import READ_ONLY_ACTIONS, Action, ActionPlan, ActionType, TriggerParams
+from pilot.actions import READ_ONLY_ACTIONS, ActionPlan, ActionType
+from pilot.agents import trigger_requests
 from pilot.agents.request_match import _OPEN_VERBS, _VERBS, _inside, _norm, named_in
 from pilot.reply_rules import ear_faults, for_ear
 from pilot.workflows.file_finder import KIND_WORDS, KINDS, MAX_DEPTH, PARTIAL_SUFFIXES, SKIP_DIRS
@@ -49,6 +50,7 @@ SEARCH_ENTRIES = 40_000
 COMPARE_BYTES = 20_000_000  # two candidates larger than this are not compared; they count as different
 
 DELETE, MOVE, WRITE, COPY, READ = "delete", "move", "write", "copy", "read"
+_TRIGGER_USES = {kind: verb for verb, kind in trigger_requests.ACTIONS.items()}  # delete, pause or resume
 # How much a wrong pick costs, worst first. The first three change the thing picked.
 _WEIGHT = {DELETE: 0, MOVE: 1, WRITE: 2, COPY: 3, READ: 4}
 _CHANGES_IT = frozenset({DELETE, MOVE, WRITE})
@@ -124,7 +126,7 @@ class Unclear:
     """What the request leaves open: ``picked`` is the planner's own pick ("" when it picked nothing)."""
 
     kind: str  # "file" | "folder" | "trigger"
-    use: str  # what the plan would do with it (delete, move, write, copy, read)
+    use: str  # what the plan would do with it (delete, move, write, copy, read; pause or resume for a trigger)
     thing: str  # the person's own words for it: "report"
     candidates: tuple[Candidate, ...]
     picked: str = ""
@@ -266,7 +268,8 @@ def _identical(paths: Sequence[str]) -> bool:
 @dataclass
 class Clarifier:
     """Finds what a plan guessed at. ``roots``: the person's folders; ``triggers``: the stored triggers a request
-    names, as (id, name, description). Both are given, so nothing here knows where anything is kept."""
+    names, as (id, the words it is said with, the words it is shown with). Both are given, so nothing here knows where
+    anything is kept."""
 
     roots: Callable[[], list[Path]]
     triggers: Callable[[str], list[tuple[str, str, str]]] = lambda request: []
@@ -301,21 +304,38 @@ class Clarifier:
     # ── triggers ──
 
     def _trigger(self, request: str, plan: ActionPlan) -> Unclear | None:
-        deletes = [a for a in plan.actions if a.action_type == ActionType.TRIGGER_DELETE]
-        said = set(tokens(request))
-        about_triggers = said & {"trigger", "watcher", "watching", "watch"} and said & {
-            "delete", "remove", "stop", "cancel", "drop", "rid",
-        }  # fmt: skip
-        if len(deletes) != len(plan.actions) or len(deletes) > 1 or not (deletes or about_triggers):
+        """Which of several triggers a delete, a pause or a turn on is about: the person's own words for it, held
+        against the stored ones. ``plan`` has that one step, or none (made in code when several fit, or a question)."""
+        from pilot.system.triggers import names_every_trigger
+
+        steps = [a for a in plan.actions if a.action_type in _TRIGGER_USES]
+        if len(steps) != len(plan.actions) or len(steps) > 1:
             return None
-        matches = self.triggers(request)
+        said = set(tokens(request))
+        named = str(getattr(steps[0].parameters, "trigger_id", "") or steps[0].parameters.name or "") if steps else ""
+        asked = trigger_requests.asked(request)
+        if asked is not None:
+            use, words = asked
+        elif steps:
+            use, words = _TRIGGER_USES[steps[0].action_type], request
+            if use != DELETE and names_every_trigger(named):
+                return None  # all of them: "pause my triggers"
+        elif said & {"trigger", "watcher", "watching", "watch"} and said & {
+            "delete", "remove", "stop", "cancel", "drop", "rid",
+        }:  # fmt: skip
+            use, words = DELETE, request
+        else:
+            return None
+        matches = self.triggers(words)
+        if not matches and named:
+            matches = self.triggers(named)  # a request in another language: the step has its words for the trigger
         if not FEWEST <= len(matches) <= MOST:
             return None
         candidates = tuple(
-            Candidate(label=words, detail="", spoken=_ear(name), value=id_, keys=frozenset(tokens(words)))
-            for id_, name, words in matches
+            Candidate(label=shown, detail="", spoken=_ear(said_as), value=id_, keys=_trigger_keys(shown))
+            for id_, said_as, shown in matches
         )
-        return Unclear("trigger", DELETE, "trigger", candidates)
+        return Unclear("trigger", use, "trigger", candidates)
 
     # ── files and folders ──
 
@@ -429,6 +449,12 @@ class Clarifier:
             names_only = set(tokens(names[index] if dirs else _stem(names[index]))) | set(tokens(place))
             out.append(Candidate(label, detail, spoken, path, frozenset(keys), frozenset(names_only - _STOP)))
         return out
+
+
+def _trigger_keys(shown: str) -> frozenset[str]:
+    """The words of a trigger's description, "add" also as "adds": "the one that adds to fired.log" picks it."""
+    words = set(tokens(shown))
+    return frozenset(words | {f"{word}s" for word in words if word.isalpha() and len(word) > 2})
 
 
 def _subjects(plan: ActionPlan) -> list[tuple[str, str]]:
@@ -685,16 +711,7 @@ def settled_plan(plan: ActionPlan, unclear: Unclear, picked: Sequence[Candidate]
     """``plan`` with the picked thing in place of the planner's own pick, or None when it has to be planned again
     (the planner had picked nothing, several things were picked, or the old path is inside code, a command or text)."""
     if unclear.kind == "trigger":
-        return ActionPlan(
-            actions=[
-                Action(
-                    action_type=ActionType.TRIGGER_DELETE, target=c.value, parameters=TriggerParams(trigger_id=c.value)
-                )
-                for c in picked
-            ],
-            explanation=f"Delete the {'trigger' if len(picked) == 1 else 'triggers'} you picked.",
-            raw_input=plan.raw_input,
-        )
+        return trigger_requests.picked_plan(unclear.use, [c.value for c in picked], plan.raw_input)
     if len(picked) != 1 or not unclear.picked or not plan.actions:
         return None
     new = picked[0]
@@ -773,7 +790,12 @@ class Choice:
     cost: Any = None  # what the request that asked has spent (pilot.models.task_cost.RequestCost)
 
     def planner_input(self) -> str:
-        """For planning again: the person's words, and the picked things by their full paths."""
+        """For planning again: the person's words, and the picked things by their full paths; picked triggers by their
+        ids, the form the planner reads in code."""
+        if self.unclear.kind == "trigger":
+            from pilot.system.triggers import request_by_id
+
+            return request_by_id(self.unclear.use, [c.value for c in self.picked])
         lines = [str(self.request.words)]
         lines += [f'They mean exactly this one: "{c.value}"' for c in self.picked]
         return "\n".join(lines)

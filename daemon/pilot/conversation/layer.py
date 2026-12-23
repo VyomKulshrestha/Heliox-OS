@@ -2244,6 +2244,13 @@ class ConversationLayer:
         self._said_local_slow = local
         return local
 
+    def answered(self, words: str = "") -> TurnResult:
+        """The person answered "which one do you mean?" (``words``, "" for a pressed button): the turn to ``finish``
+        with how the request ended."""
+        if words:
+            self.memory.add_user(words)
+        return TurnResult(done=False, _layer=self)
+
     def _finished(self, result: TurnResult, status: str, text: str, said: str = "") -> None:
         spoken = " ".join(result.spoken)
         summary = " ".join(str(text).split())[:240]
