@@ -8,6 +8,7 @@ program with its arguments; no shell reads it on Windows or macOS, and in the cr
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import logging
@@ -357,6 +358,46 @@ async def _read_crontab(failed: str) -> str:
     raise RuntimeError(f"{failed}: {err.strip() or out.strip() or f'crontab exited with {code}'}")
 
 
+_CRON_PROGRAMS = frozenset({"cron", "crond", "fcron", "cronie", "dcron", "busybox-crond"})
+_CRON_UNITS = ("cron.service", "crond.service", "cronie.service", "fcron.service", "dcron.service", "cron.target")
+
+
+def _cron_process(proc: str = "/proc") -> bool | None:
+    """Whether a cron daemon is among the running processes; None when other people's processes cannot be seen."""
+    try:
+        with open(os.path.join(proc, "1", "comm"), encoding="utf-8"):
+            pass
+        folders = [name for name in os.listdir(proc) if name.isdigit()]
+    except OSError:
+        return None
+    for folder in folders:
+        try:
+            with open(os.path.join(proc, folder, "comm"), encoding="utf-8", errors="replace") as handle:
+                if handle.read().strip().casefold() in _CRON_PROGRAMS:
+                    return True
+        except OSError:
+            continue  # the process ended meanwhile
+    return False
+
+
+async def cron_running() -> bool | None:
+    """Whether something will run the crontab: a cron daemon's process, or an active systemd unit (systemd-cron runs
+    crontabs from timers, without a daemon). None when that cannot be told."""
+    found = await asyncio.to_thread(_cron_process)
+    if found is not False:
+        return found
+    code, out, err = await run_command(["systemctl", "is-active", *_CRON_UNITS])
+    states = out.split()
+    if any(state in {"active", "activating", "reloading"} for state in states):
+        return True
+    if states or "not found" in err.casefold() or "not been booted" in err.casefold():
+        return False  # systemd has no active unit, or there is no systemd and no daemon either
+    return None
+
+
+CRON_NOT_RUNNING = "Cron is not running."
+
+
 async def _install_crontab(lines: list[str]) -> None:
     with tempfile.NamedTemporaryFile(mode="w", suffix=".cron", delete=False, encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
@@ -442,8 +483,10 @@ async def schedule_create(name: str, command: str, schedule: Any, *, now: dateti
         lines = [line for line in existing.splitlines() if _crontab_entry(line, name) is None]
         await _install_crontab([*lines, _crontab_line(name, command, form)])
     created = f"Created scheduled task: {name}"
-    if CURRENT_PLATFORM != Platform.WINDOWS:
-        return created  # launchd and cron do not say when a task runs next
+    if CURRENT_PLATFORM == Platform.MACOS:
+        return created
+    if CURRENT_PLATFORM != Platform.WINDOWS:  # cron, like launchd, does not say when a task runs next
+        return f"{created}\n{CRON_NOT_RUNNING}" if await cron_running() is False else created
     try:
         observed = await observe_schedule(name)
     except (RuntimeError, ValueError):

@@ -789,6 +789,16 @@ def _schedule_create(step: Step) -> Said:
     if form is None:
         return _said(f"Scheduled {name}.")
     program = _scheduled_program(step.param("command"))
+    from pilot.system.scheduler import CRON_NOT_RUNNING
+
+    if CRON_NOT_RUNNING in step.out.splitlines():
+        # Written, and true to say so; nothing will start it until the service runs.
+        return Said(
+            shown=f"I wrote {name} to the scheduler: run {program} {schedule_form.words(form)}. This computer's cron "
+            "service doesn't seem to be running, so it won't run until cron is started.",
+            spoken=f"I wrote {name} to the scheduler, but cron doesn't seem to be running, so it won't run until cron "
+            "is started.",
+        )
     found = _NEXT_RUN.search(step.out)
     following = ""
     if found and form["every"] != "once":

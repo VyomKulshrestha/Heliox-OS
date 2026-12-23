@@ -173,6 +173,8 @@ def system(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     monkeypatch.setattr(scheduler, "_launch_agent_path", lambda name: str(fake.folder / f"{name}.plist"))
     monkeypatch.setattr(scheduler, "_has_crontab", lambda: True)
 
+    monkeypatch.setattr(scheduler, "_cron_process", lambda: True)
+
     def on(platform: Platform) -> FakeSystem:
         monkeypatch.setattr(scheduler, "CURRENT_PLATFORM", platform)
         return fake
@@ -513,6 +515,69 @@ async def test_replacing_a_task_on_a_mac_unloads_the_old_timing_first(system):
     with pytest.raises(RuntimeError, match="Load failed"):
         await scheduler.schedule_create("other", "a.sh", {"every": "day", "at": "11:00"}, now=NOW)
     assert not (fake.folder / "com.pilot.other.plist").exists()
+
+
+# ── the cron service ──
+
+
+def _proc(folder: Path, **processes: str) -> str:
+    for number, name in processes.items():
+        (folder / number.removeprefix("p")).mkdir(parents=True)
+        (folder / number.removeprefix("p") / "comm").write_text(name + "\n", encoding="utf-8")
+    (folder / "meminfo").write_text("x", encoding="utf-8")
+    return str(folder)
+
+
+def test_a_cron_daemon_is_seen_among_the_processes(tmp_path):
+    assert scheduler._cron_process(_proc(tmp_path / "a", p1="systemd", p42="cron")) is True
+    assert scheduler._cron_process(_proc(tmp_path / "b", p1="init", p7="crond")) is True
+    assert scheduler._cron_process(_proc(tmp_path / "c", p1="systemd", p7="crontab")) is False
+    assert scheduler._cron_process(_proc(tmp_path / "d", p500="bash")) is None  # other people's processes are hidden
+    assert scheduler._cron_process(str(tmp_path / "none")) is None
+
+
+@pytest.mark.parametrize(
+    ("process", "systemctl", "running"),
+    [
+        (True, None, True),
+        (None, None, None),
+        (False, (0, "inactive\nactive\n", ""), True),
+        (False, (3, "inactive\ninactive\n", ""), False),
+        (False, (-1, "", "Command not found: systemctl"), False),
+        (False, (1, "", "System has not been booted with systemd as init system"), False),
+        (False, (1, "", "Failed to connect to bus: Permission denied"), None),
+        (False, (-1, "", "Command timed out"), None),
+    ],
+)
+async def test_whether_cron_runs(monkeypatch, process, systemctl, running):
+    run = AsyncMock(return_value=systemctl)
+    monkeypatch.setattr(scheduler, "_cron_process", lambda: process)
+    monkeypatch.setattr(scheduler, "run_command", run)
+    assert await scheduler.cron_running() is running
+    assert run.await_count == (0 if systemctl is None else 1)
+
+
+@pytest.mark.parametrize(("running", "warned"), [(False, True), (True, False), (None, False)])
+async def test_the_entry_is_written_and_the_result_says_cron_is_not_running(system, monkeypatch, running, warned):
+    fake = system(Platform.LINUX)
+    monkeypatch.setattr(scheduler, "cron_running", AsyncMock(return_value=running))
+    form = {"every": "day", "at": "09:00"}
+    output = await scheduler.schedule_create("nightly", "backup.cmd --full", form, now=NOW)
+    assert "pilot-task:nightly" in fake.crontab
+    result = ActionResult(action=_action(form), success=True, output=output)
+    said = step_said(result)
+    if not warned:
+        assert said.shown == "Scheduled nightly: run backup.cmd every day at 9:00."
+        return
+    assert said.shown == (
+        "I wrote nightly to the scheduler: run backup.cmd every day at 9:00. This computer's cron service doesn't seem "
+        "to be running, so it won't run until cron is started."
+    )
+    assert said.spoken == (
+        "I wrote nightly to the scheduler, but cron doesn't seem to be running, so it won't run until cron is started."
+    )
+    assert len(said.spoken.split()) <= SPOKEN_WORD_CAP
+    assert (await Verifier(MagicMock()).verify(ActionPlan(actions=[result.action]), [result])).passed
 
 
 # ── a name something else already has ──
