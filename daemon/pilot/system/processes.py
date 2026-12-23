@@ -6,9 +6,11 @@ with fallback to OS-specific commands.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import signal as signal_module
+from typing import Any
 
 from pilot.system.platform_detect import CURRENT_PLATFORM, Platform, run_command, run_powershell
 
@@ -18,24 +20,35 @@ logger = logging.getLogger("pilot.system.processes")
 PROCESS_LIST_LIMIT = 100
 
 
+def _process_lines(psutil: Any, filter_name: str | None) -> list[str]:
+    """One line per process, from one pass over them."""
+    # On Windows a status costs a snapshot of every process and thread for each process (about two thirds of the whole
+    # list's time) and only tells a suspended one from the rest; it is read where it is one of the process's own facts.
+    with_status = CURRENT_PLATFORM != Platform.WINDOWS
+    wanted = ["pid", "name", "cpu_percent", "memory_percent", *(["status"] if with_status else [])]
+    lines = []
+    for proc in psutil.process_iter(wanted):
+        try:
+            info = proc.info
+            if filter_name and filter_name.lower() not in info["name"].lower():
+                continue
+            status = f"STATUS={info['status']:<12}  " if with_status else ""
+            lines.append(
+                f"PID={info['pid']:>6}  CPU={info['cpu_percent']:>5.1f}%  "
+                f"MEM={info['memory_percent']:>5.1f}%  {status}{info['name']}"
+            )
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            continue
+    return lines
+
+
 async def process_list(filter_name: str | None = None) -> str:
-    """List running processes with PID, name, CPU%, memory%."""
+    """List running processes with PID, name, CPU%, memory% (and, but for Windows, their status)."""
     try:
         import psutil
 
-        procs = []
-        for proc in psutil.process_iter(["pid", "name", "cpu_percent", "memory_percent", "status"]):
-            try:
-                info = proc.info
-                if filter_name and filter_name.lower() not in info["name"].lower():
-                    continue
-                procs.append(
-                    f"PID={info['pid']:>6}  CPU={info['cpu_percent']:>5.1f}%  "
-                    f"MEM={info['memory_percent']:>5.1f}%  "
-                    f"STATUS={info['status']:<12}  {info['name']}"
-                )
-            except (psutil.NoSuchProcess, psutil.AccessDenied):
-                continue
+        # Off the event loop: some hundred processes are asked one by one.
+        procs = await asyncio.to_thread(_process_lines, psutil, filter_name)
         if not procs:
             return "No matching processes found"
         from pilot.system.read_limits import with_cut

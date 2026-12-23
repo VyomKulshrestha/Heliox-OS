@@ -205,7 +205,7 @@ LOG = W + r"\logs\app.log"
 TAIL = "\n".join(f"2026-11-26 23:03:1{i} INFO job step 19{i}" for i in range(5, 10))
 PROCESSES = "\n".join(
     [
-        "PID=  4321  CPU= 12.5%  MEM=  9.1%  STATUS=running       chrome.exe",
+        "PID=  4321  CPU= 12.5%  MEM=  9.1%  chrome.exe",  # Windows gives no status
         "PID=  4322  CPU=  2.5%  MEM=  6.0%  STATUS=running       chrome.exe",
         "PID=   812  CPU=  0.4%  MEM=  0.9%  STATUS=running       explorer.exe",
         "PID=  9001  CPU=  1.1%  MEM=  8.2%  STATUS=sleeping      Code.exe",

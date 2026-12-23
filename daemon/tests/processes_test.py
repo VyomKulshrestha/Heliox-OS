@@ -138,6 +138,25 @@ async def test_process_list_with_psutil_formats_and_filters(processes_module, mo
     assert "STATUS=running" in result
 
 
+async def test_process_list_on_windows_leaves_the_slow_status_out(processes_module, monkeypatch):
+    """One pass, off the event loop, and no status: on Windows each costs a snapshot of every process."""
+    import threading
+
+    monkeypatch.setattr(processes_module, "CURRENT_PLATFORM", DummyPlatform.WINDOWS)
+    passes = []
+
+    def process_iter(attrs):
+        passes.append((attrs, threading.current_thread() is threading.main_thread()))
+        return [FakePsutilProcess({"pid": 101, "name": "app.exe", "cpu_percent": 10.0, "memory_percent": 2.5})]
+
+    install_fake_psutil(monkeypatch, process_iter=process_iter)
+
+    result = await processes_module.process_list()
+
+    assert result == "PID=   101  CPU= 10.0%  MEM=  2.5%  app.exe"
+    assert passes == [(["pid", "name", "cpu_percent", "memory_percent"], False)]
+
+
 async def test_process_list_with_psutil_no_matches_returns_message(processes_module, monkeypatch):
     install_fake_psutil(
         monkeypatch,
