@@ -269,18 +269,20 @@ async def play_silently(
     setup: bool = False,
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], Any] = asyncio.sleep,
+    output_delay_s: float = 0.0,
 ) -> None:
     """The bench's player in place of voice._play_local_tts_file: consumes a piece at the pace of its audio and never
     opens a sound device. It takes what the voice hands over: a WAV path, a local_tts_worker.Piece (samples in memory,
     or a kept WAV in ``path``) and, for Pocket TTS, a StreamedPiece (chunks as they arrive). "heliox audio starts" is
-    logged when the piece is handed over, as before; for a whole piece the real player's own stamps follow ("piece
+    logged when the piece is handed over, with ``output_delay_s``, the time the output line adds before the speaker; for a whole piece the real player's own stamps follow ("piece
     read", "playback start"). Its position is reported to the speak() in progress (speech_progress), as the real
     player does, so a cut counts the heard words the same way. A streamed piece whose next chunk is late counts a dry
     spell (underrun), and a cut asks the worker to stop making it. ``clock`` and ``sleep``: the tests' own."""
     from pilot.system import speech_trace
     from pilot.system.local_tts_worker import StreamedPiece, speech_progress
 
-    log(tl.AUDIO_STARTS, "", setup=setup, piece=type(piece).__name__, source=str(getattr(piece, "source", "")))
+    log(tl.AUDIO_STARTS, "", setup=setup, piece=type(piece).__name__, source=str(getattr(piece, "source", "")),
+        output_delay_s=output_delay_s)  # fmt: skip
     progress = speech_progress.get()
     if isinstance(piece, StreamedPiece):
         stream = _SilentStream(piece.rate)
@@ -545,7 +547,13 @@ class Harness:
         wait_until_ready: bool = True,
         made_ahead_wait_s: float = MADE_AHEAD_WAIT_S,
         real_foreground: bool = False,
+        output_delay: str = "none",
     ) -> None:
+        # "line": the output line is opened once, with silence, and its reported latency counts in every first sound;
+        # "none": no device is opened, and the figures stop where the samples are handed over (a runner has none).
+        self.output_delay = output_delay
+        self.output_delay_s = 0.0
+        self.output_line = "the output device is not included"
         # After the voice has loaded: how long to wait for the store to hold the hum's pieces (0: not waited for; the
         # set-up lines say what the store held either way).
         self.made_ahead_wait_s = made_ahead_wait_s
@@ -583,6 +591,17 @@ class Harness:
         self._observed: list[Any] = [None]
 
     # Building -------------------------------------------------------------------------------------------
+
+    async def _measure_output_line(self, voice_module: Any) -> None:
+        """The output line's reported latency, read from the line itself, opened with silence and closed again."""
+        try:
+            seconds, interface = await asyncio.to_thread(voice_module.measure_output_latency)
+        except Exception as error:
+            self.output_line = f"the output device is not included (it could not be opened: {error})"
+        else:
+            self.output_delay_s = seconds
+            self.output_line = f"the output device is included: {seconds * 1000:.0f} ms reported ({interface})"
+        print(self.output_line)
 
     async def build(self) -> None:
         from .bench_root import check_inside, copy_owner_settings, enter, read_models_in_place
@@ -694,9 +713,11 @@ class Harness:
             # A path, an in-memory Piece or a StreamedPiece, consumed in real time and never played. Before, only a
             # path was read, so the in-memory pieces the voice hands over failed here and every local reply fell to
             # the system voice.
-            await play_silently(piece, log, setup=self._speaking_setup)
+            await play_silently(piece, log, setup=self._speaking_setup, output_delay_s=self.output_delay_s)
 
         voice_module._play_local_tts_file = silent_play
+        if self.output_delay == "line":
+            await self._measure_output_line(voice_module)
 
         def silent_system_voice(name: str) -> Any:
             # The operating system's own voice (the fallback when the local voice fails) would play aloud:
@@ -709,7 +730,7 @@ class Harness:
 
             return fake
 
-        voice_module.warm_output_line = lambda *_a, **_k: None  # no output device is ever opened
+        voice_module.warm_output_line = lambda *_a, **_k: None  # no output device is opened from here on
         for name in ("_tts_windows", "_tts_macos", "_tts_linux"):
             if hasattr(voice_module, name):
                 setattr(voice_module, name, silent_system_voice(name))

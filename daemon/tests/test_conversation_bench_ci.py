@@ -68,7 +68,8 @@ def test_check_lines_carry_the_label_and_owe_busy_lines():
     lines = ci_timing.check_lines(rows, note, owed={"1.2b"})
     assert (
         lines[0]
-        == "CHECK 1.1a 0.62 target <=0.8s pass [synthetic voice, GitHub runner (4 cores), CPU only; cloud model; n=5]"
+        == "CHECK 1.1a 0.62 target <=0.8s pass [synthetic voice, GitHub runner (4 cores), CPU only; cloud model; n=5; "
+        "p90 - (5 of 20 turns)]"
     )
     assert "owed" in lines[1] and "machine busy" in lines[1]
     assert lines[2].startswith("CHECK 4.1 - target <=3s FAIL")

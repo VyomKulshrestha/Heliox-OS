@@ -4135,8 +4135,9 @@ audio still ahead of it plus the line's latency) and `envelope`.
 
 - `seconds`: the piece's length (null for the system voice, which plays by itself).
 - `lead_ms`: the daemon's estimate of the time from `sent_ms` to the piece's
-  first sample at the speaker: the output line's latency, or the device's own
-  figure for the first block after the line opened. Null when unknown.
+  first sample at the speaker: the latency the open output line reports, or the
+  device's own figure for the first block after the line opened (never on
+  Windows through WASAPI, where that figure is 0). Null when unknown.
 - `sent_ms`: wall-clock milliseconds when the piece was handed over.
 - `mouth`: what moves a face's mouth.
   - `"visemes"`: `visemes` is a list of `[shape, start_ms, end_ms]` from 0 to the

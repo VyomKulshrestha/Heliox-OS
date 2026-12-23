@@ -25,8 +25,8 @@ before you send a mistake.
   recognition and Heliox's voices run on your computer. ([Model providers](docs/EXTENDING.md#model-provider))
 
 Heliox can take 162 kinds of action ([capabilities.json](capabilities.json)). From your last word to the first sound of
-its answer took 1.48 to 2.10 s (median, depending on the voice) and 2.00 to 4.33 s on the slowest turn, measured on one
-laptop with synthetic questions and Claude Haiku 5.5 as the talk model on 24 November 2026
+its answer took 1.48 to 2.10 s (median, depending on the voice; p90 not recorded) and 2.00 to 4.33 s on the slowest
+turn, measured on one laptop with synthetic questions and Claude Haiku 5.5 as the talk model on 24 November 2026
 ([how it was measured](docs/INTERACTION_MODEL.md#3-measured)).
 
 ## Install
