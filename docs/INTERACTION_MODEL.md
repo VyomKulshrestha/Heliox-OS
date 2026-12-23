@@ -1661,6 +1661,12 @@ Downloads"). Aloud it is "Which report do you mean, report march or report april
 too long for that become "Three files fit that, and they are on the screen. Which one do you mean?"
 The conversation, which a model elsewhere may read, keeps it as "Which report do you mean?", without the names.
 
+**A trigger** is found the same way for "delete", "pause" and "turn on": the words of the request are held against what
+each stored trigger watches and does (`pilot.agents.trigger_requests`). One that fits is planned at once. Two to four
+are the choices, each in words: "Which trigger do you mean, the one that watches notes.txt and is set to tell you or the
+one that watches notes.txt and is set to copy it to the backup folder?" More than four, or none, get a sentence that
+lists them and no question. With asking turned off the reply itself asks, since a trigger is never picked by a guess.
+
 **The answer** is a click, typed words or spoken words: "the April one", "the second", "the newest", "the one in
 Downloads". Every word has to be explained by the candidates or the request; one that is not makes it a new request
 ("delete the April invoice"). "Hold on" leaves the question waiting. The pick replaces the planner's own in the plan,
@@ -1682,7 +1688,7 @@ so nothing was changed."
 any plan does. `question_counts.json` in the state folder keeps six numbers and a day: plans looked at, questions
 asked, and how they ended.
 
-**Fakes only** (`tests/test_clarify.py`): how often it asks in real use is what the counts are for.
+**Fakes only** (`tests/test_clarify.py`, `tests/test_trigger_question.py`): how often it asks in real use is what the counts are for.
 
 ## 4. Not in this pass
 
