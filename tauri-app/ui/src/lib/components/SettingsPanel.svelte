@@ -617,6 +617,22 @@
     setTimeout(() => (speechToast = ""), 5000);
   }
 
+  const onWindows = typeof navigator !== "undefined" && navigator.platform.startsWith("Win");
+  const OUTPUT_INTERFACE_SAVED: Record<string, string> = {
+    auto: "Heliox picks the sound output itself.",
+    wasapi: "Heliox speaks through WASAPI.",
+    classic: "Heliox speaks through Classic (MME).",
+  };
+
+  async function updateOutputInterface(e: Event) {
+    const val = (e.target as HTMLSelectElement).value;
+    speechSaving = true;
+    const synced = await saveSetting("voice", { output_interface: val }, { quiet: true, event: e });
+    speechSaving = false;
+    speechToast = synced ? OUTPUT_INTERFACE_SAVED[val] : notChanged("Sound output");
+    setTimeout(() => (speechToast = ""), 5000);
+  }
+
   function testConfiguredVoice() {
     speechTesting = true;
     speechToast = "Testing the configured daemon voice…";
@@ -2077,6 +2093,29 @@
         {/each}
       </select>
     </div>
+
+    {#if onWindows}
+      <div class="setting-row">
+        <div class="setting-info">
+          <span class="setting-label">Sound output</span>
+          <span class="setting-desc"
+            >How Heliox's own voices reach your speakers. Automatic uses WASAPI, which starts sooner, and changes to
+            Classic on a device where WASAPI fails. Choose Classic if the voice crackles or cuts out.</span
+          >
+        </div>
+        <select
+          class="input-md"
+          aria-label="Sound output"
+          value={$settings.voice?.output_interface ?? "auto"}
+          onchange={updateOutputInterface}
+          disabled={$settings.voice?.tts_engine === "os_native" || speechSaving || speechTesting}
+        >
+          <option value="auto">Automatic</option>
+          <option value="wasapi">WASAPI</option>
+          <option value="classic">Classic (MME)</option>
+        </select>
+      </div>
+    {/if}
 
     <div class="setting-row">
       <div class="setting-info">
