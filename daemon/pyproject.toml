@@ -75,7 +75,7 @@ automation = [
     "pyperclip>=1.8",
 ]
 vision = [
-    "easyocr>=1.7",
+    "easyocr>=1.7.2",
     "Pillow>=10.0",
     "opencv-python>=4.9.0.80",
     "mediapipe>=0.10.11",
