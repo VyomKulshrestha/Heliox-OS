@@ -5,8 +5,9 @@ Until 13 November 2026 the release ran "npx @tauri-apps/cli" with nothing instal
 whichever CLI was newest that day, while tauri-app/package-lock.json, last touched in May, named no CLI at all. These
 checks read the files only (no npm): the manifest names one exact version, the lock pins that same version, the
 "tauri" script runs the installed binary, and the CLI's major.minor is the tauri crate's in Cargo.lock (Tauri
-releases the tauri crate and the CLI together: tauri 2.11.2 and tauri-cli 2.11.2 both came out on 16 May 2026 and
-both require tauri-utils ^2.9.2, the version Cargo.lock holds; the 2.12 CLI requires tauri-utils ~2.10).
+releases the tauri crate and the CLI together: the 2.12 crates and the 2.12 CLI both use tauri-utils 2.10, the version
+Cargo.lock holds). The window's @tauri-apps packages have the major.minor of the crate each one talks to: the CLI
+compares only packages in the folder it runs from (tauri-app), and these are in tauri-app/ui.
 """
 
 from __future__ import annotations
@@ -64,3 +65,15 @@ def test_the_cli_belongs_with_the_tauri_crate():
     cli = manifest()["devDependencies"]["@tauri-apps/cli"].split(".")
     crate = cargo_lock_version("tauri").split(".")
     assert cli[:2] == crate[:2], f"CLI {'.'.join(cli)} with the tauri crate {'.'.join(crate)}"
+
+
+def test_the_windows_packages_belong_with_their_crates():
+    packages = json.loads((APP / "ui" / "package-lock.json").read_text(encoding="utf-8"))["packages"]
+    prefix = "node_modules/@tauri-apps/"
+    locked = {
+        path.removeprefix(prefix): entry["version"] for path, entry in packages.items() if path.startswith(prefix)
+    }
+    assert {"api", "plugin-clipboard-manager", "plugin-notification"} <= set(locked)
+    for name, version in locked.items():
+        crate = "tauri" if name == "api" else f"tauri-{name}"
+        assert version.split(".")[:2] == cargo_lock_version(crate).split(".")[:2], f"{name} {version} with {crate}"
