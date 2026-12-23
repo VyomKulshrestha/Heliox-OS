@@ -42,7 +42,7 @@
     "@noble/ciphers": "2.5.0",
     "@noble/curves": "2.5.1",
     "@noble/hashes": "2.5.1",
-    "@tauri-apps/api": "~2.12.5",
+    "@tauri-apps/api": "~2.13.0",
     "@tauri-apps/plugin-clipboard-manager": "~2.5.0",
     "@tauri-apps/plugin-notification": "~2.8.1",
     "chart.js": "^4.6.3",
