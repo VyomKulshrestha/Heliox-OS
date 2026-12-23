@@ -11,14 +11,14 @@ the 162-action system interface.
 The interactive companion does not load a learned scope head by default. The
 historical output-derived checkpoint is disabled, and its trainer now refuses
 to run; deterministic safety checks and the companion review remain the active
-controls. See the [evaluation and limits](../docs/INTELLIGENCE_EVALUATION.md#scope-advisory-research-and-current-state).
+controls. See the [evaluation and limits](https://github.com/VyomKulshrestha/Heliox-OS/blob/main/docs/INTELLIGENCE_EVALUATION.md#scope-advisory-research-and-current-state).
 
 The optional neural-intent research path runs acquisition and decoding in the
 separately authenticated `pilot-neurod` sidecar. It supports synthetic,
 playback, BrainFlow, and local LSL sources, but can emit only signed bounded
 intent for dedicated navigation or compiled reversible Tier 0/1 goals. It has
 no physical, destructive, arbitrary-command, or approval authority. See
-[Neural Intent Research Controls](../docs/NEURAL_INTENT.md).
+[Neural Intent Research Controls](https://github.com/VyomKulshrestha/Heliox-OS/blob/main/docs/NEURAL_INTENT.md).
 
 ```bash
 pip install "pilot-daemon[neural]"
@@ -56,10 +56,10 @@ execution, and verification pipeline.
 
 The runtime offers an opt-in local typed-decision scorer. Its trained engine,
 Gnomon, is a QLoRA adapter and scalar head on Qwen3.5-2B; training data,
-promotion gates and results are in [Gnomon](../docs/GNOMON_TRAINING.md).
+promotion gates and results are in [Gnomon](https://github.com/VyomKulshrestha/Heliox-OS/blob/main/docs/GNOMON_TRAINING.md).
 Earlier research-only option-ranker probes are documented in the
-[compact scorer report](benchmarks/typed_decision_probe_v2.md) and
-[historical frozen-backbone report](benchmarks/typed_decision_probe_v1.md).
+[compact scorer report](https://github.com/VyomKulshrestha/Heliox-OS/blob/main/daemon/benchmarks/typed_decision_probe_v2.md) and
+[historical frozen-backbone report](https://github.com/VyomKulshrestha/Heliox-OS/blob/main/daemon/benchmarks/typed_decision_probe_v1.md).
 None of these claims parity with the hosted reference model or receives
 execution authority, and no reference-model outputs are used as training targets.
 
@@ -73,8 +73,8 @@ The report separates Heliox prompt size from provider input, cached input,
 uncached input, output, and latency. Running it consumes the provider account's
 subscription allowance.
 
-See the [main README](../README.md) and
-[Architecture](../docs/ARCHITECTURE.md) for the full runtime contract.
+See the [main README](https://github.com/VyomKulshrestha/Heliox-OS/blob/main/README.md) and
+[Architecture](https://github.com/VyomKulshrestha/Heliox-OS/blob/main/docs/ARCHITECTURE.md) for the full runtime contract.
 
 ## SSH Agent (Remote Host Execution)
 
