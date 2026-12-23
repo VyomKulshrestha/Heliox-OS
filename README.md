@@ -250,6 +250,7 @@ Core guarantees:
 - OS credential stores for API keys; credentials are never written to `.env` or included in plans.
 - Air Handoff is off by default; a paired phone can receive only content explicitly held and dropped to it, never daemon RPC or desktop-control authority. Phone requests are a separate opt-in: they wait for Run on the computer, and only a fixed list of status checks may start without you.
 - Every task that ran actions leaves a signed, hash-chained receipt; the activity timeline is off by default and never stores pixels or screen text.
+- Live reads nothing until you choose which apps it may read: every app except your list, or only the apps on your list. The choice is checked on every read and also holds for the activity timeline, clipboard history, screen awareness, supervision and what the model is told about the app in front. In "only these apps", an app Heliox cannot name is not read. Password fields, password managers and Heliox itself are never read in either mode. Each change is written to `live_consent.jsonl` in the data folder, shown in **Settings > Your data**, and can be exported or cleared there. A step you ask for in an app is not governed by this choice.
 - Gesture cursor control is off by default and exits on an open palm, stop control, or disabled setting.
 - Assistance co-adaptation is off by default and stores nothing without a per-purpose consent record. Its data is encrypted with a per-participant key in the OS keyring, and revoking, expiry or erasing deletes the data and the key. It never commits an ambiguous selection by guessing.
 
@@ -411,7 +412,7 @@ retention_days = 90
 [timeline]
 enabled = false              # app and window-title history for "what was I working on?"
 retention_days = 7
-# Apps Heliox never reads: never recorded here, never read by Live. Edit the list in Settings (Live companion or
+# Apps Heliox never reads: never recorded here, never read by Live (while [live] app_mode is "except"). Edit the list in Settings (Live companion or
 # Activity timeline); a name matches any window whose app name or title contains it, in any case, ".exe" optional.
 excluded_apps = ["1password", "bitwarden", "keepass", "lastpass", "dashlane", "keychain access"]
 
@@ -431,6 +432,9 @@ enabled = false              # always-on companion: notices slips as you type or
 level = "balanced"           # "quiet", "balanced" or "proactive"
 read_focused_text = true     # the field you're typing in (Windows); never password fields
                              # nor the apps in [timeline] excluded_apps ("Apps Heliox never reads" in Settings)
+app_mode = ""                # "except": every app except [timeline] excluded_apps; "only": only the apps in only_apps;
+                             # "": not chosen yet, and Live reads nothing. Any other value reads nothing
+only_apps = []               # up to 50 names; the window title does not count, only the app's name
 listen_to_speech = true      # check what you say to Heliox, too
 ocr_fallback = false         # read the screen for errors when no field is readable
 personal_timing = true       # learn how long you pause mid-sentence, so it waits for a real break
