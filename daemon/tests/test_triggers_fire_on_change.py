@@ -4,6 +4,7 @@ again after a restart while it still holds. The condition is a fake the test set
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -105,3 +106,82 @@ async def test_a_time_interval_still_fires_by_its_time(tmp_path: Path, monkeypat
     assert len(await engine.evaluate_once()) == 1
     assert len(await engine.evaluate_once()) == 1  # an interval is not a state: each due look fires
     assert triggers.TriggerType.TIME_INTERVAL not in triggers.LEVEL_TRIGGERS
+
+
+# ── file triggers over a restart, on a controlled clock ──
+
+
+class _Clock:
+    """time.time as the engine reads it; the files' own times are set by the test."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.now = 1_000_000.0
+        monkeypatch.setattr(triggers.time, "time", lambda: self.now)
+
+
+def _change(path: Path, clock: _Clock) -> None:
+    path.write_text(f"at {clock.now}\n", encoding="utf-8")
+    os.utime(path, (clock.now, clock.now))
+
+
+@pytest.mark.asyncio
+async def test_a_change_in_the_first_minute_after_a_restart_fires_when_the_cooldown_ends(tmp_path, monkeypatch):
+    clock, watched, store = _Clock(monkeypatch), tmp_path / "watched.txt", tmp_path / "triggers.json"
+    _change(watched, clock)
+    engine = _engine(store)
+    made = engine.create_trigger("w", "file_modified", {"path": str(watched)}, "add a line")
+    assert await engine.evaluate_once() == []  # the first look
+    clock.now += 5
+    _change(watched, clock)
+    assert [t.id for t in await engine.evaluate_once()] == [made.id]
+
+    clock.now += 10
+    restarted = _engine(store)
+    assert await restarted.evaluate_once() == []  # nothing fires at the start; the file is looked at
+    clock.now += 40
+    _change(watched, clock)  # 50 s after the fire: still in the 60 s cooldown
+    clock.now += 5
+    assert await restarted.evaluate_once() == []
+    clock.now += 6
+    assert [t.id for t in await restarted.evaluate_once()] == [made.id]
+    clock.now += 61
+    assert await restarted.evaluate_once() == []  # one change, one fire
+    assert restarted.get_trigger(made.id).fire_count == 2
+
+
+@pytest.mark.asyncio
+async def test_a_file_that_did_not_change_after_the_restart_does_not_fire(tmp_path, monkeypatch):
+    clock, watched, store = _Clock(monkeypatch), tmp_path / "watched.txt", tmp_path / "triggers.json"
+    _change(watched, clock)
+    engine = _engine(store)
+    made = engine.create_trigger("w", "file_modified", {"path": str(watched)}, "add a line")
+    engine.get_trigger(made.id).last_fired = clock.now
+    engine._save()
+    clock.now += 5
+    _change(watched, clock)  # while Heliox was stopped: before the first look, so it is the starting point
+    restarted = _engine(store)
+    for _ in range(20):
+        assert await restarted.evaluate_once() == []
+        clock.now += 5
+
+
+@pytest.mark.asyncio
+async def test_a_trigger_that_can_never_fire_again_is_not_looked_at(tmp_path, monkeypatch):
+    clock, watched = _Clock(monkeypatch), tmp_path / "watched.txt"
+    _change(watched, clock)
+    engine = _engine(tmp_path / "triggers.json")
+    off = engine.create_trigger("off", "file_modified", {"path": str(watched)}, "add a line")
+    done = engine.create_trigger("done", "file_modified", {"path": str(watched)}, "add a line", max_fires=1)
+    off.enabled, done.fire_count = False, 1
+    assert await engine.evaluate_once() == [] and engine._file_cache == {}
+
+
+@pytest.mark.asyncio
+async def test_the_first_file_put_into_an_empty_folder_fires(tmp_path, monkeypatch):
+    clock, folder = _Clock(monkeypatch), tmp_path / "inbox"
+    folder.mkdir()
+    engine = _engine(tmp_path / "triggers.json")
+    made = engine.create_trigger("in", "file_created", {"path": str(folder)}, "tell me")
+    assert await engine.evaluate_once() == []
+    _change(folder / "first.txt", clock)
+    assert [t.id for t in await engine.evaluate_once()] == [made.id]

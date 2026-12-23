@@ -1019,6 +1019,7 @@ class TriggerEngine:
         fired_now: list[Trigger] = []
         for trigger in list(self._triggers.values()):
             if not trigger.can_fire():
+                await self._first_look(trigger)
                 continue
             try:
                 holds = await self._evaluate(trigger)
@@ -1056,6 +1057,19 @@ class TriggerEngine:
         return fired_now
 
     # ── Evaluation ───────────────────────────────────────────────────
+
+    async def _first_look(self, trigger: Trigger) -> None:
+        """A file trigger still in its cooldown when the engine starts (after a restart) looks at its files at once:
+        a change made before the cooldown ends then differs from that look and fires when the cooldown allows. Later
+        looks wait for the cooldown, so nothing changed meanwhile is taken for the old state."""
+        if trigger.trigger_type not in FILE_TRIGGERS or trigger.id in self._file_cache or not trigger.enabled:
+            return
+        if trigger.max_fires > 0 and trigger.fire_count >= trigger.max_fires:
+            return
+        try:
+            await self._check_file(trigger)
+        except Exception as e:
+            logger.warning("Trigger %s first look error: %s", trigger.id, e)
 
     async def _evaluate(self, trigger: Trigger) -> bool:
         """Evaluate a trigger's condition. Returns True if condition is met."""
@@ -1149,10 +1163,10 @@ class TriggerEngine:
                 current_files[str(p)] = p.stat().st_mtime
 
         cache_key = trigger.id
-        previous = self._file_cache.get(cache_key, {})
+        previous = self._file_cache.get(cache_key)
         self._file_cache[cache_key] = current_files
 
-        if not previous:
+        if previous is None:
             return False  # First check, establish baseline
 
         if trigger.trigger_type == TriggerType.FILE_CREATED:
