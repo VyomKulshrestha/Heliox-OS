@@ -14,6 +14,7 @@ from __future__ import annotations
 import functools
 import logging
 import os
+import re
 import sys
 from collections.abc import Callable, Iterable
 from pathlib import Path
@@ -52,6 +53,13 @@ KNOWN = {
 
 # Descriptions that name the plumbing rather than the program.
 _NOT_A_NAME = ("host", "helper", "launcher", "runtime", "service", "broker", "processor", "stub", "wrapper")
+
+
+def program_name(process: str) -> str:
+    """A process name without its file ending and with a capital: "chrome.exe" is "Chrome". Processes that share it are
+    one program."""
+    name = re.sub(r"\.(?:exe|app|bin)$", "", process.strip(), flags=re.IGNORECASE)
+    return name[:1].upper() + name[1:]
 
 
 def _bare(process: str) -> str:

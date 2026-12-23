@@ -10,52 +10,92 @@ import asyncio
 import logging
 import os
 import signal as signal_module
+from dataclasses import dataclass
 from typing import Any
 
+from pilot.system.app_names import program_name
 from pilot.system.platform_detect import CURRENT_PLATFORM, Platform, run_command, run_powershell
 
 logger = logging.getLogger("pilot.system.processes")
 
 
 PROCESS_LIST_LIMIT = 100
+PROGRAMS_LISTED = 20  # with a list cut short: the biggest programs over every process, and the busiest few
+BUSIEST_LISTED = 5
 
 
-def _process_lines(psutil: Any, filter_name: str | None) -> list[str]:
-    """One line per process, from one pass over them."""
+@dataclass
+class _Row:
+    pid: int
+    name: str
+    cpu: float | None
+    memory: float | None  # None: the system does not say
+    status: str = ""
+
+    def line(self) -> str:
+        status = f"STATUS={self.status:<12}  " if self.status else ""
+        return f"PID={self.pid:>6}{_figures(self.cpu, self.memory)}  {status}{self.name}"
+
+
+def _figures(cpu: float | None, memory: float | None) -> str:
+    return ("" if cpu is None else f"  CPU={cpu:>5.1f}%") + ("" if memory is None else f"  MEM={memory:>5.1f}%")
+
+
+def _process_rows(psutil: Any, filter_name: str | None) -> list[_Row]:
+    """Every process that matches, from one pass over them, the biggest in memory first."""
     # On Windows a status costs a snapshot of every process and thread for each process (about two thirds of the whole
     # list's time) and only tells a suspended one from the rest; it is read where it is one of the process's own facts.
     with_status = CURRENT_PLATFORM != Platform.WINDOWS
     wanted = ["pid", "name", "cpu_percent", "memory_percent", *(["status"] if with_status else [])]
-    lines = []
+    rows = []
     for proc in psutil.process_iter(wanted):
         try:
             info = proc.info
-            if filter_name and filter_name.lower() not in info["name"].lower():
+            pid, name = info["pid"], info["name"] or ""
+            if filter_name and filter_name.lower() not in name.lower():
                 continue
-            status = f"STATUS={info['status']:<12}  " if with_status else ""
-            lines.append(
-                f"PID={info['pid']:>6}  CPU={info['cpu_percent']:>5.1f}%  "
-                f"MEM={info['memory_percent']:>5.1f}%  {status}{info['name']}"
-            )
+            rows.append(_Row(pid, name, info["cpu_percent"], info["memory_percent"], str(info.get("status") or "")))
         except (psutil.NoSuchProcess, psutil.AccessDenied):
             continue
-    return lines
+    return sorted(rows, key=lambda row: row.memory or 0.0, reverse=True)
+
+
+def _program_lines(rows: list[_Row]) -> list[str]:
+    """How many programs all of ``rows`` are, and the biggest and busiest of them with what their processes use
+    together: a program of many small processes is one of the biggest though none of its processes is."""
+    programs: dict[str, list[_Row]] = {}
+    for row in rows:
+        if name := program_name(row.name):
+            programs.setdefault(name, []).append(row)
+
+    def total(name: str, figure: str) -> float | None:
+        known = [value for row in programs[name] if (value := getattr(row, figure)) is not None]
+        return sum(known) if known else None
+
+    biggest = sorted(programs, key=lambda name: total(name, "memory") or 0.0, reverse=True)[:PROGRAMS_LISTED]
+    busiest = sorted(programs, key=lambda name: total(name, "cpu") or 0.0, reverse=True)[:BUSIEST_LISTED]
+    return [f"RUNNING: {len(rows)} processes of {len(programs)} programs"] + [
+        f"PROGRAM  PROCESSES={len(programs[name]):>4}{_figures(total(name, 'cpu'), total(name, 'memory'))}  {name}"
+        for name in dict.fromkeys(biggest + busiest)
+    ]
 
 
 async def process_list(filter_name: str | None = None) -> str:
-    """List running processes with PID, name, CPU%, memory% (and, but for Windows, their status)."""
+    """List running processes with PID, name, CPU%, memory% (and, but for Windows, their status), the biggest in
+    memory first. Of more than ``PROCESS_LIST_LIMIT`` the rest is left out, after lines that count every one."""
     try:
         import psutil
 
         # Off the event loop: some hundred processes are asked one by one.
-        procs = await asyncio.to_thread(_process_lines, psutil, filter_name)
-        if not procs:
+        rows = await asyncio.to_thread(_process_rows, psutil, filter_name)
+        if not rows:
             return "No matching processes found"
         from pilot.system.read_limits import with_cut
 
-        return with_cut(
-            "\n".join(procs[:PROCESS_LIST_LIMIT]), min(len(procs), PROCESS_LIST_LIMIT), len(procs), "processes"
-        )
+        lines = [row.line() for row in rows[:PROCESS_LIST_LIMIT]]
+        if len(rows) > PROCESS_LIST_LIMIT:
+            lines = _program_lines(rows) + lines
+        return with_cut("\n".join(lines), min(len(rows), PROCESS_LIST_LIMIT), len(rows), "processes")
     except ImportError:
         pass
 

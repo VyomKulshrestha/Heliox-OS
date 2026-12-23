@@ -212,6 +212,16 @@ PROCESSES = "\n".join(
         "PID=  7002  CPU=  0.1%  MEM=  4.0%  STATUS=sleeping      Teams.exe",
     ]
 )
+CUT_PROCESSES = "\n".join(
+    [
+        "RUNNING: 452 processes of 131 programs",
+        "PROGRAM  PROCESSES=  90  CPU=  3.0%  MEM= 18.0%  Svchost",
+        "PROGRAM  PROCESSES=  14  CPU= 41.5%  MEM=  9.1%  Chrome",
+        "PROGRAM  PROCESSES=   1  MEM=  6.0%  Code",
+        "PID=  4321  CPU= 12.5%  MEM=  9.0%  chrome.exe",
+        "[Cut: Only the first 100 of 452 processes are shown.]",
+    ]
+)
 SYSTEM = (
     "=== Operating System ===\n  system: Windows\n  release: 11\n=== CPU ===\n  Logical cores: 8\n  Average usage: 12.0%\n"
     "=== Memory ===\n  Total: 32.0 GB\n  Used:  12.0 GB (37.5%)\n  Free:  20.0 GB\n=== Disk ===\n"
@@ -231,6 +241,10 @@ SYSTEM = (
          "what is the title of example.com", "The title of example.com is Example Domain."),
         (_result(ActionType.PROCESS_LIST, ProcessParams(), PROCESSES), "what programs are running",
          "4 programs are running; the biggest are Chrome, Code and Teams."),
+        (_result(ActionType.PROCESS_LIST, ProcessParams(), CUT_PROCESSES), "what programs are running",
+         "131 programs are running; the biggest are Svchost, Chrome and Code."),
+        (_result(ActionType.PROCESS_LIST, ProcessParams(), CUT_PROCESSES), "what is using the CPU",
+         "Chrome is using the most processor time, forty-one point five percent; then Svchost."),
         (_result(ActionType.PROCESS_LIST, ProcessParams(name="chrome"), PROCESSES), "is chrome running",
          "Chrome is running, as 5 processes, using fifteen percent of memory."),
         (_result(ActionType.SYSTEM_INFO, SystemInfoParams(), SYSTEM), "how much memory is in use",

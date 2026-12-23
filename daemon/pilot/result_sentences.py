@@ -36,6 +36,7 @@ from pilot.reply_rules import (
     undoubled,
     words_cut,
 )
+from pilot.system.app_names import program_name
 
 _CUT_LINE = re.compile(r"^\[Cut: (.*)\]$", re.MULTILINE)
 SHORT_ANSWER = 160  # characters: an answer this short is said whole
@@ -632,38 +633,38 @@ def _clipboard_read(step: Step) -> Said:
     return _answer(step, "Your clipboard")
 
 
-def _program_name(raw: str) -> str:
-    name = raw.strip()
-    name = re.sub(r"\.(?:exe|app|bin)$", "", name, flags=re.IGNORECASE)
-    return name[:1].upper() + name[1:] if name else name
+_FIGURES = r"(?:[ \t]+CPU=\s*(?P<cpu>[\d.]+)%)?(?:[ \t]+MEM=\s*(?P<memory>[\d.]+)%)?"
+_PROCESS_ROW = re.compile(
+    rf"^PID=\s*\d+{_FIGURES}(?:[ \t]+STATUS=\S*)?[ \t]+(?!STATUS=|CPU=|MEM=)(?P<name>\S.*)$", re.MULTILINE
+)
+_PROGRAM_ROW = re.compile(rf"^PROGRAM[ \t]+PROCESSES=\s*\d+{_FIGURES}[ \t]+(?P<name>\S.*)$", re.MULTILINE)
 
 
 def _process_list(step: Step) -> Said:
     """How many programs are running and the biggest few by memory, by their names ("84 programs are running; the
-    biggest are Chrome, Code and Teams"). Several processes of one program count as one."""
-    rows = re.findall(
-        r"PID=\s*\d+[ \t]+CPU=\s*([\d.]+)%[ \t]+MEM=\s*([\d.]+)%(?:[ \t]+STATUS=\S*)?[ \t]+(?!STATUS=)(\S.*)$",
-        step.out,
-        re.MULTILINE,
-    )
+    biggest are Chrome, Code and Teams"). Several processes of one program count as one. A list that was cut short
+    begins with lines that count every process, and those are what is said."""
+    rows = list(_PROCESS_ROW.finditer(step.out))
     asked = step.param("name")
     if not rows:
         return _said(f"No program called {asked} is running." if asked else "No matching programs are running.")
     memory: dict[str, float] = {}
-    for _cpu, mem, raw in rows:
-        name = _program_name(raw)
+    load: dict[str, float] = {}
+    for row in list(_PROGRAM_ROW.finditer(step.out)) or rows:
+        name = program_name(row["name"])
         if name:
-            memory[name] = memory.get(name, 0.0) + float(mem)
-    biggest = sorted(memory, key=lambda name: memory[name], reverse=True)[:3]
-    cut = re.search(r"of ([\d,]+) processes", step.out)
-    processes = int(cut.group(1).replace(",", "")) if cut else len(rows)
-    shown = "\n".join(
-        f"- {name}: {memory[name]:.1f}% of memory" for name in sorted(memory, key=memory.get, reverse=True)[:20]
-    )
+            memory[name] = memory.get(name, 0.0) + float(row["memory"] or 0.0)
+            if row["cpu"] and not re.match(r"^(?:system idle process|idle)$", name, re.IGNORECASE):
+                load[name] = load.get(name, 0.0) + float(row["cpu"])
+    ranked = sorted(memory, key=lambda name: memory[name], reverse=True)
+    biggest = ranked[:3]
+    counted = re.search(r"^RUNNING: (\d+) processes of (\d+) programs$", step.out, re.MULTILINE)
+    processes, programs = (int(counted[1]), int(counted[2])) if counted else (len(rows), len(memory))
+    shown = "\n".join(f"- {name}: {memory[name]:.1f}% of memory" for name in ranked[:20])
     if asked:
-        wanted = _program_name(asked).casefold()
+        wanted = program_name(asked).casefold()
         share = sum(memory[name] for name in memory if wanted in name.casefold()) or sum(memory.values())
-        spoken = f"{_program_name(asked)} is running" + (
+        spoken = f"{program_name(asked)} is running" + (
             f", as {plural(processes, 'process', 'processes')}," if processes > 1 else ","
         )
         spoken += f" using {share:.0f}% of memory." if share >= 1 else f" using {share:.1f}% of memory."
@@ -675,19 +676,12 @@ def _process_list(step: Step) -> Said:
         spoken = f"{biggest[0]} uses the most memory, {memory[biggest[0]]:.1f}%{then}."
         return Said(shown=f"{spoken}\n{shown}", spoken=spoken)
     if re.search(r"\b(?:cpu|processor)\b", asked_about):
-        load: dict[str, float] = {}
-        for cpu, _mem, raw in rows:
-            name = _program_name(raw)
-            if name and not re.match(r"^(?:system idle process|idle)$", name, re.IGNORECASE):
-                load[name] = load.get(name, 0.0) + float(cpu)
         busiest = sorted(load, key=load.get, reverse=True)[:3]
         if busiest:
             then = f"; then {_names(busiest[1:])}" if len(busiest) > 1 else ""
             spoken = f"{busiest[0]} is using the most processor time, {load[busiest[0]]:.1f}%{then}."
             return Said(shown=f"{spoken}\n{shown}", spoken=spoken)
-    # A list cut short counts processes (its total); a whole list counts programs by name.
-    count, words = (processes, ("process", "processes")) if cut else (len(memory), ("program", "programs"))
-    spoken = f"{plural(count, *words)} {'is' if count == 1 else 'are'} running"
+    spoken = f"{plural(programs, 'program')} {'is' if programs == 1 else 'are'} running"
     spoken += f"; the biggest {'is' if len(biggest) == 1 else 'are'} {_names(biggest)}."
     return Said(shown=f"{spoken}\n{shown}", spoken=spoken)
 

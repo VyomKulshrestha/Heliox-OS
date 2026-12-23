@@ -157,6 +157,29 @@ async def test_process_list_on_windows_leaves_the_slow_status_out(processes_modu
     assert passes == [(["pid", "name", "cpu_percent", "memory_percent"], False)]
 
 
+async def test_a_list_cut_short_counts_and_ranks_every_process(processes_module, monkeypatch):
+    """The biggest program is ninety small processes with the highest numbers, and one big one comes last."""
+    names = [("tiny.exe", 0.1)] * 60 + [("many.exe", 0.2)] * 90 + [("huge.exe", 9.0), ("", 0.1)]
+    running = [
+        FakePsutilProcess({"pid": pid, "name": name, "cpu_percent": 0.0, "memory_percent": memory})
+        for pid, (name, memory) in enumerate(names)
+    ]
+    install_fake_psutil(monkeypatch, process_iter=lambda attrs: running)
+
+    lines = (await processes_module.process_list()).splitlines()
+
+    assert lines[:4] == [
+        "RUNNING: 152 processes of 3 programs",
+        "PROGRAM  PROCESSES=  90  CPU=  0.0%  MEM= 18.0%  Many",
+        "PROGRAM  PROCESSES=   1  CPU=  0.0%  MEM=  9.0%  Huge",
+        "PROGRAM  PROCESSES=  60  CPU=  0.0%  MEM=  6.0%  Tiny",
+    ]
+    assert lines[4] == "PID=   150  CPU=  0.0%  MEM=  9.0%  huge.exe" and lines[-1].startswith(
+        "[Cut: Only the first 100 of 152 "
+    )
+    assert len(lines) == 4 + 100 + 1
+
+
 async def test_process_list_with_psutil_no_matches_returns_message(processes_module, monkeypatch):
     install_fake_psutil(
         monkeypatch,
