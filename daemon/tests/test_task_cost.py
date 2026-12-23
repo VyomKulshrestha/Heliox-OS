@@ -148,7 +148,7 @@ class _Setup:
         for _ in range(4000):
             if len(self.questions()) >= count:
                 return self.questions()[count - 1]
-            await asyncio.sleep(0)
+            await asyncio.sleep(0.001)  # the database answers on its own thread
         raise AssertionError("no question about the limit was asked")
 
 
