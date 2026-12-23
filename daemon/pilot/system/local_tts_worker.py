@@ -3156,6 +3156,12 @@ def aside_sentence(voice: str, reason: str, speaking: str, download_bytes: int =
     return f"The voice {voice} made no sound, so {instead}."
 
 
+def here_sentence(voice: str, speaking: str = "") -> str:
+    """What is said of a voice whose file is on the computer; ``speaking``: the voice used meanwhile when this one was
+    put aside before its file arrived."""
+    return f"The voice {voice} is on this computer." + (f" I'll keep speaking with {speaking}." if speaking else "")
+
+
 def voice_download_bytes(engine: str, voice: str) -> int:
     """About what fetching ``voice``'s own file downloads (speech_models.json)."""
     from pilot.system.voice_fetch import download_bytes

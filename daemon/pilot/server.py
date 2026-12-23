@@ -18118,18 +18118,23 @@ class PilotServer:
         }
 
     def _voice_offer(self, engine: str, voice: str) -> dict[str, Any]:
-        """What Settings, Voice shows for a voice that is not on the computer, or put aside: its size, whether the
-        download can start now and why not, and the sentence."""
+        """What Settings, Voice shows for a voice: whether its file is on the computer, why it is not used ("missing",
+        put aside, or "" for a voice that is here), and for a missing one its size, whether the download can start now
+        and why not; and the sentence. The file is looked for once, so every part says the same."""
         from pilot.system import local_tts_worker
 
         worker = local_tts_worker.manager()
-        reason = worker.put_aside.get((engine, voice), "missing")
+        here = bool((worker.voice_installed or local_tts_worker.voice_installed)(engine, voice))
+        aside = worker.put_aside.get((engine, voice), "")
+        reason = ("" if here else "missing") if aside in ("", "missing") else aside
         size = local_tts_worker.voice_download_bytes(engine, voice) if reason == "missing" else 0
         ok, why = self._voice_download_check(engine) if reason == "missing" else (False, "")
         speaking = worker.fallback_voice(engine, voice)
         say = local_tts_worker.aside_sentence(voice, reason, speaking, size)
+        if not reason:
+            say = local_tts_worker.here_sentence(voice, speaking if aside else "")
         fetching = getattr(self, "_voice_downloading", {})
-        return {"engine": engine, "voice": voice, "reason": reason, "download_bytes": size, "download_ok": ok,
+        return {"installed": here, "engine": engine, "voice": voice, "reason": reason, "download_bytes": size, "download_ok": ok,
                 "download_reason": why, "speaking": speaking, "say": say,
                 "downloading": fetching.get((engine, voice)) == "downloading"}  # fmt: skip
 
@@ -18167,20 +18172,18 @@ class PilotServer:
                 "message": 'voice_download takes a known engine and voice, and apply "" or "download"',
             }
         offer = await asyncio.to_thread(self._voice_offer, engine, voice)
-        installed = local_tts_worker.manager().voice_installed or local_tts_worker.voice_installed
-        here = await asyncio.to_thread(installed, engine, voice)
         if apply == "":
-            return {"status": "ok", "installed": here, **offer}
-        if here:
+            return {"status": "ok", **offer}
+        if offer["installed"]:
             local_tts_worker.retry_voice(engine, voice)
-            return {"status": "ok", "installed": True, **offer, "downloading": False}
+            return {"status": "ok", **offer, "downloading": False}
         if not offer["download_ok"]:
             return {"status": "error", "message": offer["download_reason"], **offer}
         downloading = self.__dict__.setdefault("_voice_downloading", {})
         if downloading.get((engine, voice)) != "downloading":
             downloading[(engine, voice)] = "downloading"
             self._voice_download_task = asyncio.create_task(self._download_voice(engine, voice))
-        return {"status": "ok", "installed": False, **offer, "downloading": True}
+        return {"status": "ok", **offer, "downloading": True}
 
     async def _download_voice(self, engine: str, voice: str) -> None:
         """Fetch ``voice``'s own file where its engine reads it, then try it again (its test sentence first)."""

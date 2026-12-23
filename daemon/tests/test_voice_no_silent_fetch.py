@@ -196,6 +196,34 @@ async def test_settings_download_runs_only_on_the_button_then_the_test_sentence(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("here", [True, False])
+@pytest.mark.parametrize(("engine", "name"), [("kokoro_tts", "af_heart"), ("pocket_tts", "michael")])
+async def test_every_part_of_the_answer_agrees_on_whether_the_voice_is_here(monkeypatch, engine, name, here):
+    server, manager = _server(monkeypatch)
+    manager.voice_installed = lambda *_: here
+    asked = await server._handle_voice_download({"engine": engine, "voice": name, "apply": ""}, None)
+    assert asked["installed"] is here
+    if here:
+        assert asked["say"] == f"The voice {name} is on this computer."
+        assert (asked["reason"], asked["download_bytes"], asked["download_ok"]) == ("", 0, False)
+    else:
+        assert asked["reason"] == "missing" and asked["download_bytes"] > 0
+        assert asked["say"].startswith(f"The voice {name} is not on this computer yet; it needs a download of ")
+
+
+@pytest.mark.asyncio
+async def test_a_voice_put_aside_before_its_file_arrived_is_not_called_missing(monkeypatch):
+    server, manager = _server(monkeypatch)
+    manager.voice_installed = lambda *_: True
+    manager.put_aside[("pocket_tts", "michael")] = "missing"
+    asked = await server._handle_voice_download({"engine": "pocket_tts", "voice": "michael", "apply": ""}, None)
+    assert asked["say"] == "The voice michael is on this computer. I'll keep speaking with alba."
+    manager.put_aside[("pocket_tts", "michael")] = "silent"
+    asked = await server._handle_voice_download({"engine": "pocket_tts", "voice": "michael", "apply": ""}, None)
+    assert asked["installed"] is True and "made no sound" in asked["say"]
+
+
+@pytest.mark.asyncio
 async def test_settings_download_is_refused_offline_and_for_a_voice_not_on_the_list(monkeypatch):
     server, _manager = _server(monkeypatch)
     server._voice_download_check = lambda engine_: (False, "No connection to huggingface.co right now.")
