@@ -185,3 +185,91 @@ async def test_the_first_file_put_into_an_empty_folder_fires(tmp_path, monkeypat
     assert await engine.evaluate_once() == []
     _change(folder / "first.txt", clock)
     assert [t.id for t in await engine.evaluate_once()] == [made.id]
+
+
+# ── a trigger on one named file that is not there yet, or not any more ──
+
+
+async def _fires(engine: TriggerEngine, looks: int = 1) -> int:
+    return sum([len(await engine.evaluate_once()) for _ in range(looks)])
+
+
+@pytest.mark.asyncio
+async def test_a_named_file_that_is_deleted_fires_once_and_again_after_it_was_back(tmp_path, monkeypatch):
+    clock, watched, store = _Clock(monkeypatch), tmp_path / "watched.txt", tmp_path / "triggers.json"
+    _change(watched, clock)
+    engine = _engine(store)
+    engine.create_trigger("gone", "file_deleted", {"path": str(watched)}, "tell me", 0, 0)
+    assert await _fires(engine, 2) == 0
+    watched.unlink()
+    assert await _fires(engine) == 0  # it may be a save that puts a new file in its place
+    assert await _fires(engine) == 1
+    assert await _fires(engine, 3) == 0
+    assert await _fires(_engine(store), 3) == 0  # a restart with the file gone is not a deletion
+    _change(watched, clock)
+    assert await _fires(engine, 2) == 0
+    watched.unlink()
+    assert await _fires(engine, 2) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_named_file_that_does_not_exist_yet_fires_when_it_is_made(tmp_path, monkeypatch):
+    clock, watched = _Clock(monkeypatch), tmp_path / "report.txt"
+    engine = _engine(tmp_path / "triggers.json")
+    engine.create_trigger("made", "file_created", {"path": str(watched)}, "tell me", 0, 0)
+    assert await _fires(engine, 2) == 0
+    _change(watched, clock)
+    assert await _fires(engine) == 1
+    clock.now += 5
+    _change(watched, clock)
+    assert await _fires(engine, 2) == 0  # changed, not made
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("kind", "fired"), [("file_created", 0), ("file_deleted", 0), ("file_modified", 1)])
+async def test_a_save_that_replaces_the_file_is_a_change_and_neither_a_deletion_nor_a_new_file(
+    tmp_path, monkeypatch, kind, fired
+):
+    clock, watched = _Clock(monkeypatch), tmp_path / "watched.txt"
+    _change(watched, clock)
+    engine = _engine(tmp_path / "triggers.json")
+    engine.create_trigger("w", kind, {"path": str(watched)}, "tell me", 0, 0)
+    assert await _fires(engine) == 0
+    watched.unlink()
+    assert await _fires(engine) == 0  # a look between the two halves of the save
+    clock.now += 5
+    _change(watched, clock)
+    assert await _fires(engine, 3) == fired
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["file_created", "file_deleted"])
+async def test_a_drive_that_goes_away_and_comes_back_deletes_and_makes_nothing(tmp_path, monkeypatch, kind):
+    clock, drive = _Clock(monkeypatch), tmp_path / "drive"
+    drive.mkdir()
+    _change(drive / "a.txt", clock)
+    engine = _engine(tmp_path / "triggers.json")
+    engine.create_trigger("w", kind, {"path": str(drive / "a.txt")}, "tell me", 0, 0)
+    assert await _fires(engine) == 0
+    drive.rename(tmp_path / "away")
+    assert await _fires(engine, 3) == 0
+    (tmp_path / "away").rename(drive)
+    assert await _fires(engine, 3) == 0
+
+
+@pytest.mark.asyncio
+async def test_a_file_that_may_not_be_read_is_not_a_deleted_one(tmp_path, monkeypatch):
+    clock, watched = _Clock(monkeypatch), tmp_path / "watched.txt"
+    _change(watched, clock)
+    engine = _engine(tmp_path / "triggers.json")
+    engine.create_trigger("w", "file_deleted", {"path": str(watched)}, "tell me", 0, 0)
+    assert await _fires(engine) == 0
+    real = os.stat
+
+    def refused(path, *args, **kwargs):
+        if str(path) == str(watched):
+            raise PermissionError(13, "Access is denied")
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(triggers.os, "stat", refused)
+    assert await _fires(engine, 3) == 0

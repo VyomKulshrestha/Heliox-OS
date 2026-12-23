@@ -709,7 +709,8 @@ class TriggerEngine:
         self._task: asyncio.Task | None = None
         self._fire_callback: Callable[[Trigger], Coroutine[Any, Any, None]] | None = None
         self._callback_tasks: set[asyncio.Task[None]] = set()
-        self._file_cache: dict[str, dict[str, float]] = {}  # path -> {file: mtime}
+        self._file_cache: dict[str, dict[str, float]] = {}  # trigger id -> {file: mtime}
+        self._gone_once: set[str] = set()  # triggers whose watched file was not there at the last look
         # The triggers the last "which one?" listed, in that order, and when (time.monotonic): the next reply may pick
         # from them ("both of them", "the first one"). Kept in memory only: a reply after a restart is not a pick.
         self._offer: list[str] = []
@@ -857,6 +858,7 @@ class TriggerEngine:
         before = trigger.enabled
         trigger.enabled = enabled
         self._file_cache.pop(trigger_id, None)
+        self._gone_once.discard(trigger_id)
         try:
             self._save()
         except OSError as error:
@@ -1288,11 +1290,22 @@ class TriggerEngine:
             return False
 
     async def _check_file(self, trigger: Trigger) -> bool:
+        """Whether the watched file, or a file in the watched folder, was made, changed or deleted since the last look.
+        A file that is not there yet, or any more, is a state like any other: making it and deleting it both fire."""
         watch_path = trigger.condition.get("path", "")
-        if not watch_path or not os.path.exists(watch_path):
+        if not watch_path:
             return False
 
         p = Path(watch_path)
+        there = _is_there(p)
+        if there is None or (not there and trigger.trigger_type == TriggerType.FILE_MODIFIED):
+            return False
+        if not there and self._file_cache.get(trigger.id) and trigger.id not in self._gone_once:
+            # Many programs save by taking the old file away and putting the new one in its place: it is gone when the
+            # next look does not find it either.
+            self._gone_once.add(trigger.id)
+            return False
+        self._gone_once.discard(trigger.id)
         current_files: dict[str, float] = {}
 
         if p.is_dir():
@@ -1367,6 +1380,18 @@ class TriggerEngine:
 # ── Global engine instance ───────────────────────────────────────────
 
 _engine = TriggerEngine()
+
+
+def _is_there(path: Path) -> bool | None:
+    """Whether a watched file or folder exists. None when that cannot be told: its folder is not there either (a drive
+    that was taken out, a share that is away) or may not be read."""
+    try:
+        os.stat(path)
+        return True
+    except (FileNotFoundError, NotADirectoryError):
+        return False if path.parent.is_dir() else None
+    except (OSError, ValueError):
+        return None
 
 
 def _creator_fields(created_by: tuple[Any, Any]) -> tuple[str, dict[str, Any] | None]:
