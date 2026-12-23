@@ -295,7 +295,7 @@
     <div class="block ask" data-testid="live-ask">
       <h4 id="live-ask" tabindex="-1">{$_("live_access.question")}</h4>
       <p>{$_(cfg.enabled ? "live_access.question_on" : "live_access.question_off")}</p>
-      <AppAccess place="live" screenOn={cfg.ocr_fallback} askedBy="live-ask" />
+      <AppAccess place="live" askedBy="live-ask" />
       <div class="ask-buttons">
         {#if cfg.enabled}
           <button type="button" class="plain primary" disabled={mode === ""} onclick={() => endAsking(false)}
@@ -421,7 +421,7 @@
 
   {#if !asking}
     <div class="block">
-      <AppAccess place="live" screenOn={cfg.ocr_fallback} />
+      <AppAccess place="live" />
     </div>
   {/if}
 

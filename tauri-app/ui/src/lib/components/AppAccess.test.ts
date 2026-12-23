@@ -74,7 +74,7 @@ describe("AppAccess", () => {
     setUp({ app_mode: "except" }, { names_front_app: false });
     render(AppAccess, { props: { place: "live" } });
     const warning = await screen.findByText(/cannot tell which app is in front/);
-    expect(radio(ONLY).getAttribute("aria-describedby")).toContain(warning.id);
+    for (const name of [ONLY, EVERY]) expect(radio(name).getAttribute("aria-describedby")).toContain(warning.id);
   });
 
   it.each(["settings_unreadable", "unknown_mode", "list_too_long", "list_unreadable"])(
@@ -86,10 +86,16 @@ describe("AppAccess", () => {
     },
   );
 
-  it("says what reading the screen covers in this mode", async () => {
-    setUp({ app_mode: "only" }, { reads_front_window_picture: false });
-    render(AppAccess, { props: { place: "live", screenOn: true } });
-    expect(await screen.findByText(/the screen is not read on this system/)).toBeTruthy();
+  it.each([
+    ["except", { reads_front_window_picture: true }, /covers only the window in front, never the windows beside it/],
+    ["only", { reads_front_window_picture: true }, /covers only the window in front, never the windows beside it/],
+    ["only", { reads_front_window_picture: false, knows_windows: true }, /the screen is not read on this system/],
+    ["except", { reads_front_window_picture: false, knows_windows: true }, /only while every window on it is one/],
+    ["except", { reads_front_window_picture: false, knows_windows: false }, /cannot tell which windows are on it/],
+  ])("says what reading the screen covers before it is turned on: %s %o", async (mode, access, sentence) => {
+    setUp({ app_mode: mode, ocr_fallback: false }, access);
+    render(AppAccess, { props: { place: "live" } });
+    expect(await screen.findByText(sentence)).toBeTruthy();
   });
 
   it("shows the same choice in the timeline, which keeps to the never list before a choice", () => {

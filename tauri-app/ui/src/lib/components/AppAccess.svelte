@@ -12,10 +12,16 @@
   import { settings } from "../stores/settings";
   import ExcludedAppsList from "./ExcludedAppsList.svelte";
 
-  type Access = { mode?: string; problem?: string; names_front_app?: boolean; reads_front_window_picture?: boolean };
+  type Access = {
+    mode?: string;
+    problem?: string;
+    names_front_app?: boolean;
+    reads_front_window_picture?: boolean;
+    knows_windows?: boolean;
+  };
   /** `askedBy` is the id of the question this answers, when the panel around it asks one (LiveCompanionPanel). */
-  type Props = { place: "live" | "timeline"; screenOn?: boolean; askedBy?: string };
-  let { place, screenOn = false, askedBy = "" }: Props = $props();
+  type Props = { place: "live" | "timeline"; askedBy?: string };
+  let { place, askedBy = "" }: Props = $props();
 
   const PROBLEMS = ["settings_unreadable", "unknown_mode", "list_too_long", "list_unreadable"];
   const MODES = ["except", "only"] as const;
@@ -32,6 +38,13 @@
   let picked = $state("");
   $effect(() => {
     picked = inForce;
+  });
+  // Which part of the screen the "Read the screen" option above covers here, said before it is turned on.
+  let screenPart = $derived.by(() => {
+    if (access.reads_front_window_picture === undefined || !inForce) return "";
+    if (access.reads_front_window_picture) return "screen_front";
+    if (inForce === "only") return "screen_none";
+    return access.knows_windows === false ? "screen_unknown" : "screen_clear";
   });
   let problem = $derived(PROBLEMS.includes(access.problem ?? "") ? access.problem : "");
 
@@ -80,9 +93,7 @@
           value={mode}
           bind:group={picked}
           aria-disabled={busy}
-          aria-describedby={mode === "only" && access.names_front_app === false
-            ? `${group}-only ${group}-names`
-            : `${group}-${mode}`}
+          aria-describedby={access.names_front_app === false ? `${group}-${mode} ${group}-names` : `${group}-${mode}`}
           onchange={() => void choose(mode)}
         />
         <span class="mode-name">{$_(`live_access.${mode}`)}</span>
@@ -101,11 +112,7 @@
     {/key}
   {/if}
   {#if place === "live"}
-    {#if screenOn && inForce === "only"}
-      <p class="small">
-        {$_(access.reads_front_window_picture === false ? "live_access.screen_none" : "live_access.screen_only")}
-      </p>
-    {/if}
+    {#if screenPart}<p class="small">{$_(`live_access.${screenPart}`)}</p>{/if}
     <p class="small">{$_("live_access.covers")}</p>
     {#if inForce === "only" || inForce === "except"}
       <p class="small">{$_(`live_access.steps_${inForce}`)}</p>
