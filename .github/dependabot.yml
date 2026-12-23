@@ -1,4 +1,10 @@
 version: 2
+# Tauri is one version across three files, and the packages must move together by hand: the tauri crate and its plugins
+# (tauri-app/src-tauri/Cargo.lock), the command-line tool that builds the installers (@tauri-apps/cli in
+# tauri-app/package.json) and the window's packages (@tauri-apps/* in tauri-app/ui/package.json) have the same
+# major.minor as the crate each belongs to; daemon/tests/test_tauri_cli_pinned.py fails when they differ. Each ecosystem
+# therefore keeps them in a group of their own named "tauri", outside "minor-and-patch": its pull request says that a
+# new version is out, and is not merged on its own.
 updates:
 
   - package-ecosystem: "pip"
@@ -19,10 +25,29 @@ updates:
       - "dependencies"
       - "dependabot"
     groups:
+      tauri:
+        patterns:
+          - "@tauri-apps/*"
       minor-and-patch:
+        exclude-patterns:
+          - "@tauri-apps/*"
         update-types:
           - "minor"
           - "patch"
+
+  # Only @tauri-apps/cli, the tool that builds the installers.
+  - package-ecosystem: "npm"
+    directory: "/tauri-app"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    labels:
+      - "dependencies"
+      - "dependabot"
+    groups:
+      tauri:
+        patterns:
+          - "@tauri-apps/*"
 
   - package-ecosystem: "cargo"
     directory: "/tauri-app/src-tauri"
@@ -33,7 +58,22 @@ updates:
       - "dependencies"
       - "dependabot"
     groups:
+      tauri:
+        patterns:
+          - "tauri"
+          - "tauri-*"
+          - "wry"
+          - "tao"
+          - "webview2-com"
+          - "webkit2gtk"
       minor-and-patch:
+        exclude-patterns:
+          - "tauri"
+          - "tauri-*"
+          - "wry"
+          - "tao"
+          - "webview2-com"
+          - "webkit2gtk"
         update-types:
           - "minor"
           - "patch"
