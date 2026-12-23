@@ -19,7 +19,7 @@
   "sources": {
     "action_registry": {
       "path": "daemon/pilot/actions.py",
-      "sha256": "6dde449a96ffa78843358f4fa19597475ab06bac8ce7b7e5210e2127bda44f9e"
+      "sha256": "c2ccbc95f4daa5f2e12f091d3b7bcfe3f8c1fb390b4e791b81c191e3c92b5325"
     },
     "postcondition_verifier": {
       "path": "daemon/pilot/agents/verifier.py",
@@ -92,7 +92,7 @@
       },
       {
         "path": "daemon/pilot/agents/postconditions/triggers_schedules.py",
-        "sha256": "0b04af9d3655b7e4bab9efdbc61e65e504fff09e9f8622c3ffe36a2ee1a17b6d"
+        "sha256": "fc78e3d2e3204baa97de4035a378bbfa43f6f42c4259b7f681f1cb5722157df8"
       }
     ],
     "plugin_manifests": [
