@@ -25,6 +25,12 @@ contract tests walk the action catalog against them.
   approved code after it fails unless the container isolates it. "Asks every time" is its own fact
   (`Action.asks_every_time`, read by the approval decision); it does not make a step irreversible, which keeps
   meaning only that nothing can undo it.
+- **System schedules.** `schedule_create` takes one structured schedule (`pilot.system.schedule_form`) with the same
+  meaning on Windows, macOS and Linux, in the computer's local time, and one program with its arguments. Task names,
+  schedules and commands are checked before anything changes; pipes, redirects, variables, wildcards and several
+  commands are refused, and so is a schedule the system cannot run exactly as asked. On Windows and macOS no shell reads
+  the command; in a crontab every argument is quoted. The card says the schedule in words built in code, and the
+  read-back afterwards compares the command and the schedule the system holds with the approved ones.
 - **Places the system runs by itself.** A write into a start-up or auto-run place (the Startup and Start Menu
   folders, the task scheduler's folder, PowerShell profiles, LaunchAgents and LaunchDaemons, `~/.config/autostart`,
   systemd units, cron folders, shell profile and rc files, folders on the command path inside the home folder, git
