@@ -153,8 +153,23 @@ async def test_process_list_on_windows_leaves_the_slow_status_out(processes_modu
 
     result = await processes_module.process_list()
 
-    assert result == "PID=   101  CPU= 10.0%  MEM=  2.5%  app.exe"
+    assert result == "PID=   101  MEM=  2.5%  app.exe"
     assert passes == [(["pid", "name", "cpu_percent", "memory_percent"], False)]
+
+
+async def test_the_processor_figure_is_given_only_for_a_process_that_was_read_before(processes_module, monkeypatch):
+    """psutil answers 0.0 to the first reading of a process: nothing was measured, so no figure is given."""
+
+    def proc(pid, cpu, memory=1.0):
+        return FakePsutilProcess({"pid": pid, "name": f"p{pid}", "cpu_percent": cpu, "memory_percent": memory})
+
+    running = [proc(1, 0.0), proc(2, 0.0, None)]
+    install_fake_psutil(monkeypatch, process_iter=lambda attrs: running)
+
+    assert await processes_module.process_list() == "PID=     1  MEM=  1.0%  p1\nPID=     2  p2"
+    running[0].info["cpu_percent"] = 7.5
+    running[1] = proc(2, 0.0)  # another program with the same number
+    assert await processes_module.process_list() == "PID=     1  CPU=  7.5%  MEM=  1.0%  p1\nPID=     2  MEM=  1.0%  p2"
 
 
 async def test_a_list_cut_short_counts_and_ranks_every_process(processes_module, monkeypatch):
@@ -170,13 +185,11 @@ async def test_a_list_cut_short_counts_and_ranks_every_process(processes_module,
 
     assert lines[:4] == [
         "RUNNING: 152 processes of 3 programs",
-        "PROGRAM  PROCESSES=  90  CPU=  0.0%  MEM= 18.0%  Many",
-        "PROGRAM  PROCESSES=   1  CPU=  0.0%  MEM=  9.0%  Huge",
-        "PROGRAM  PROCESSES=  60  CPU=  0.0%  MEM=  6.0%  Tiny",
+        "PROGRAM  PROCESSES=  90  MEM= 18.0%  Many",
+        "PROGRAM  PROCESSES=   1  MEM=  9.0%  Huge",
+        "PROGRAM  PROCESSES=  60  MEM=  6.0%  Tiny",
     ]
-    assert lines[4] == "PID=   150  CPU=  0.0%  MEM=  9.0%  huge.exe" and lines[-1].startswith(
-        "[Cut: Only the first 100 of 152 "
-    )
+    assert lines[4] == "PID=   150  MEM=  9.0%  huge.exe" and lines[-1].startswith("[Cut: Only the first 100 of 152 ")
     assert len(lines) == 4 + 100 + 1
 
 

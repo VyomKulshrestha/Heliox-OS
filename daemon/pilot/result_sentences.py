@@ -649,7 +649,7 @@ def _process_list(step: Step) -> Said:
     if not rows:
         return _said(f"No program called {asked} is running." if asked else "No matching programs are running.")
     memory: dict[str, float] = {}
-    load: dict[str, float] = {}
+    load: dict[str, float] = {}  # only what was measured: the first list since a program started has no figure for it
     for row in list(_PROGRAM_ROW.finditer(step.out)) or rows:
         name = program_name(row["name"])
         if name:
@@ -681,6 +681,8 @@ def _process_list(step: Step) -> Said:
             then = f"; then {_names(busiest[1:])}" if len(busiest) > 1 else ""
             spoken = f"{busiest[0]} is using the most processor time, {load[busiest[0]]:.1f}%{then}."
             return Said(shown=f"{spoken}\n{shown}", spoken=spoken)
+        spoken = "I have no reading of the processor yet; ask me again in a moment."
+        return Said(shown=f"{spoken}\n{shown}", spoken=spoken)
     spoken = f"{plural(programs, 'program')} {'is' if programs == 1 else 'are'} running"
     spoken += f"; the biggest {'is' if len(biggest) == 1 else 'are'} {_names(biggest)}."
     return Said(shown=f"{spoken}\n{shown}", spoken=spoken)

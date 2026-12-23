@@ -23,12 +23,16 @@ PROCESS_LIST_LIMIT = 100
 PROGRAMS_LISTED = 20  # with a list cut short: the biggest programs over every process, and the busiest few
 BUSIEST_LISTED = 5
 
+# The processes the last list asked for their processor time. psutil counts it from one reading to the next and answers
+# 0.0 to the first, which measures nothing: a figure is given only for a process that was read before.
+_read_before: dict[int, Any] = {}
+
 
 @dataclass
 class _Row:
     pid: int
     name: str
-    cpu: float | None
+    cpu: float | None  # None: not measured yet
     memory: float | None  # None: the system does not say
     status: str = ""
 
@@ -47,16 +51,20 @@ def _process_rows(psutil: Any, filter_name: str | None) -> list[_Row]:
     # list's time) and only tells a suspended one from the rest; it is read where it is one of the process's own facts.
     with_status = CURRENT_PLATFORM != Platform.WINDOWS
     wanted = ["pid", "name", "cpu_percent", "memory_percent", *(["status"] if with_status else [])]
-    rows = []
+    rows, read = [], {}
     for proc in psutil.process_iter(wanted):
         try:
             info = proc.info
             pid, name = info["pid"], info["name"] or ""
+            read[pid] = proc
             if filter_name and filter_name.lower() not in name.lower():
                 continue
-            rows.append(_Row(pid, name, info["cpu_percent"], info["memory_percent"], str(info.get("status") or "")))
+            cpu = info["cpu_percent"] if _read_before.get(pid) is proc else None
+            rows.append(_Row(pid, name, cpu, info["memory_percent"], str(info.get("status") or "")))
         except (psutil.NoSuchProcess, psutil.AccessDenied):
             continue
+    _read_before.clear()
+    _read_before.update(read)
     return sorted(rows, key=lambda row: row.memory or 0.0, reverse=True)
 
 

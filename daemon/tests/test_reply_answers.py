@@ -222,6 +222,7 @@ CUT_PROCESSES = "\n".join(
         "[Cut: Only the first 100 of 452 processes are shown.]",
     ]
 )
+UNMEASURED = "PID=  4321  MEM=  9.1%  chrome.exe\nPID=     7  STATUS=running       launchd"
 SYSTEM = (
     "=== Operating System ===\n  system: Windows\n  release: 11\n=== CPU ===\n  Logical cores: 8\n  Average usage: 12.0%\n"
     "=== Memory ===\n  Total: 32.0 GB\n  Used:  12.0 GB (37.5%)\n  Free:  20.0 GB\n=== Disk ===\n"
@@ -245,6 +246,8 @@ SYSTEM = (
          "131 programs are running; the biggest are Svchost, Chrome and Code."),
         (_result(ActionType.PROCESS_LIST, ProcessParams(), CUT_PROCESSES), "what is using the CPU",
          "Chrome is using the most processor time, forty-one point five percent; then Svchost."),
+        (_result(ActionType.PROCESS_LIST, ProcessParams(), UNMEASURED), "what is using the CPU",
+         "I have no reading of the processor yet; ask me again in a moment."),
         (_result(ActionType.PROCESS_LIST, ProcessParams(name="chrome"), PROCESSES), "is chrome running",
          "Chrome is running, as 5 processes, using fifteen percent of memory."),
         (_result(ActionType.SYSTEM_INFO, SystemInfoParams(), SYSTEM), "how much memory is in use",
