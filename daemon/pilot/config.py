@@ -305,6 +305,10 @@ class VoiceConfig:
     # Where the local voice runs: "auto" (the GPU when CUDA works, else the CPU), "cpu" or "cuda". On the CPU a
     # long sentence takes about 3.5 s instead of 0.25 s, but no GPU memory is used.
     tts_device: str = "auto"
+    # Windows: how Heliox's voice reaches the speakers. "auto" plays through WASAPI in shared mode and keeps to Classic
+    # on an output where WASAPI failed; "wasapi" is tried even when the default output's name cannot be read;
+    # "classic" is MME (pilot.system.voice, OUTPUT_INTERFACES). macOS and Linux ignore it.
+    output_interface: str = "auto"
     # Per headset, the microphone to listen with instead (input_device "auto" only): a Bluetooth headset in call
     # mode sends narrowband sound that recognisers mishear (pilot.system.mic_quality). Filled only when the person
     # presses "Use <microphone> for input" in the voice bar; removed from Settings. {headset name: input id}.
@@ -1405,6 +1409,7 @@ def _validate_config_types(raw: dict) -> None:
             "light_on_small_memory": bool,
             "headset_input_choices": dict,
             "tts_device": str,
+            "output_interface": str,
         },
         "screen_vision": {
             "capture_interval_seconds": (int, float),

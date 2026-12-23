@@ -12334,6 +12334,8 @@ class PilotServer:
                         }
                 if section == "voice" and k == "final_pass" and v not in {"whisper", "parakeet"}:
                     return {"status": "error", "message": "voice.final_pass must be whisper or parakeet"}
+                if section == "voice" and k == "output_interface" and v not in {"auto", "wasapi", "classic"}:
+                    return {"status": "error", "message": "voice.output_interface must be auto, wasapi or classic"}
                 if section == "voice" and k == "turn_detection" and v not in {"smart_turn", "silence"}:
                     return {"status": "error", "message": "voice.turn_detection must be smart_turn or silence"}
                 if section == "voice" and k == "turn_hold_ms":
@@ -12544,6 +12546,11 @@ class PilotServer:
             & values.keys()
         ):
             self._start_tts_warmup()
+
+        if section == "voice" and "output_interface" in values:
+            from pilot.system import voice as voice_output
+
+            voice_output.output_interface_chosen()  # the next sentence plays through it
 
         if section == "gpu":
             from pilot.system.gpu_arbiter import arbiter as gpu_arbiter

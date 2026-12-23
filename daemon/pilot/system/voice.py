@@ -567,7 +567,7 @@ class BargeInWatcher:
         self.last_piece_ended: float | None = None
         carried = getattr(listener, "barge_echo", None)
         if isinstance(carried, tuple) and len(carried) == 2 and isinstance(carried[0], float):
-            if 0.0 <= clock() - carried[0] <= self.ECHO_CARRY_SECONDS:
+            if clock() - carried[0] <= self.ECHO_CARRY_SECONDS:
                 self.gate.seed(list(carried[1]))
                 self.last_piece_ended = carried[0]
 
@@ -591,7 +591,8 @@ class BargeInWatcher:
         finally:
             # The next piece of the reply starts from what this one heard of Heliox (BargeInGate.seed).
             with contextlib.suppress(Exception):
-                self.listener.barge_echo = (self.clock(), self.gate.echo_samples())
+                # A piece just cut is still heard until the device has played what it held.
+                self.listener.barge_echo = (self.clock() + _output_line.still_heard_for(), self.gate.echo_samples())
 
     async def _wait_for_speech_start(self, timeout: float | None = None) -> bool:
         deadline = None if timeout is None else self.clock() + timeout
@@ -655,6 +656,82 @@ CUT_FADE_WAIT_SECONDS = 0.08
 
 OUTPUT_LINE_IDLE_SECONDS = 300.0  # as long as the local voice stays loaded (tts_keep_loaded_seconds' default)
 
+# How the output line reaches the speakers on Windows (voice.output_interface): "auto" and "wasapi" open the default
+# output through WASAPI in shared mode (other programs keep playing), "classic" through MME's Sound Mapper. On one
+# laptop's speakers PortAudio reported 25 ms of output latency for WASAPI and 93 ms for MME at 24 kHz. macOS and
+# Linux have one interface each and ignore the setting.
+OUTPUT_INTERFACES = ("auto", "wasapi", "classic")
+WASAPI_HOST_API = "Windows WASAPI"
+# WASAPI plays on the device it was opened on, where the Sound Mapper follows the default output by itself: the
+# default is read again before a sentence when the last reading is older than this (a reading took 3 to 8 ms).
+DEFAULT_OUTPUT_CHECK_SECONDS = 1.0
+# While a sentence plays through WASAPI its stream is looked at this often. It has failed when it is no longer
+# active, or when it asked for no audio for this long: the shorter limit once it has asked before, the longer one for
+# a stream that has just opened (opening took up to 3.2 s, see _OutputLine). A look counts only when it really
+# happened, so a daemon that was held up does not take its own pause for the device's.
+OUTPUT_WATCH_STEP_SECONDS = 0.05
+OUTPUT_STALL_LOOKS = 10
+OUTPUT_START_LOOKS = 80
+
+
+def reported_output_latency(stream: Any) -> float:
+    """The seconds from a block handed to ``stream`` to its sound at the speaker, as PortAudio reports them for the
+    open stream; 0.0 when it does not say."""
+    try:
+        return max(0.0, float(getattr(stream, "latency", 0.0) or 0.0))
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _wanted_output_interface() -> str:
+    """The person's choice for Windows output (voice.output_interface), from the daemon's settings."""
+    config = _daemon_config
+    found = str(getattr(getattr(config, "voice", None), "output_interface", "auto") or "auto")
+    return found if found in OUTPUT_INTERFACES else "auto"
+
+
+_com_kept = False
+
+
+def _keep_com_ready() -> None:
+    """Windows: keep COM's multithreaded apartment for the life of the process. The line is opened on whichever worker
+    thread speaks, and opening a WASAPI device on a thread without COM fails."""
+    global _com_kept
+    if _com_kept:
+        return
+    try:
+        import ctypes
+
+        cookie = ctypes.c_void_p()
+        _com_kept = ctypes.windll.ole32.CoIncrementMTAUsage(ctypes.byref(cookie)) >= 0  # type: ignore[attr-defined]
+    except Exception:  # not Windows (a test's stand-in), or a Windows without the call
+        logger.debug("COM could not be kept ready for the output line", exc_info=True)
+
+
+def _wasapi_output_index(sd: Any, name: str) -> int | None:
+    """The WASAPI entry of the output called ``name`` (the default output's own name, read live), or None. The same
+    device has another index, and on MME a shortened name, under each sound interface, so it is looked up by its full
+    name among the WASAPI entries only. Two outputs of one name: WASAPI's own default when it is one of them, else
+    None, since a guess could speak on the wrong one. Without a name: WASAPI's own default."""
+    apis = list(sd.query_hostapis())
+    api = next((position for position, found in enumerate(apis) if found.get("name") == WASAPI_HOST_API), None)
+    if api is None:
+        return None
+    default = int(apis[api].get("default_output_device", -1))
+    if not name:
+        return default if default >= 0 else None
+    wanted = name.strip().casefold()
+    matches = [
+        int(info.get("index", position))
+        for position, info in enumerate(sd.query_devices())
+        if info.get("hostapi") == api
+        and int(info.get("max_output_channels", 0) or 0) > 0
+        and str(info.get("name", "")).strip().casefold() == wanted
+    ]
+    if len(matches) == 1:
+        return matches[0]
+    return default if default in matches else None
+
 
 class _OutputLine:
     """One output stream kept open between Heliox's sentences, playing silence when nothing is being said.
@@ -698,9 +775,19 @@ class _OutputLine:
         self._latency_logged: set[str] = set()  # outside the macOS listener, each setting's buffer is logged once
         self.running = threading.Event()  # set by the first callback after an open
         self._just_opened = False
+        # Windows (OUTPUT_INTERFACES): "wasapi" while the open stream is a WASAPI one, else "" (PortAudio's default
+        # interface); what the line was last opened for (_windows_plan); the outputs WASAPI failed on in this session.
+        self.interface = ""
+        self._plan: tuple[str, str] | None = None
+        self._wasapi_failed: set[str] = set()
+        self._default_output: tuple[str, float] | None = None  # (name, when it was read)
+        self._classic_next = False  # the next open is for the rest of a sentence WASAPI dropped: MME, whatever the plan
+        self.blocks = 0  # how many blocks the open stream has asked for
+        self.heard_until = 0.0  # after a cut: when the last sound the device still held has been heard (monotonic)
 
     def callback(self, outdata: Any, frames: int, time_info: Any, status: Any) -> None:
         self.running.set()  # the device has asked for audio: the stream is really running
+        self.blocks += 1
         with self._current_lock:
             current = self.current
         if current is None:
@@ -730,6 +817,7 @@ class _OutputLine:
                 and self.rate == rate
                 and self.channels == channels
                 and self._opened_latency == self.wanted_latency
+                and self._windows_line_stands_locked()
             ):
                 return self.stream
             self._close_locked()
@@ -738,6 +826,8 @@ class _OutputLine:
             if self._stale_devices:
                 self._stale_devices = False
                 _refresh_portaudio_devices(sd)
+            if self._open_wasapi_locked(sd, rate, channels):
+                return self.stream
             index, name, found = _current_default_output(sd)
             if not found:
                 # The new default cannot be opened (not in PortAudio's list): stay where the line was, or on
@@ -751,9 +841,7 @@ class _OutputLine:
             latency = self.wanted_latency
             options: dict[str, Any] = {"device": index} if index is not None else {}
             opening = time.monotonic()
-            stream = sd.OutputStream(
-                samplerate=rate, channels=channels, dtype="float32", callback=self.callback, latency=latency, **options
-            )
+            stream = self._new_stream(sd, rate, channels, latency, options)
             self.running.clear()
             stream.start()
             _trace_line_open(stream, opening, latency, rate, name or index)
@@ -768,6 +856,130 @@ class _OutputLine:
             self._touch_locked()
             return stream
 
+    def _new_stream(self, sd: Any, rate: int, channels: int, latency: Any, options: dict[str, Any]) -> Any:
+        return sd.OutputStream(
+            samplerate=rate, channels=channels, dtype="float32", callback=self.callback, latency=latency, **options
+        )
+
+    # ── Windows: WASAPI in shared mode, with MME as the way back ──
+
+    def _windows_plan(self) -> tuple[str, str] | None:
+        """How the next open reaches the speakers: ("wasapi", the default output's name) or ("classic", ""). None on
+        macOS and Linux. "Automatic" stays with MME when the default output's name cannot be read, since a WASAPI
+        stream could then not follow a new default."""
+        if CURRENT_PLATFORM != Platform.WINDOWS:
+            return None
+        choice = _wanted_output_interface()
+        if choice == "classic":
+            return "classic", ""
+        now = time.monotonic()
+        if self._default_output is None or now - self._default_output[1] > DEFAULT_OUTPUT_CHECK_SECONDS:
+            from pilot.system.audio_health import default_speaker_name
+
+            self._default_output = (default_speaker_name(), now)
+        name = self._default_output[0]
+        if name in self._wasapi_failed or (not name and choice == "auto"):
+            return "classic", ""
+        return "wasapi", name
+
+    def _windows_line_stands_locked(self) -> bool:
+        """Whether the open line is still the one to speak on: False for a WASAPI stream that has stopped, a new
+        default output, or another choice in Settings. Never changed under a piece that is playing."""
+        if CURRENT_PLATFORM != Platform.WINDOWS:
+            return True
+        if self.interface == "wasapi" and getattr(self.stream, "active", True) is False:
+            self._stale_devices = True
+            return False
+        if self.current is not None:
+            return True
+        plan = self._windows_plan()
+        if plan == self._plan:
+            return True
+        self._stale_devices = True  # perhaps an output that appeared after PortAudio read its device list
+        return False
+
+    def _open_wasapi_locked(self, sd: Any, rate: int, channels: int) -> bool:
+        """Open the line through WASAPI when that is the plan. Any failure is remembered for that output until Heliox
+        restarts, logged in one line, and answered by the caller opening MME for the same sentence."""
+        self._plan = plan = self._windows_plan()
+        if self._classic_next and plan is not None:
+            self._classic_next, self._plan = False, ("classic", "")
+            return False
+        if plan is None or plan[0] != "wasapi":
+            return False
+        name = plan[1]
+        opening = time.monotonic()
+        stream = None
+        try:
+            index = _wasapi_output_index(sd, name)
+            if index is None:
+                _refresh_portaudio_devices(sd)  # it may have appeared after the list was read
+                index = _wasapi_output_index(sd, name)
+            if index is None:
+                raise LookupError("not among the WASAPI outputs")
+            options: dict[str, Any] = {}
+            with contextlib.suppress(AttributeError, TypeError):
+                # Shared mode plays the device's own format only; Windows converts the voice's rate and channels. A
+                # sounddevice without the conversion opens only a device at the voice's rate, and else MME takes over.
+                options["extra_settings"] = sd.WasapiSettings(exclusive=False, auto_convert=True)
+            _keep_com_ready()
+            stream = self._new_stream(sd, rate, channels, self.wanted_latency, {"device": index, **options})
+            self.running.clear()
+            self.blocks = 0
+            stream.start()
+        except Exception as error:
+            if stream is not None:
+                with contextlib.suppress(Exception):
+                    stream.close()
+            self._wasapi_failed_locked(name, str(error) or type(error).__name__)
+            return False
+        _trace_line_open(stream, opening, self.wanted_latency, rate, name or index, "wasapi")
+        self.interface = "wasapi"
+        self.device_name = name or _portaudio_device_name(sd, index)
+        self.device_index = index
+        self._unreachable_default = ""
+        self.stream, self.rate, self.channels = stream, rate, channels
+        self._opened_latency = self.wanted_latency
+        self._log_latency(stream, self.wanted_latency)
+        self._just_opened = True
+        self._touch_locked()
+        return True
+
+    def _wasapi_failed_locked(self, name: str, reason: str) -> None:
+        self._wasapi_failed.add(name)
+        self._plan = ("classic", "")
+        logger.warning(
+            "WASAPI output failed on %s (%s); Classic (MME) speaks there until Heliox restarts",
+            name or "the default output",
+            " ".join(reason.split()),
+        )
+
+    def leave_wasapi(self, reason: str) -> None:
+        """The WASAPI stream failed while a piece was playing: remember it for this output and close the stream, so
+        the next ensure() opens MME and the piece goes on there."""
+        with self._current_lock:
+            self.current = None
+        with self._lock:
+            self._wasapi_failed_locked(self.device_name, reason)
+            self._stale_devices = self._classic_next = True
+            self._close_locked()
+
+    def forget_wasapi_failures(self) -> None:
+        """The person chose an output interface in Settings: WASAPI is tried again on every output."""
+        self._wasapi_failed = set()  # replaced, not cleared under the lock: a device may be opening for seconds
+
+    def output_latency(self) -> float:
+        """The open stream's reported output latency in seconds (0.0 when nothing is open)."""
+        return reported_output_latency(self.stream)
+
+    def note_cut(self, fade_seconds: float) -> None:
+        """A piece is being cut now: its fade and what the device already holds are still heard."""
+        self.heard_until = time.monotonic() + fade_seconds + self.output_latency()
+
+    def still_heard_for(self) -> float:
+        """The seconds until the end of the last cut piece has been heard (0.0 when it has)."""
+        return max(0.0, self.heard_until - time.monotonic())
+
     def _log_latency(self, stream: Any, latency: Any) -> None:
         """Log the output buffer PortAudio reports, which is how late a cut-off is still heard (the fade acts on the
         next block; what the device already holds plays out), and where the line opened. On macOS while a listener
@@ -775,9 +987,10 @@ class _OutputLine:
         start, a moved default output, a device lost). Elsewhere once per setting: there the line reopens for each
         voice rate, and the figure does not change."""
         every_open = CURRENT_PLATFORM == Platform.MACOS and self.microphone_index is not None
-        if not every_open and str(latency) in self._latency_logged:
+        setting = f"{self.interface} {latency}"
+        if not every_open and setting in self._latency_logged:
             return
-        self._latency_logged.add(str(latency))
+        self._latency_logged.add(setting)
         try:
             seconds = float(stream.latency)
         except (AttributeError, TypeError, ValueError):
@@ -785,6 +998,8 @@ class _OutputLine:
         where = self.device_name or (
             f"device {self.device_index}" if self.device_index is not None else "the default output"
         )
+        if self.interface:
+            where += " through WASAPI"
         logger.info(
             "Output line opened at latency %r: latency %d ms at %d Hz on %s",
             latency,
@@ -862,6 +1077,7 @@ class _OutputLine:
 
     def _close_locked(self) -> None:
         stream, self.stream, self.rate, self.channels = self.stream, None, 0, 0
+        self.interface = ""
         if stream is not None:
             with contextlib.suppress(Exception):
                 stream.abort()
@@ -891,6 +1107,8 @@ class _OutputLine:
         with self._lock:
             if self.stream is None or self.current is not None:
                 return False
+            if CURRENT_PLATFORM == Platform.WINDOWS and default_name:
+                self._default_output = (default_name, time.monotonic())
             moved = bool(default_name and self.device_name and default_name != self.device_name)
             stopped = getattr(self.stream, "active", True) is False
             if not (moved or stopped):
@@ -1167,6 +1385,12 @@ _output_line = _OutputLine()
 LOCAL_VOICE_RATE = 24000  # Kokoro's output; another rate reopens the line
 
 
+def output_interface_chosen() -> None:
+    """Settings changed voice.output_interface: WASAPI is tried again where it had failed. The line moves to the chosen
+    interface before the next sentence (_windows_line_stands_locked), never under one that is playing."""
+    _output_line.forget_wasapi_failures()
+
+
 def warm_output_line(rate: int = LOCAL_VOICE_RATE) -> None:
     """Open the output line in the background, so Heliox's next words do not wait for the device. Never blocks."""
 
@@ -1179,7 +1403,9 @@ def warm_output_line(rate: int = LOCAL_VOICE_RATE) -> None:
     threading.Thread(target=open_line, name="heliox-output-line", daemon=True).start()
 
 
-def _trace_line_open(stream: Any, opening: float, latency: Any, rate: int, device: Any) -> None:
+def _trace_line_open(
+    stream: Any, opening: float, latency: Any, rate: int, device: Any, interface: str = "default"
+) -> None:
     from pilot.system import speech_trace
 
     if speech_trace.sink is None:
@@ -1196,15 +1422,90 @@ def _trace_line_open(stream: Any, opening: float, latency: Any, rate: int, devic
         latency_s=seconds,
         rate=rate,
         device=str(device if device is not None else ""),
+        interface=interface,
     )
+
+
+def _until_heard(stream: Any, dac_delay: float | None) -> float:
+    """The seconds from a piece's first block to its sound at the speaker: PortAudio's own time for that block, or the
+    stream's reported output latency where it gives none. A WASAPI stream always takes the reported latency: its first
+    block is asked for before the device runs, with a time of 0."""
+    if getattr(_output_line, "interface", "") != "wasapi" and dac_delay is not None and dac_delay > 0:
+        return dac_delay
+    return reported_output_latency(stream)
+
+
+def _heard_at(playback: Any) -> float | None:
+    """When a playback's first sample is expected at the speaker (monotonic), or None before its first block."""
+    if playback.first_block_at is None:
+        return None
+    return playback.first_block_at + _until_heard(playback.stream, playback.first_dac_delay)
+
+
+class _WasapiWatch:
+    """Looks at the line's WASAPI stream while a piece plays on it (OUTPUT_WATCH_STEP_SECONDS)."""
+
+    def __init__(self) -> None:
+        self.stream = _output_line.stream
+        self.blocks = -1
+        self.looks = 0
+        self.changed_at = time.monotonic()
+
+    def failure(self) -> str:
+        """Why the stream has failed, or "" while it plays."""
+        line = _output_line
+        if line.interface != "wasapi" or line.stream is not self.stream or self.stream is None:
+            return ""
+        if getattr(self.stream, "active", True) is False:
+            return "the device stopped"
+        if line.blocks != self.blocks:
+            self.blocks, self.looks, self.changed_at = line.blocks, 0, time.monotonic()
+            return ""
+        self.looks += 1
+        limit = OUTPUT_STALL_LOOKS if line.running.is_set() else OUTPUT_START_LOOKS
+        # Both: enough looks, and the time they stand for (a streamed piece looks more often than the step).
+        if self.looks >= limit and time.monotonic() - self.changed_at >= (limit - 1) * OUTPUT_WATCH_STEP_SECONDS:
+            return "the device stopped asking for audio"
+        return ""
+
+
+def _go_on_through_classic(playback: Any, reason: str) -> None:
+    """The WASAPI stream failed under ``playback``: go on through MME from the first sample not yet heard. Nothing was
+    heard yet: from the start of the sentence. The blocks the device held when it failed are played again."""
+    held = reported_output_latency(playback.stream)
+    _output_line.leave_wasapi(reason)
+    if playback.fade_left is not None:
+        return  # cut off meanwhile: nothing is left to say
+    playback.rewind(held)
+    playback.stream = _output_line.ensure(playback.sample_rate, playback.channels)
+    if playback.fade_left is None:  # the person may have cut it off while the device was opening
+        _output_line.attach(playback)
+
+
+def _wait_until_played(playback: Any, seconds: float) -> bool:
+    """Wait for the end of ``playback``, at most ``seconds``; False when the line stopped playing it. A WASAPI stream
+    that fails meanwhile is left for MME."""
+    if getattr(_output_line, "interface", "") == "wasapi":
+        watch = _WasapiWatch()
+        # A line that has just opened may take longer to start than a short sentence lasts: the watch decides that.
+        until = time.monotonic() + seconds + OUTPUT_START_LOOKS * OUTPUT_WATCH_STEP_SECONDS
+        while not playback.finished.wait(OUTPUT_WATCH_STEP_SECONDS):
+            failure = watch.failure()
+            if failure:
+                _go_on_through_classic(playback, failure)
+                return playback.finished.wait(seconds)
+            if time.monotonic() > until:
+                return False
+        return True
+    return playback.finished.wait(seconds)
 
 
 class _Playback:
     """Plays one buffer on the shared output line, so a cut-off can fade out at once instead of draining.
 
     The callback ramps the voice down over FADE_SECONDS; after that the line plays silence, and only what the
-    device had already buffered (its "low" latency, about 90 ms here; the default latency on macOS when the
-    microphone shares the device, logged once as "Output line opened at latency") is still heard.
+    device had already buffered (the line's reported output latency, logged once as "Output line opened at latency") is
+    still heard.
     """
 
     def __init__(self, audio: Any, sample_rate: int) -> None:
@@ -1278,7 +1579,21 @@ class _Playback:
                 dac_delay_s=self.first_dac_delay,
                 fitted=self.fitted_at,
                 attached=self.attached_at,
+                heard_at=_heard_at(self),
             )
+
+    @property
+    def channels(self) -> int:
+        return int(self.audio.shape[1])
+
+    @property
+    def output_latency(self) -> float | None:
+        """The seconds between a sample leaving this piece and its sound (None before the line is open)."""
+        return None if self.stream is None else reported_output_latency(self.stream)
+
+    def rewind(self, seconds: float) -> None:
+        """Go back ``seconds``: what the device was given and never played (_go_on_through_classic)."""
+        self.position = max(0, self.position - round(seconds * self.sample_rate))
 
     fitted_at: float | None = None
     attached_at: float | None = None
@@ -1293,13 +1608,13 @@ class _Playback:
             self._report_handed()
         # The device can disappear mid-sentence (headphones unplugged): its callbacks stop, and without a limit
         # Heliox would wait for the end of a sentence that never plays.
-        if not self.finished.wait(len(self.audio) / max(1, self.sample_rate) + 2.0):
+        if not _wait_until_played(self, len(self.audio) / max(1, self.sample_rate) + 2.0):
             _output_line.device_lost("no audio played for longer than the sentence")
             return
         if self.fade_left is not None:
             return  # cut off: the line's callback finishes the fade and then plays silence
         # Let the last block reach the speaker before the next sentence takes the line.
-        time.sleep(max(0.0, float(getattr(self.stream, "latency", 0.0) or 0.0)))
+        time.sleep(reported_output_latency(self.stream))
         _output_line.detach(self)
 
     def _report_handed(self) -> None:
@@ -1308,12 +1623,6 @@ class _Playback:
         to start, so the answer waits for the first block, on a thread of its own: playback never waits for it."""
         hook = self.on_handed
 
-        def latency() -> float | None:
-            try:
-                return float(getattr(self.stream, "latency", 0.0) or 0.0)
-            except (TypeError, ValueError):
-                return None
-
         def call(lead: float | None) -> None:
             try:
                 hook(lead)
@@ -1321,12 +1630,12 @@ class _Playback:
                 logger.debug("The piece notice failed", exc_info=True)
 
         if _output_line.running.is_set():
-            call(latency())
+            call(reported_output_latency(self.stream))
             return
 
         def after_first_block() -> None:
             if self.first_block.wait(len(self.audio) / max(1, self.sample_rate) + 2.0):
-                call(self.first_dac_delay if self.first_dac_delay is not None else latency())
+                call(_until_heard(self.stream, self.first_dac_delay))
 
         threading.Thread(target=after_first_block, name="heliox-piece-notice", daemon=True).start()
 
@@ -1335,6 +1644,13 @@ class _Playback:
         the audio device, so a slow machine cannot turn the fade into a click."""
         self.fade_left = max(1, int(self.sample_rate * self.fade_seconds))
         self.finished.set()
+        _note_cut(self.fade_seconds)
+
+
+def _note_cut(fade_seconds: float) -> None:
+    note = getattr(_output_line, "note_cut", None)
+    if note is not None:
+        note(fade_seconds)
 
 
 def resample_for_line(audio: Any, rate: int, line_rate: int) -> Any:
@@ -1477,7 +1793,8 @@ class _StreamedPlayback:
         self.first_dac_delay: float | None = None
         self.underruns = 0
         self.stream: Any = None
-        self._queue: collections.deque[Any] = collections.deque()
+        self._chunks: list[Any] = []  # every chunk of the piece, kept so that a failed line can go back (rewind)
+        self._next = 0  # the chunk being played, and how far into it
         self._offset = 0
         self._lock = threading.Lock()
         self._dry = False
@@ -1492,14 +1809,14 @@ class _StreamedPlayback:
             self.first_block.set()
         written = 0
         with self._lock:
-            while written < frames and self._queue:
-                head = self._queue[0]
+            while written < frames and self._next < len(self._chunks):
+                head = self._chunks[self._next]
                 take = min(frames - written, len(head) - self._offset)
                 outdata[written : written + take] = head[self._offset : self._offset + take]
                 written += take
                 self._offset += take
                 if self._offset >= len(head):
-                    self._queue.popleft()
+                    self._next += 1
                     self._offset = 0
             complete = self.complete
         outdata[written:] = 0
@@ -1533,8 +1850,22 @@ class _StreamedPlayback:
 
     def _append(self, fitted: Any) -> None:
         with self._lock:
-            self._queue.append(fitted)
+            self._chunks.append(fitted)
             self.received += len(fitted)
+
+    @property
+    def output_latency(self) -> float | None:
+        """As _Playback.output_latency."""
+        return None if self.stream is None else reported_output_latency(self.stream)
+
+    def rewind(self, seconds: float) -> None:
+        """As _Playback.rewind."""
+        with self._lock:
+            self.position = max(0, self.position - round(seconds * self.sample_rate))
+            self._next, self._offset = 0, self.position
+            while self._next < len(self._chunks) and self._offset >= len(self._chunks[self._next]):
+                self._offset -= len(self._chunks[self._next])
+                self._next += 1
 
     def play(self) -> None:
         from pilot.system import speech_trace
@@ -1546,7 +1877,7 @@ class _StreamedPlayback:
         finally:
             speech_trace.emit(
                 "first sample", handed=handed, first_block_at=self.first_block_at, dac_delay_s=self.first_dac_delay,
-                fitted=None, attached=self.attached_at, streamed=True,
+                fitted=None, attached=self.attached_at, streamed=True, heard_at=_heard_at(self),
             )  # fmt: skip
             speech_trace.emit(
                 "stream played", at=time.monotonic(), underruns=self.underruns, samples=self.received,
@@ -1577,6 +1908,7 @@ class _StreamedPlayback:
         first = True
         stalled_since: float | None = None
         last_position = -1
+        watch = _WasapiWatch() if getattr(_output_line, "interface", "") == "wasapi" else None
         while True:
             if self.fade_left is not None:
                 return  # cut: the line's callback finishes the fade and then plays silence
@@ -1595,6 +1927,11 @@ class _StreamedPlayback:
                 self._append(fitted)
                 part.append(fitted)
             taken += len(chunks)
+            failure = watch.failure() if watch is not None else ""
+            if failure:
+                _go_on_through_classic(self, failure)
+                watch, stalled_since = None, None
+                continue
             # The device can disappear mid-sentence: its callbacks stop while audio waits to be played.
             if self.position != last_position or self.position >= self.received:
                 last_position, stalled_since = self.position, None
@@ -1604,12 +1941,12 @@ class _StreamedPlayback:
                 _output_line.device_lost("no audio played for two seconds of a streamed sentence")
                 return
         left = max(0, self.received - self.position) / max(1, self.sample_rate)
-        if self.received and not self.finished.wait(left + 2.0):
+        if self.received and not _wait_until_played(self, left + 2.0):
             _output_line.device_lost("no audio played for longer than the sentence")
             return
         if self.fade_left is not None:
             return
-        time.sleep(max(0.0, float(getattr(self.stream, "latency", 0.0) or 0.0)))
+        time.sleep(reported_output_latency(self.stream))
         _output_line.detach(self)
 
     def _announce(self, part: list[Any], start: int, first: bool) -> None:
@@ -1632,12 +1969,6 @@ class _StreamedPlayback:
         if hook is None:
             return
 
-        def latency() -> float:
-            try:
-                return float(getattr(self.stream, "latency", 0.0) or 0.0)
-            except (TypeError, ValueError):
-                return 0.0
-
         def call(lead: float | None) -> None:
             try:
                 hook(lead)
@@ -1648,16 +1979,17 @@ class _StreamedPlayback:
             # A line that has just opened: the first block says when the sound starts (as _Playback does).
             def after_first_block() -> None:
                 if self.first_block.wait(len(samples) / max(1, rate) + 2.0):
-                    call(self.first_dac_delay if self.first_dac_delay is not None else latency())
+                    call(_until_heard(self.stream, self.first_dac_delay))
 
             threading.Thread(target=after_first_block, name="heliox-piece-notice", daemon=True).start()
             return
         ahead = max(0, start - self.position) / max(1, rate)
-        call(latency() + ahead)
+        call(reported_output_latency(self.stream) + ahead)
 
     def cut(self) -> None:
         self.fade_left = int(max(1, self.sample_rate) * FADE_SECONDS)
         self.finished.set()
+        _note_cut(FADE_SECONDS)
 
 
 async def _play_stream(piece: Any) -> None:
@@ -4544,7 +4876,8 @@ class ContinuousVoiceListener:
     def resume_wake_free_commands(self) -> None:
         self._wake_free_suppression_depth = max(0, self._wake_free_suppression_depth - 1)
         if self._wake_free_suppression_depth == 0:
-            self._heliox_quiet_since = time.monotonic()
+            # A voice just cut off is still heard until the device has played what it held.
+            self._heliox_quiet_since = time.monotonic() + _output_line.still_heard_for()
 
     def _began_after_heliox_spoke(self) -> bool:
         """The utterance's speech started once Heliox had stopped talking, so it is the person, not its echo."""
