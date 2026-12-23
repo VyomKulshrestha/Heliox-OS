@@ -29,6 +29,7 @@ from pilot.actions import (
     OpenUrlParams,
     PackageParams,
     RegistryParams,
+    ScheduleParams,
     ServiceParams,
     ShellCommandParams,
     ShellScriptParams,
@@ -333,6 +334,14 @@ class ActionValidator:
                 # Validate path safety only if it actually represents a file path rather than a category name
                 if "/" in params.log_path or "\\" in params.log_path or os.path.isabs(params.log_path):
                     self._sanitizer.validate_path(params.log_path, idx)
+
+        elif isinstance(params, ScheduleParams):
+            if action.action_type == ActionType.SCHEDULE_CREATE:
+                from pilot.system.scheduler import schedule_refusal
+
+                refused = schedule_refusal(params.name, params.command, params.schedule)
+                if refused:
+                    raise ValidationError(idx, refused)
 
         elif isinstance(params, SkillRunParams):
             if not params.skill_id or not params.skill_id.strip():

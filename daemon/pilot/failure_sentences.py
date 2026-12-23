@@ -58,6 +58,8 @@ class FailureKind(StrEnum):
     NO_REMOTE = "no_remote"
     MERGE_CONFLICT = "merge_conflict"
     GIT_SIGN_IN = "git_sign_in"
+    # The system's scheduler cannot run a task as asked (pilot.system.scheduler.schedule_refusal).
+    SCHEDULE_REFUSED = "schedule_refused"
 
 
 # Asking again cannot change these. NOT_FOUND is final only when the request itself named the missing thing (a path
@@ -83,15 +85,18 @@ FINAL_KINDS = frozenset(
         FailureKind.NO_REMOTE,
         FailureKind.MERGE_CONFLICT,
         FailureKind.GIT_SIGN_IN,
+        FailureKind.SCHEDULE_REFUSED,  # trying again would set another schedule than the one asked for
     }
 )
 
 # An HTTP answer as pilot.system.api_client.HttpStatusError writes it: "GET to https://host failed with HTTP 404 Not
 # Found (hint): <body excerpt>". The status and the server's short reason are kept; the body never is.
 _HTTP = re.compile(r"failed with HTTP (?P<status>\d{3})(?P<reason>(?: [A-Za-z][A-Za-z' -]*?)?)(?=\s*\(|:|$)")
+_SCHEDULE_REFUSED = re.compile(r"(?:^|Action \[\d+\]: )(?P<said>I can't schedule .+?)(?=; Action \[\d+\]: |$)", re.S)
 # Checked before the system's numbers and words, in order: an HTTP status, then a certificate or redirect problem,
 # then git's endings. Each pattern is one that only that source writes.
 EARLY_WORDS: tuple[tuple[FailureKind, re.Pattern[str]], ...] = (
+    (FailureKind.SCHEDULE_REFUSED, _SCHEDULE_REFUSED),
     (
         FailureKind.CERTIFICATE,
         re.compile(
@@ -386,6 +391,8 @@ _VERBS = {
     "service_restart": "restart",
     "package_install": "install",
     "package_remove": "remove",
+    "schedule_create": "schedule",
+    "schedule_delete": "delete the scheduled task",
 }
 _NETWORK_ACTIONS = frozenset(
     {"api_request", "api_scrape", "api_webhook", "api_github", "api_slack", "api_discord", "download_file", "open_url"}
@@ -470,6 +477,10 @@ def failure_sentence(action: object, error: str, *, platform: str | None = None)
         FailureKind.SIGN_IN_REFUSED: f"I couldn't {did}: the sign-in was refused. Check the account in Settings.",
     }
     sentences.update(_web_and_git_sentences(action, thing, error))
+    if kind is FailureKind.SCHEDULE_REFUSED:
+        # Already a sentence for the person that says what can be scheduled instead; said whole.
+        refused = _SCHEDULE_REFUSED.search(str(error or ""))
+        sentences[kind] = " ".join(refused["said"].split()) if refused else f"I couldn't {did}."
     if kind is not None:
         sentence = sentences[kind]
         answered = http_status(error)

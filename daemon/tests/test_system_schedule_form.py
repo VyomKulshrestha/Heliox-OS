@@ -1,0 +1,708 @@
+"""One schedule form on every system: its words, its translation and reading back, and what is refused.
+
+Everything the scheduler module would run is a fake that keeps what it was given: no test reaches the real Task
+Scheduler, launchd or crontab, and files go under tmp_path only.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import plistlib
+import re
+import shlex
+import subprocess
+from datetime import datetime
+from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock
+from xml.etree import ElementTree
+
+import pytest
+
+from pilot.actions import Action, ActionPlan, ActionResult, ActionType, ScheduleParams
+from pilot.agents.executor import Executor
+from pilot.agents.planner import Planner, _schedule_refused
+from pilot.agents.verifier import Verifier
+from pilot.config import PilotConfig
+from pilot.conversation.handover import APPROVAL_SENTENCE, approval_sentence
+from pilot.conversation.layer import SPOKEN_WORD_CAP
+from pilot.failure_sentences import failure_sentence, is_final
+from pilot.result_sentences import effect_said, step_said
+from pilot.security.validator import ActionValidator
+from pilot.system import schedule_form, scheduler
+from pilot.system.platform_detect import Platform
+
+NOW = datetime(2026, 12, 24, 10, 30)
+SYSTEMS = [Platform.WINDOWS, Platform.MACOS, Platform.LINUX]
+
+# (the form, its words, the crontab timing, the launchd keys)
+FORMS = [
+    (
+        {"every": "once", "date": "2099-01-16", "at": "09:00"},
+        "once on Friday 16 January 2099 at 9:00",
+        "0 9 16 1 *",
+        {"StartCalendarInterval": {"Hour": 9, "Minute": 0, "Month": 1, "Day": 16}},
+    ),
+    ({"every": "minutes", "count": 1}, "every minute", "* * * * *", {"StartInterval": 60}),
+    ({"every": "minutes", "count": 30}, "every 30 minutes", "*/30 * * * *", {"StartInterval": 1800}),
+    ({"every": "hours", "count": 1}, "every hour", "0 * * * *", {"StartInterval": 3600}),
+    ({"every": "hours", "count": 2}, "every 2 hours", "0 */2 * * *", {"StartInterval": 7200}),
+    (
+        {"every": "day", "at": "21:05"},
+        "every day at 21:05",
+        "5 21 * * *",
+        {"StartCalendarInterval": {"Hour": 21, "Minute": 5}},
+    ),
+    (
+        {"every": "week", "on": ["monday", "tuesday", "wednesday", "thursday", "friday"], "at": "09:00"},
+        "every weekday at 9:00",
+        "0 9 * * 1,2,3,4,5",
+        {"StartCalendarInterval": [{"Hour": 9, "Minute": 0, "Weekday": day} for day in (1, 2, 3, 4, 5)]},
+    ),
+    (
+        {"every": "week", "on": ["wednesday", "sunday"], "at": "18:05"},
+        "every Wednesday and Sunday at 18:05",
+        "5 18 * * 0,3",
+        {
+            "StartCalendarInterval": [
+                {"Hour": 18, "Minute": 5, "Weekday": 3},
+                {"Hour": 18, "Minute": 5, "Weekday": 0},
+            ]
+        },
+    ),
+    (
+        {"every": "month", "day": 15, "at": "06:00"},
+        "on day 15 of every month at 6:00",
+        "0 6 15 * *",
+        {"StartCalendarInterval": {"Hour": 6, "Minute": 0, "Day": 15}},
+    ),
+    (
+        {"every": "month", "day": 31, "at": "06:00"},
+        "on day 31 of every month at 6:00, skipping months without a day 31",
+        "0 6 31 * *",
+        {"StartCalendarInterval": {"Hour": 6, "Minute": 0, "Day": 31}},
+    ),
+]
+
+
+class FakeSystem:
+    """schtasks, the Task Scheduler service, launchctl and crontab, keeping what they are given."""
+
+    def __init__(self, folder: Path) -> None:
+        self.folder = folder
+        self.crontab: str | None = None
+        self.crontab_error = ""
+        self.tasks: dict[str, str] = {}
+        self.loaded: set[str] = set()
+        self.calls: list[list[str]] = []
+        self.fail_change = ""
+
+    async def run(self, args, **_kwargs):
+        args = list(args)
+        self.calls.append(args)
+        program, *rest = args
+        if program == "crontab":
+            if rest == ["-l"]:
+                if self.crontab_error:
+                    return 1, "", self.crontab_error
+                return (1, "", "no crontab for person") if self.crontab is None else (0, self.crontab, "")
+            if self.fail_change:
+                return 1, "", self.fail_change
+            self.crontab = Path(rest[0]).read_text(encoding="utf-8")
+            return 0, "", ""
+        if program == "launchctl":
+            verb, *what = rest
+            if verb == "list":
+                if what:
+                    return (0, "", "") if what[0] in self.loaded else (113, "", "Could not find service")
+                return 0, "PID\tStatus\tLabel\n" + "\n".join(f"-\t0\t{label}" for label in sorted(self.loaded)), ""
+            label = Path(what[0]).name.removesuffix(".plist")
+            if verb == "unload":
+                self.loaded.discard(label)
+                return 0, "", ""
+            if self.fail_change:
+                return 1, "", self.fail_change
+            self.loaded.add(label)
+            return 0, "", ""
+        assert program == "schtasks", args
+        if rest[0] == "/create":
+            if self.fail_change:
+                return 1, "", self.fail_change
+            assert rest[0::2][:2] == ["/create", rest[2]]
+            self.tasks[rest[2]] = Path(rest[4]).read_text(encoding="utf-16")
+            return 0, "SUCCESS", ""
+        if rest[0] == "/delete":
+            self.tasks.pop(rest[2])
+            return 0, "SUCCESS", ""
+        if "/tn" in rest:
+            return (0, "", "") if rest[2] in self.tasks else (1, "", "ERROR: The system cannot find the file")
+        rows = [f"{name[:40]:<40} N/A                    Ready" for name in [*self.tasks, "Vendor Updater"]]
+        return 0, "\r\n".join(["", *rows]), ""
+
+    def _facts(self, name: str) -> dict:
+        root = ElementTree.fromstring(re.sub(r"^<\?xml[^>]*\?>", "", self.tasks[name].strip()))
+        space = {"t": "http://schemas.microsoft.com/windows/2004/02/mit/task"}
+        path = root.findtext(".//t:Command", namespaces=space)
+        arguments = root.findtext(".//t:Arguments", default="", namespaces=space)
+        actions = [{"path": path, "arguments": arguments}]
+        return {
+            "found": True,
+            "name": name,
+            "actions": actions,
+            "xml": self.tasks[name],
+            "next": "2026-12-25T09:00:00",
+        }
+
+    async def powershell(self, script, *, values, **_kwargs):
+        for value in values.values():
+            assert str(value) not in script or value == "Heliox OS"
+        if "source" in values:
+            answer = {"tasks": [self._facts(name) for name, xml in self.tasks.items() if values["source"] in xml]}
+        else:
+            answer = self._facts(values["name"]) if values["name"] in self.tasks else {"found": False}
+        return 0, base64.b64encode(json.dumps(answer).encode()).decode(), ""
+
+
+@pytest.fixture
+def system(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    fake = FakeSystem(tmp_path / "LaunchAgents")
+    monkeypatch.setattr(scheduler, "run_command", fake.run)
+    monkeypatch.setattr(scheduler, "run_powershell", fake.powershell)
+    monkeypatch.setattr(scheduler, "_launch_agent_path", lambda name: str(fake.folder / f"{name}.plist"))
+    monkeypatch.setattr(scheduler, "_has_crontab", lambda: True)
+
+    def on(platform: Platform) -> FakeSystem:
+        monkeypatch.setattr(scheduler, "CURRENT_PLATFORM", platform)
+        return fake
+
+    return on
+
+
+def _action(schedule, name: str = "nightly", command: str = "backup.cmd --full") -> Action:
+    return Action(
+        action_type=ActionType.SCHEDULE_CREATE,
+        target=name,
+        parameters=ScheduleParams(name=name, command=command, schedule=schedule),
+    )
+
+
+def _changes(fake: FakeSystem) -> list[list[str]]:
+    return [call for call in fake.calls if call[1] not in {"-l", "list", "/query"}]
+
+
+# ── each form on each system, read back into the same form ──
+
+
+@pytest.mark.parametrize("platform", SYSTEMS)
+@pytest.mark.parametrize(("form", "said", "_cron", "_keys"), FORMS)
+async def test_each_form_is_set_and_read_back_as_the_same_form(system, platform, form, said, _cron, _keys):
+    system(platform)
+    output = await scheduler.schedule_create("nightly", "backup.cmd --full", form, now=NOW)
+    observed = await scheduler.observe_schedule("nightly")
+    assert observed is not None and observed.form == form and observed.loaded
+    assert schedule_form.words(form) == said
+    assert ("Next run: " in output) is (platform == Platform.WINDOWS)  # only Task Scheduler says it
+
+    result = ActionResult(action=_action(form), success=True, output=output)
+    verification = await Verifier(MagicMock()).verify(ActionPlan(actions=[result.action]), [result])
+    assert verification.passed, verification.details
+    listed = await scheduler.schedule_list()
+    assert f"- nightly: {said}, run backup.cmd --full" in listed.splitlines()[1]
+
+
+@pytest.mark.parametrize(("form", "_said", "cron", "keys"), FORMS)
+async def test_each_form_in_the_crontab_and_the_property_list(system, form, _said, cron, keys):
+    fake = system(Platform.LINUX)
+    await scheduler.schedule_create("nightly", "backup.sh --full", form, now=NOW)
+    line = fake.crontab.strip()
+    assert line.startswith(f"{cron} ") and line.endswith("backup.sh --full # pilot-task:nightly")
+
+    system(Platform.MACOS)
+    await scheduler.schedule_create("nightly", "backup.sh --full", form, now=NOW)
+    written = plistlib.loads((fake.folder / "com.pilot.nightly.plist").read_bytes())
+    assert {key: value for key, value in written.items() if key.startswith("Start")} == keys
+    assert written["ProgramArguments"][-2:] == ["backup.sh", "--full"]
+
+
+def _trigger(form) -> str:
+    return re.search(r"<Triggers>(.*)</Triggers>", scheduler._windows_definition("a.exe", form, NOW)).group(1)
+
+
+def test_the_windows_definition_of_each_kind():
+    assert _trigger({"every": "once", "date": "2027-01-15", "at": "09:00"}) == (
+        "<TimeTrigger><StartBoundary>2027-01-15T09:00:00</StartBoundary><Enabled>true</Enabled></TimeTrigger>"
+    )
+    assert "<Interval>PT45M</Interval>" in _trigger({"every": "minutes", "count": 45})
+    assert "<StartBoundary>2026-12-24T00:00:00</StartBoundary>" in _trigger({"every": "hours", "count": 2})
+    assert "<DaysOfWeek><Monday /><Friday /></DaysOfWeek><WeeksInterval>1</WeeksInterval>" in _trigger(
+        {"every": "week", "on": ["monday", "friday"], "at": "18:05"}
+    )
+    monthly = _trigger({"every": "month", "day": 31, "at": "06:00"})
+    assert "<Day>31</Day>" in monthly and monthly.count(" />") == 12
+    whole = scheduler._windows_definition("a.exe", {"every": "day", "at": "09:00"}, NOW)
+    assert "<LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel>" in whole
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        ("<Enabled>true</Enabled><Sch", "<Enabled>false</Enabled><Sch"),
+        ("<DaysInterval>1<", "<DaysInterval>2<"),
+        ("T09:00:00<", "T09:00:00Z<"),
+        ("</StartBoundary>", "</StartBoundary><EndBoundary>2027-01-01T00:00:00</EndBoundary>"),
+        ("</Triggers>", "<LogonTrigger /></Triggers>"),
+    ],
+)
+def test_a_windows_timing_no_form_says_is_not_read_as_one(change):
+    definition = scheduler._windows_definition("a.exe", {"every": "day", "at": "09:00"}, NOW)
+    assert scheduler._form_from_windows(definition) == {"every": "day", "at": "09:00"}
+    assert change[0] in definition
+    assert scheduler._form_from_windows(definition.replace(*change)) is None
+
+
+@pytest.mark.parametrize(("year", "runs"), [("same", True), ("1999", False)])
+def test_the_script_of_a_single_run_starts_the_program_in_its_year_only(year, runs):
+    import shutil
+
+    shell = shutil.which("sh")
+    if shell is None:
+        pytest.skip("no sh on this computer")
+    year = str(datetime.now().year) if year == "same" else year
+    arguments = [shell, "-c", scheduler._ONCE_SCRIPT, "heliox-once", year, "printf", "%s", "a b; $HOME"]
+    said = subprocess.run(arguments, capture_output=True, text=True, timeout=30, check=False)
+    assert said.stdout == ("a b; $HOME" if runs else "")
+
+
+# ── refusals: before anything changes, with what can be done ──
+
+CAN_DO = (
+    "I can do once at a date and time, every so many minutes or hours, or a set time every day, on chosen weekdays or "
+    "on one day of each month."
+)
+WEEKDAYS = ["mon", "tue", "wed", "thu", "fri"]
+
+
+@pytest.mark.parametrize(
+    ("platform", "schedule", "said"),
+    [
+        (
+            Platform.MACOS,
+            {"every": "minutes", "count": 45, "on": WEEKDAYS},
+            "I can't schedule 'every 45 minutes on weekdays' on this Mac. I can do every 45 minutes, or weekdays at a "
+            "set time.",
+        ),
+        (
+            Platform.LINUX,
+            {"every": "minutes", "count": 45, "on": ["sat"]},
+            "I can't schedule 'every 45 minutes on Saturdays' on this computer. I can do every 30 minutes or every "
+            "hour, or Saturdays at a set time.",
+        ),
+        (
+            Platform.LINUX,
+            {"every": "minutes", "count": 45},
+            "I can't schedule 'every 45 minutes' on this computer. I can do every 30 minutes or every hour.",
+        ),
+        (
+            Platform.LINUX,
+            {"every": "hours", "count": 5},
+            "I can't schedule 'every 5 hours' on this computer. I can do every 4 hours or every 6 hours.",
+        ),
+        (
+            Platform.LINUX,
+            {"every": "hours", "count": 23},
+            "I can't schedule 'every 23 hours' on this computer. I can do every 12 hours.",
+        ),
+        (
+            Platform.WINDOWS,
+            {"every": "once", "date": "2026-12-24", "at": "10:30"},
+            "I can't schedule something for Thursday 24 December 2026 at 10:30, because that time has passed. Give me "
+            "a later date or time.",
+        ),
+        (Platform.WINDOWS, "@reboot", f"I can't schedule '@reboot' on this computer. {CAN_DO}"),
+        (Platform.LINUX, "0 9-17 * * *", f"I can't schedule '0 9-17 * * *' on this computer. {CAN_DO}"),
+        (Platform.WINDOWS, "", f"I can't schedule without a time on this computer. {CAN_DO}"),
+        (Platform.MACOS, {"every": "login"}, f"I can't schedule that on this Mac. {CAN_DO}"),
+    ],
+)
+async def test_what_a_system_cannot_do_is_refused_before_anything_changes(system, platform, schedule, said):
+    fake = system(platform)
+    with pytest.raises(ValueError) as refused:
+        await scheduler.schedule_create("nightly", "backup.cmd", schedule, now=NOW)
+    assert str(refused.value) == said
+    assert fake.calls == [] and not fake.folder.exists()
+
+
+@pytest.mark.parametrize("platform", [Platform.WINDOWS, Platform.MACOS])
+async def test_an_uneven_interval_is_exact_where_the_system_can_keep_it(system, platform):
+    system(platform)
+    await scheduler.schedule_create("nightly", "backup.cmd", {"every": "minutes", "count": 45}, now=NOW)
+    assert (await scheduler.observe_schedule("nightly")).form == {"every": "minutes", "count": 45}
+
+
+@pytest.mark.parametrize(
+    "schedule",
+    [
+        {"every": "day"},
+        {"every": "day", "at": "9am"},
+        {"every": "day", "at": "24:00"},
+        {"every": "day", "at": "09:00", "zone": "UTC"},
+        {"every": "day", "at": "09:00\n* * * * * other"},
+        {"every": "minutes", "count": 0},
+        {"every": "minutes", "count": 1440},
+        {"every": "minutes", "count": True},
+        {"every": "hours", "count": 24},
+        {"every": "week", "on": [], "at": "09:00"},
+        {"every": "week", "on": ["mon", "/tn"], "at": "09:00"},
+        {"every": "month", "day": 32, "at": "09:00"},
+        {"every": "month", "day": "15", "at": "09:00"},
+        {"every": "once", "date": "2027-02-30", "at": "09:00"},
+        {"every": "once", "date": "01/02/2027", "at": "09:00"},
+        {"every": "<Task/>", "at": "09:00"},
+        {"every": ["day"], "at": "09:00"},
+    ],
+)
+def test_a_malformed_form_is_kept_as_written_and_refused(schedule):
+    assert ScheduleParams(name="n", command="c", schedule=schedule).schedule == schedule
+    assert schedule_form.refusal(schedule, cron=False, where="this computer").startswith("I can't schedule that on")
+
+
+async def test_a_linux_computer_without_crontab_says_so(system, monkeypatch):
+    fake = system(Platform.LINUX)
+    monkeypatch.setattr(scheduler, "_has_crontab", lambda: False)
+    with pytest.raises(ValueError, match="because it has no crontab program. Install cron and ask me again"):
+        await scheduler.schedule_create("nightly", "backup.sh", {"every": "day", "at": "09:00"}, now=NOW)
+    assert fake.calls == []
+
+
+# ── hostile names and commands ──
+
+
+@pytest.mark.parametrize("platform", SYSTEMS)
+@pytest.mark.parametrize(
+    "name",
+    ["", "/tn", "-x", "..", "../../etc/x", "a/b", "\\Microsoft\\Windows\\x", 'a"b', "a\nb", "a\n", "a%b", "a # b",
+     "a.", " a", "a$(b)", "a..b", "x" * 65],
+)  # fmt: skip
+async def test_a_hostile_name_is_refused(system, platform, name):
+    fake = system(platform)
+    with pytest.raises(ValueError, match="I can't schedule a task with that name"):
+        await scheduler.schedule_create(name, "backup.cmd", {"every": "day", "at": "09:00"}, now=NOW)
+    assert fake.calls == []
+
+
+@pytest.mark.parametrize("platform", SYSTEMS)
+@pytest.mark.parametrize(
+    "command",
+    ["", "   ", "a.exe && b.exe", "a | b", "a; b", "a > b", "a < b", "a & b", "a `b`", "a $(b)", 'a "$HOME"', "a $X",
+     "a %USERPROFILE%", "a *.tmp", "a\nb", "a\r\n* * * * * b", "a\x00b", 'a "b', "-x", "~/a.sh", 'a "~/b"',
+     "X=1 a", "eval 'a; b'", '"" a', "a" * 262],
+)  # fmt: skip
+async def test_a_command_only_a_shell_understands_is_refused(system, platform, command):
+    fake = system(platform)
+    with pytest.raises(ValueError, match="I can't schedule"):
+        await scheduler.schedule_create("nightly", command, {"every": "day", "at": "09:00"}, now=NOW)
+    assert fake.calls == []
+
+
+async def test_awkward_arguments_reach_the_program_as_they_are(system):
+    command = "report --title 'a && b; <c> # 100%' \"it's\""
+    arguments = ["report", "--title", "a && b; <c> # 100%", "it's"]
+    form = {"every": "day", "at": "09:00"}
+    fake = system(Platform.LINUX)
+    await scheduler.schedule_create("nightly", command, form, now=NOW)
+    entry = fake.crontab.strip().removesuffix(" # pilot-task:nightly")
+    assert "\\%" in entry and re.search(r"(?<!\\)%", entry) is None
+    assert shlex.split(entry.replace("\\%", "%"))[5:] == arguments
+    assert shlex.split((await scheduler.observe_schedule("nightly")).command) == arguments
+
+    system(Platform.MACOS)
+    await scheduler.schedule_create("nightly", command, form, now=NOW)
+    written = plistlib.loads((fake.folder / "com.pilot.nightly.plist").read_bytes())
+    assert written["ProgramArguments"] == arguments
+
+    system(Platform.WINDOWS)
+    await scheduler.schedule_create("nightly", '"C:\\My Tools\\r.exe" "a & b" </Exec>'.replace(" </Exec>", ""), form, now=NOW)  # fmt: skip
+    assert '<Command>C:\\My Tools\\r.exe</Command><Arguments>"a &amp; b"</Arguments>' in fake.tasks["nightly"]
+    created = next(call for call in fake.calls if call[:2] == ["schtasks", "/create"])
+    assert created[2:4] == ["/tn", "nightly"] and created[4] == "/xml" and created[6:] == ["/f"]
+    assert not Path(created[5]).exists()  # the definition file is removed
+
+
+# ── what the system keeps when something fails ──
+
+
+async def test_a_crontab_that_could_not_be_read_is_never_replaced(system):
+    fake = system(Platform.LINUX)
+    fake.crontab_error = "crontab: permission denied"
+    with pytest.raises(RuntimeError, match="permission denied"):
+        await scheduler.schedule_create("nightly", "backup.sh", {"every": "day", "at": "09:00"}, now=NOW)
+    assert _changes(fake) == []
+
+
+async def test_the_other_lines_of_a_crontab_are_kept(system):
+    fake = system(Platform.LINUX)
+    fake.crontab = "MAILTO=me\n5 4 * * * own.sh\n0 1 * * * old.sh # pilot-task:nightly\n"
+    await scheduler.schedule_create("nightly", "backup.sh", {"every": "day", "at": "09:00"}, now=NOW)
+    assert fake.crontab == "MAILTO=me\n5 4 * * * own.sh\n0 9 * * * backup.sh # pilot-task:nightly\n"
+
+
+async def test_replacing_a_task_on_a_mac_unloads_the_old_timing_first(system):
+    fake = system(Platform.MACOS)
+    await scheduler.schedule_create("nightly", "a.sh", {"every": "day", "at": "09:00"}, now=NOW)
+    before = (fake.folder / "com.pilot.nightly.plist").read_bytes()
+    fake.calls.clear()
+    await scheduler.schedule_create("nightly", "a.sh", {"every": "day", "at": "10:00"}, now=NOW)
+    assert [call[1] for call in fake.calls] == ["unload", "load"]
+
+    (fake.folder / "com.pilot.nightly.plist").write_bytes(before)
+    fake.fail_change = "Load failed: 5"
+    with pytest.raises(RuntimeError, match="Load failed"):
+        await scheduler.schedule_create("nightly", "a.sh", {"every": "day", "at": "11:00"}, now=NOW)
+    assert (fake.folder / "com.pilot.nightly.plist").read_bytes() == before
+    with pytest.raises(RuntimeError, match="Load failed"):
+        await scheduler.schedule_create("other", "a.sh", {"every": "day", "at": "11:00"}, now=NOW)
+    assert not (fake.folder / "com.pilot.other.plist").exists()
+
+
+# ── texts and entries of earlier versions ──
+
+
+@pytest.mark.parametrize(
+    ("text", "form"),
+    [
+        ("0 9 * * *", {"every": "day", "at": "09:00"}),
+        ("@daily", {"every": "day", "at": "00:00"}),
+        ("*/15 * * * *", {"every": "minutes", "count": 15}),
+        ("* * * * *", {"every": "minutes", "count": 1}),
+        ("0 */2 * * *", {"every": "hours", "count": 2}),
+        ("5 18 * * 7", {"every": "week", "on": ["sunday"], "at": "18:05"}),
+        ("0 9 * * MON-FRI", {"every": "week", "on": list(schedule_form.WEEKDAYS[:5]), "at": "09:00"}),
+        ("0 9 * * 0-6", {"every": "day", "at": "09:00"}),
+        ("0 6 31 * *", {"every": "month", "day": 31, "at": "06:00"}),
+        ("DAILY /ST 09:00", {"every": "day", "at": "09:00"}),
+        ("minute /mo 45", {"every": "minutes", "count": 45}),
+        ("HOURLY", {"every": "hours", "count": 1}),
+        ("WEEKLY /D MON,WED /ST 18:05", {"every": "week", "on": ["monday", "wednesday"], "at": "18:05"}),
+        ("MONTHLY /D 15 /ST 06:00", {"every": "month", "day": 15, "at": "06:00"}),
+    ],
+)
+def test_an_old_text_with_one_meaning_is_the_same_form_on_every_system(text, form):
+    assert ScheduleParams(name="n", command="c", schedule=text).schedule == form
+    assert ScheduleParams.model_validate_json(
+        ScheduleParams(name="n", command="c", schedule=form).model_dump_json()
+    ).schedule == form  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["DAILY", "WEEKLY /ST 09:00", "ONCE /SD 01/02/2027 /ST 09:00", "ONLOGON", "DAILY /ST 09:00 /RU SYSTEM",
+     "DAILY /ST 09:00 /TR other.exe", "DAILY /ST 09:00 /ST 10:00", "*/45 * * * *", "0 9 1 * 1", "0 9 1 6 *",
+     "0,30 9 * * *", "0 9 * * *\n* * * * * other", "0 9 * * 5-1", "9:00", "every day"],
+)  # fmt: skip
+def test_an_old_text_without_one_meaning_stays_a_text_and_is_refused(text):
+    if "\n" in text:
+        assert schedule_form.parse(text) is None
+    assert ScheduleParams(name="n", command="c", schedule=text).schedule == text
+    assert schedule_form.refusal(text, cron=False, where="this computer").startswith("I can't schedule '")
+
+
+async def test_old_linux_entries_are_listed_and_removable(system):
+    fake = system(Platform.LINUX)
+    fake.crontab = (
+        "5 4 * * * own.sh\n0 9 * * * cd /srv && ./run.sh # pilot-task:old\n0 9-17 * * * a.sh # pilot-task:odd\n"
+    )
+    assert (await scheduler.schedule_list()).splitlines() == [
+        "Scheduled by Heliox:",
+        "- old: every day at 9:00, run cd /srv && ./run.sh",
+        "- odd: on its own timing (0 9-17 * * *), run a.sh",
+        "Other scheduled tasks:",
+        "5 4 * * * own.sh",
+    ]
+    await scheduler.schedule_delete("old")
+    await scheduler.schedule_delete("odd")
+    assert fake.crontab == "5 4 * * * own.sh\n"
+
+
+async def test_old_mac_entries_are_listed_and_removable(system):
+    fake = system(Platform.MACOS)
+    fake.folder.mkdir()
+    old = {
+        "Label": "com.pilot.old",
+        "ProgramArguments": ["/bin/bash", "-c", "a && b"],
+        "StartCalendarInterval": {"Minute": 30},
+    }
+    (fake.folder / "com.pilot.old.plist").write_bytes(plistlib.dumps(old))
+    (fake.folder / "com.pilot.broken.plist").write_text("<plist>", encoding="utf-8")
+    fake.loaded = {"com.pilot.old"}
+    assert (await scheduler.schedule_list()).splitlines() == [
+        "Scheduled by Heliox:",
+        "- broken: on its own timing. It is not loaded, so it does not run.",
+        "- old: on its own timing, run a && b",
+    ]
+    await scheduler.schedule_delete("old")
+    assert not (fake.folder / "com.pilot.old.plist").exists()
+    with pytest.raises(LookupError):
+        await scheduler.schedule_delete("../other")
+
+
+async def test_windows_lists_heliox_tasks_in_words_and_the_others_as_they_are(system):
+    fake = system(Platform.WINDOWS)
+    await scheduler.schedule_create("nightly", "backup.cmd", {"every": "day", "at": "09:00"}, now=NOW)
+    fake.tasks["old task"] = "<Task><Triggers /></Task>"  # made by an earlier version: no mark
+    listed = await scheduler.schedule_list()
+    assert listed.splitlines()[:3] == [
+        "Scheduled by Heliox:",
+        "- nightly: every day at 9:00, run backup.cmd. Next run: Friday 25 December 2026 at 9:00",
+        "Other scheduled tasks:",
+    ]
+    others = listed.split("Other scheduled tasks:")[1]
+    assert "old task" in others and "Vendor Updater" in others and "nightly" not in others
+    await scheduler.schedule_delete("old task")
+    assert "old task" not in fake.tasks
+
+
+# ── what the person sees and hears ──
+
+
+@pytest.mark.parametrize(("form", "said", "_cron", "_keys"), FORMS)
+def test_the_card_says_the_same_words_on_every_system(system, form, said, _cron, _keys):
+    cards = set()
+    for platform in SYSTEMS:
+        system(platform)
+        cards.add(effect_said(_action(form)))
+    assert len(cards) == 1
+    card = cards.pop()
+    assert card.shown == f"{said[:1].upper()}{said[1:]}, run backup.cmd --full, without asking you each time."
+    spoken = approval_sentence([card.spoken])
+    assert spoken != APPROVAL_SENTENCE and " Run " in spoken, spoken
+    assert len(spoken.split()) <= SPOKEN_WORD_CAP
+
+
+def test_several_named_days_are_said_by_their_number_when_the_whole_would_not_fit(system):
+    system(Platform.WINDOWS)
+    days = {"every": "week", "on": ["mon", "wed", "fri"], "at": "18:05"}
+    card = effect_said(_action(days))
+    assert card.shown.startswith("Every Monday, Wednesday and Friday at 18:05, run backup.cmd --full,")
+    spoken = approval_sentence([card.spoken])
+    assert " Run backup.cmd 3 days a week at " in spoken
+    assert len(spoken.split()) <= SPOKEN_WORD_CAP
+
+
+def test_a_long_command_is_shown_whole_below_the_sentence(system):
+    system(Platform.WINDOWS)
+    command = "C:\\tools\\sync.exe " + " ".join(f"--folder{number}" for number in range(20))
+    action = _action({"every": "day", "at": "09:00"}, command=command)
+    assert "run sync.exe with the arguments shown below" in effect_said(action).shown
+    assert action.asks_every_time_reason.endswith(f"The whole command: {command}")
+    assert "in this computer's local time" in action.asks_every_time_reason
+
+
+def test_the_card_of_a_schedule_that_cannot_be_set_says_nothing_will_be(system):
+    system(Platform.LINUX)
+    card = effect_said(_action({"every": "minutes", "count": 45}))
+    assert card.shown == (
+        "Nothing will be scheduled. I can't schedule 'every 45 minutes' on this computer. I can do every 30 minutes or "
+        "every hour."
+    )
+    assert len(approval_sentence([card.spoken]).split()) <= SPOKEN_WORD_CAP
+
+
+@pytest.mark.parametrize(("form", "said", "_cron", "_keys"), FORMS)
+def test_the_result_says_what_was_scheduled_and_the_next_run_only_when_the_system_did(form, said, _cron, _keys):
+    plain = step_said(ActionResult(action=_action(form), success=True, output="Created scheduled task: nightly"))
+    assert plain.shown == f"Scheduled nightly: run backup.cmd {said}."
+    assert len(plain.spoken.split()) <= SPOKEN_WORD_CAP
+    told = step_said(
+        ActionResult(
+            action=_action(form),
+            success=True,
+            output="Created scheduled task: nightly\nNext run: 2026-12-25T09:00:00",
+        )
+    )
+    single = form["every"] == "once"
+    assert ("Its next run is on Friday 25 December 2026 at 9:00." in told.shown) is not single
+    assert len(told.spoken.split()) <= SPOKEN_WORD_CAP
+
+
+# ── the plan, the validator and the executor ──
+
+
+def _plan_text(schedule, *more) -> str:
+    step = {
+        "action_type": "schedule_create",
+        "target": "nightly",
+        "parameters": {"command": "backup.cmd", "schedule": schedule},
+    }
+    return json.dumps({"explanation": "Schedule it.", "actions": [step, *more]})
+
+
+def test_a_plan_that_cannot_be_set_is_an_answer_without_steps(system):
+    system(Platform.LINUX)
+    planner = Planner.__new__(Planner)
+    assert _schedule_refused([_action({"every": "day", "at": "09:00"})]) == ""
+    refused = _schedule_refused([_action({"every": "hours", "count": 5})])
+    assert refused.endswith("I can do every 4 hours or every 6 hours.")
+    assert _schedule_refused([_action("x"), _action("x")]).endswith(" I haven't started the other steps.")
+    action = planner._parse_action(json.loads(_plan_text({"every": "day", "at": "9:00"}))["actions"][0])
+    assert action.parameters.name == "nightly" and action.parameters.schedule == {"every": "day", "at": "09:00"}
+
+
+def test_the_validator_refuses_with_the_same_sentence(system):
+    system(Platform.LINUX)
+    validator = ActionValidator(PilotConfig())
+    assert validator.validate_plan(ActionPlan(actions=[_action({"every": "day", "at": "09:00"})])) == []
+    errors = validator.validate_plan(ActionPlan(actions=[_action("30 * * * *")]))
+    assert errors == [f"Action [0]: I can't schedule '30 * * * *' on this computer. {CAN_DO}"]
+
+
+@pytest.mark.parametrize("wrapped", ["{}", "Validation failed: Action [0]: {}; Action [1]: Empty target"])
+def test_a_refusal_is_said_whole_and_not_tried_again(wrapped):
+    said = "I can't schedule 'every 45 minutes' on this computer. I can do every 30 minutes or every hour."
+    action = _action({"every": "minutes", "count": 45})
+    shown, spoken = failure_sentence(action, wrapped.format(said))
+    assert shown == said
+    assert len(spoken.split()) <= SPOKEN_WORD_CAP
+    assert is_final(action, wrapped.format(said))
+
+
+async def test_a_stored_step_that_cannot_be_set_is_refused_by_its_handler(system):
+    fake = system(Platform.MACOS)
+    executor = MagicMock()
+    with pytest.raises(ValueError, match="on this Mac"):
+        await Executor._exec_schedule_create(executor, _action("@reboot"))
+    assert fake.calls == []
+
+
+async def test_a_mismatch_names_both_schedules(system, monkeypatch):
+    system(Platform.LINUX)
+    held = scheduler.ObservedSchedule(command="backup.cmd --full", form={"every": "day", "at": "10:00"})
+    monkeypatch.setattr(scheduler, "observe_schedule", AsyncMock(return_value=held))
+    result = ActionResult(action=_action({"every": "day", "at": "09:00"}), success=True, output="")
+    verification = await Verifier(MagicMock()).verify(ActionPlan(actions=[result.action]), [result])
+    assert not verification.passed
+    assert "runs every day at 10:00, not on the requested schedule (every day at 9:00)" in verification.details[0]
+
+
+async def test_a_refused_schedule_in_a_longer_plan_is_reported_not_dropped(system, tmp_path):
+    from types import SimpleNamespace
+
+    from pilot.actions import EmptyParams
+    from pilot.agents.verifier import Verifier as StepChecker
+    from pilot.security.audit import AuditLogger
+    from pilot.security.permissions import PermissionChecker
+
+    fake = system(Platform.LINUX)
+    config = PilotConfig()
+    executor = Executor(
+        config, ActionValidator(config), PermissionChecker(config), AuditLogger(audit_file=tmp_path / "audit.jsonl")
+    )
+    executor.set_step_checker(StepChecker(MagicMock()))
+    executor._snapshot_mgr = SimpleNamespace(
+        create_file_snapshot=AsyncMock(return_value="s"), create_snapshot=AsyncMock(return_value="s")
+    )
+    listing = Action(action_type=ActionType.SCHEDULE_LIST, target="", parameters=EmptyParams())
+    plan = ActionPlan(actions=[listing, _action({"every": "hours", "count": 5})], explanation="x")
+    results = await executor.execute(plan, user_confirmed=True)
+    assert [result.success for result in results] == [True, False]
+    assert "I can do every 4 hours or every 6 hours." in results[1].error
+    assert _changes(fake) == []

@@ -1,4 +1,4 @@
-"""schedule_create on macOS: the cron schedule becomes launchd timing keys, or is refused.
+"""schedule_create on macOS with a crontab timing an earlier version stored: launchd timing keys, or a refusal.
 
 Runs on every system: the platform, the plist path and the command runner are fakes, so nothing is
 written to a real LaunchAgents folder and launchctl never runs.
@@ -29,7 +29,7 @@ def macos(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     [
         ("*/15 * * * *", {"StartInterval": 900}),
         ("*/1 * * * *", {"StartInterval": 60}),
-        ("30 * * * *", {"StartCalendarInterval": {"Minute": 30}}),
+        ("0 * * * *", {"StartInterval": 3600}),
         ("0 9 * * *", {"StartCalendarInterval": {"Minute": 0, "Hour": 9}}),
         ("5 18 * * 1", {"StartCalendarInterval": {"Minute": 5, "Hour": 18, "Weekday": 1}}),
         ("5 18 * * 0", {"StartCalendarInterval": {"Minute": 5, "Hour": 18, "Weekday": 0}}),
@@ -44,7 +44,7 @@ async def test_cron_forms_become_launchd_timing(macos, schedule: str, timing: di
 
     written = plistlib.loads(target.read_bytes())
     assert {key: value for key, value in written.items() if key.startswith("Start")} == timing
-    assert written["ProgramArguments"] == ["/bin/bash", "-c", "echo hi"]
+    assert written["ProgramArguments"] == ["echo", "hi"]
     run.assert_awaited_once_with(["launchctl", "load", str(target)])
 
 
@@ -52,7 +52,9 @@ async def test_cron_forms_become_launchd_timing(macos, schedule: str, timing: di
     "schedule",
     [
         "",
-        "@daily",
+        "@reboot",
+        "30 * * * *",
+        "*/45 * * * *",
         "0 9 * *",
         "0 9 * 1 *",
         "0 9 1 * 1",
@@ -66,15 +68,14 @@ async def test_cron_forms_become_launchd_timing(macos, schedule: str, timing: di
         "0 9 * * 8",
         "0 9 32 * *",
         "0 * 1 * *",
-        "DAILY /ST 09:00",
+        "DAILY",
+        "ONCE /SD 01/02/2027 /ST 09:00",
     ],
 )
 async def test_other_schedules_are_refused_and_nothing_is_written(macos, schedule: str) -> None:
     target, run = macos
 
-    with pytest.raises(
-        ValueError, match=r"macOS cannot run the schedule .* Use one of these forms: \"\*/N \* \* \* \*\""
-    ):
+    with pytest.raises(ValueError, match=r"^I can't schedule .* on this Mac\. I can do once at a date and time, every"):
         await scheduler.schedule_create("controlled-task", "echo hi", schedule)
 
     assert not target.exists()

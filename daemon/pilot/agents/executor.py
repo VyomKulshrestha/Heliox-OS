@@ -1064,16 +1064,20 @@ class Executor:
                 m = _re.search(r"Action \[(\d+)\]", err)
                 if m:
                     bad_indices.add(int(m.group(1)))
+            # A system schedule that cannot be set stays in the plan: its handler refuses it with the same sentence
+            # before anything changes, so the person hears it instead of a plan that is silently one step shorter.
+            refused_schedules = {i for i in bad_indices if plan.actions[i].action_type == ActionType.SCHEDULE_CREATE}
 
             if bad_indices and len(bad_indices) < len(plan.actions):
                 # Some actions are good — remove bad ones and continue
-                good_actions = [a for i, a in enumerate(plan.actions) if i not in bad_indices]
+                dropped = bad_indices - refused_schedules
+                good_actions = [a for i, a in enumerate(plan.actions) if i not in dropped]
                 if good_actions:
                     logger.warning(
-                        "Validation: removing %d bad actions (indices %s), keeping %d good ones",
+                        "Validation: %d of %d actions cannot run; indices %s are removed",
                         len(bad_indices),
-                        bad_indices,
-                        len(good_actions),
+                        len(plan.actions),
+                        sorted(dropped),
                     )
                     plan.actions = good_actions
                 else:
