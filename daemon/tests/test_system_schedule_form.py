@@ -128,7 +128,8 @@ class FakeSystem:
         if rest[0] == "/create":
             if self.fail_change:
                 return 1, "", self.fail_change
-            assert rest[0::2][:2] == ["/create", rest[2]]
+            if rest[2] in self.tasks and "/f" not in rest:
+                return 1, "", "WARNING: The task name already exists."
             self.tasks[rest[2]] = Path(rest[4]).read_text(encoding="utf-16")
             return 0, "SUCCESS", ""
         if rest[0] == "/delete":
@@ -424,7 +425,7 @@ async def test_awkward_arguments_reach_the_program_as_they_are(system):
     await scheduler.schedule_create("nightly", '"C:\\My Tools\\r.exe" "a & b" </Exec>'.replace(" </Exec>", ""), form, now=NOW)  # fmt: skip
     assert '<Command>C:\\My Tools\\r.exe</Command><Arguments>"a &amp; b"</Arguments>' in fake.tasks["nightly"]
     created = next(call for call in fake.calls if call[:2] == ["schtasks", "/create"])
-    assert created[2:4] == ["/tn", "nightly"] and created[4] == "/xml" and created[6:] == ["/f"]
+    assert created[2:4] == ["/tn", "nightly"] and created[4] == "/xml" and len(created) == 6
     assert not Path(created[5]).exists()  # the definition file is removed
 
 
@@ -462,6 +463,105 @@ async def test_replacing_a_task_on_a_mac_unloads_the_old_timing_first(system):
     with pytest.raises(RuntimeError, match="Load failed"):
         await scheduler.schedule_create("other", "a.sh", {"every": "day", "at": "11:00"}, now=NOW)
     assert not (fake.folder / "com.pilot.other.plist").exists()
+
+
+# ── a name something else already has ──
+
+TAKEN = (
+    "I can't schedule a task called 'nightly', because {} already has a task with that name that I can't tell is mine, "
+    "and I don't replace those. Choose another name, for example 'nightly 2'."
+)
+DAILY = {"every": "day", "at": "09:00"}
+
+
+async def test_windows_never_replaces_a_task_without_the_mark(system):
+    fake = system(Platform.WINDOWS)
+    other = "<Task><RegistrationInfo><Author>Vendor</Author></RegistrationInfo><Triggers /></Task>"
+    fake.tasks["nightly"] = other
+    with pytest.raises(ValueError) as refused:
+        await scheduler.schedule_create("nightly", "backup.cmd", DAILY, now=NOW)
+    assert str(refused.value) == TAKEN.format("this computer")
+    assert _changes(fake) == [] and fake.tasks["nightly"] == other
+    await scheduler.schedule_delete("nightly")  # still removable by its name
+    assert fake.tasks == {}
+
+
+async def test_a_mac_never_replaces_a_file_or_a_label_heliox_did_not_write(system):
+    fake = system(Platform.MACOS)
+    fake.folder.mkdir()
+    path = fake.folder / "com.pilot.nightly.plist"
+    program = {"Label": "com.pilot.nightly", "ProgramArguments": ["a.sh"], "StartInterval": 60}
+    for foreign in (
+        plistlib.dumps({**program, "KeepAlive": True}),
+        plistlib.dumps({**program, "Label": "com.other"}),
+        b"<plist>",
+    ):
+        path.write_bytes(foreign)
+        with pytest.raises(ValueError) as refused:
+            await scheduler.schedule_create("nightly", "backup.sh", DAILY, now=NOW)
+        assert str(refused.value) == TAKEN.format("this Mac")
+        assert path.read_bytes() == foreign
+    path.unlink()
+    fake.loaded = {"com.pilot.nightly"}  # loaded from a file somewhere else
+    with pytest.raises(ValueError, match="this Mac already has a task"):
+        await scheduler.schedule_create("nightly", "backup.sh", DAILY, now=NOW)
+    assert _changes(fake) == [] and not path.exists()
+
+
+async def test_a_mac_task_of_an_earlier_version_is_heliox_s_own(system):
+    fake = system(Platform.MACOS)
+    fake.folder.mkdir()
+    old = {
+        "Label": "com.pilot.nightly",
+        "ProgramArguments": ["/bin/bash", "-c", "a && b"],
+        "StartCalendarInterval": {"Hour": 9, "Minute": 0},
+    }
+    (fake.folder / "com.pilot.nightly.plist").write_bytes(plistlib.dumps(old))
+    assert await scheduler.existing_task("nightly") == "heliox"
+
+
+async def test_a_crontab_line_without_the_marker_is_never_touched(system):
+    fake = system(Platform.LINUX)
+    fake.crontab = "0 1 * * * nightly\n0 2 * * * b.sh # nightly\n"
+    await scheduler.schedule_create("nightly", "backup.sh", DAILY, now=NOW)
+    assert fake.crontab == "0 1 * * * nightly\n0 2 * * * b.sh # nightly\n0 9 * * * backup.sh # pilot-task:nightly\n"
+
+
+@pytest.mark.parametrize("platform", SYSTEMS)
+async def test_the_card_says_it_replaces_heliox_s_own_task(system, platform):
+    fake = system(platform)
+    step = _action(DAILY)
+    assert await scheduler.look_up_names([step]) == {}
+    assert "replaces" not in effect_said(step).shown
+    await scheduler.schedule_create("nightly", "backup.cmd", {"every": "hours", "count": 1}, now=NOW)
+    assert await scheduler.look_up_names([step]) == {}
+    assert effect_said(step).shown == (
+        "Every day at 9:00, run backup.cmd --full, without asking you each time. It replaces the task nightly I set "
+        "up earlier."
+    )
+    assert "_replaces" not in step.model_dump_json()
+    await scheduler.schedule_create("nightly", "backup.cmd", DAILY, now=NOW)
+    assert (await scheduler.observe_schedule("nightly")).form == DAILY
+    assert fake is not None
+
+
+async def test_the_name_is_looked_up_before_the_card(system):
+    from pilot.server import PilotServer
+
+    fake = system(Platform.WINDOWS)
+    fake.tasks["nightly"] = "<Task />"
+    server = PilotServer(PilotConfig())
+    left = await server._steps_left_out(ActionPlan(actions=[_action(DAILY)], explanation="x"))
+    assert left[0].reason == TAKEN.format("this computer")
+
+
+async def test_a_scheduler_that_does_not_answer_replaces_nothing(system, monkeypatch):
+    fake = system(Platform.WINDOWS)
+    monkeypatch.setattr(scheduler, "run_powershell", AsyncMock(return_value=(1, "", "Access is denied.")))
+    assert await scheduler.look_up_names([_action(DAILY)]) == {}
+    with pytest.raises(RuntimeError, match="Access is denied"):
+        await scheduler.schedule_create("nightly", "backup.cmd", DAILY, now=NOW)
+    assert _changes(fake) == []
 
 
 # ── texts and entries of earlier versions ──

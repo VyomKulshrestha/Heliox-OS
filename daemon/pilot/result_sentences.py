@@ -2228,8 +2228,9 @@ def _effect_schedule(card: Card) -> str | Said:
     program = _scheduled_program(command)
     run = f"run {command}" if len(command) <= LONG_COMMAND else f"run {program} with the arguments shown below"
     when = schedule_form.words(form)
+    replaces = f" It replaces the task {card.param('name')} I set up earlier." if card.p._replaces else ""
     return Said(
-        shown=f"{when[:1].upper()}{when[1:]}, {run}, without asking you each time.",
+        shown=f"{when[:1].upper()}{when[1:]}, {run}, without asking you each time.{replaces}",
         spoken=_spoken_schedule(program, form),
     )
 

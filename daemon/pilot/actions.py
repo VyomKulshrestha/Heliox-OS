@@ -630,6 +630,8 @@ class ScheduleParams(BaseModel):
     command: str = ""  # one program with its arguments; no shell reads it
     schedule: dict[str, Any] | str = ""  # a form of pilot.system.schedule_form; a text it cannot read stays a text
     task_id: str | None = None  # for delete
+    # Set when the name was looked up before the card (pilot.system.scheduler.look_up_names): never from a plan.
+    _replaces: bool = PrivateAttr(default=False)
 
     @field_validator("schedule", mode="before")
     @classmethod

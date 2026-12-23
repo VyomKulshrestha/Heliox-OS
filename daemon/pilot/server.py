@@ -8037,9 +8037,11 @@ class PilotServer:
     async def _steps_left_out(self, plan: Any) -> dict[int, Any]:
         """The steps of a plan that cannot be done, and the later ones that need them (pilot.agents.left_out)."""
         from pilot.agents.left_out import self_checked_types, steps_left_out, validator_of
+        from pilot.system.scheduler import look_up_names
 
+        known = await look_up_names(plan.actions)
         unjudged = self_checked_types(getattr(self, "_orchestrator", None))
-        return await asyncio.to_thread(steps_left_out, validator_of(self._executor), plan.actions, unjudged=unjudged)
+        return await asyncio.to_thread(steps_left_out, validator_of(self._executor), plan.actions, known, unjudged)
 
     def _record_left_out(self, plan_id: str, results: Sequence[Any]) -> None:
         """The receipt lists the steps the card left out, as not run, with the reason."""

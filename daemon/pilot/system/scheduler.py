@@ -17,6 +17,7 @@ import re
 import shlex
 import shutil
 import tempfile
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -24,6 +25,7 @@ from xml.etree import ElementTree
 from xml.parsers.expat import ExpatError
 from xml.sax.saxutils import escape as xml_escape
 
+from pilot.actions import ActionType
 from pilot.system import schedule_form
 from pilot.system.platform_detect import CURRENT_PLATFORM, Platform, run_command, run_powershell
 
@@ -152,12 +154,20 @@ def _form_from_windows(definition: str) -> dict[str, Any] | None:
     return None
 
 
-async def _create_windows(name: str, command: str, form: dict[str, Any], now: datetime) -> None:
+def _marked_windows(definition: str) -> bool:
+    """Whether a task's XML carries Heliox's mark. A task made by a version before the mark has none, like any other
+    program's."""
+    return re.search(rf"<Source>\s*{re.escape(_WINDOWS_SOURCE)}\s*</Source>", definition) is not None
+
+
+async def _create_windows(name: str, command: str, form: dict[str, Any], now: datetime, *, replace: bool) -> None:
     with tempfile.NamedTemporaryFile(mode="w", suffix=".xml", delete=False, encoding="utf-16") as f:
         f.write(_windows_definition(command, form, now))
         path = f.name
     try:
-        code, out, err = await run_command(["schtasks", "/create", "/tn", name, "/xml", path, "/f"])
+        # /f overwrites whatever has the name, so it is given only for a task known to be Heliox's own.
+        force = ["/f"] if replace else []
+        code, out, err = await run_command(["schtasks", "/create", "/tn", name, "/xml", path, *force])
     finally:
         os.unlink(path)
     if code != 0:
@@ -192,6 +202,15 @@ def _launchd_definition(name: str, command: str, form: dict[str, Any]) -> dict[s
         return definition
     definition["StartCalendarInterval"] = moment
     return definition
+
+
+def _written_by_heliox(definition: Any, label: str) -> bool:
+    """Whether a property list is one Heliox writes: its label, one way to start and nothing else, starting a program
+    (earlier versions: a command handed to bash)."""
+    if not isinstance(definition, dict) or definition.get("Label") != label:
+        return False
+    starts = [key for key in ("StartInterval", "StartCalendarInterval") if key in definition]
+    return len(starts) == 1 and set(definition) == {"Label", "ProgramArguments", *starts}
 
 
 def _from_launchd(definition: Any) -> tuple[str | None, dict[str, Any] | None]:
@@ -349,8 +368,55 @@ async def _install_crontab(lines: list[str]) -> None:
 # ── the actions ──────────────────────────────────────────────────────
 
 
+async def existing_task(name: str) -> str:
+    """ "heliox" when a task Heliox made has this name, "other" when anything else has it, "" when it is free. Raises
+    RuntimeError when the scheduler does not answer."""
+    if CURRENT_PLATFORM == Platform.WINDOWS:
+        answer = await _ask_task_scheduler(_WINDOWS_TASK_ACTIONS_SCRIPT, {"name": name})
+        if not answer.get("found"):
+            return ""
+        return "heliox" if _marked_windows(str(answer.get("xml") or "")) else "other"
+    if CURRENT_PLATFORM == Platform.MACOS:
+        label = f"com.pilot.{name}"
+        path = _launch_agent_path(label)
+        if os.path.exists(path):
+            return "heliox" if _written_by_heliox(_load_plist(path), label) else "other"
+        code, _out, _err = await run_command(["launchctl", "list", label])
+        return "other" if code == 0 else ""  # loaded from a file Heliox did not write
+    lines = (await _read_crontab("Crontab read failed")).splitlines()
+    # A crontab line has no name of its own: only Heliox's marker gives it one, and no other line is touched.
+    return "heliox" if any(_crontab_entry(line, name) is not None for line in lines) else ""
+
+
+def _name_taken(name: str) -> str:
+    where = "this Mac" if CURRENT_PLATFORM == Platform.MACOS else "this computer"
+    return (
+        f"I can't schedule a task called '{name}', because {where} already has a task with that name that I can't "
+        f"tell is mine, and I don't replace those. Choose another name, for example '{name} 2'."
+    )
+
+
+async def look_up_names(actions: Sequence[Any]) -> dict[int, str]:
+    """Before the approval card: which schedule steps cannot have their name, by index, with the sentence for the
+    person. A step whose name is a task Heliox made is marked, so its card says that it replaces it."""
+    refused: dict[int, str] = {}
+    for index, action in enumerate(actions):
+        step = action.parameters
+        if action.action_type != ActionType.SCHEDULE_CREATE or schedule_refusal(step.name, step.command, step.schedule):
+            continue
+        try:
+            found = await existing_task(step.name)
+        except RuntimeError:
+            logger.warning("Could not look up a scheduled task's name before the card", exc_info=True)
+            continue  # the step asks again when it runs, and replaces nothing it cannot recognise
+        step._replaces = found == "heliox"
+        if found == "other":
+            refused[index] = _name_taken(step.name)
+    return refused
+
+
 async def schedule_create(name: str, command: str, schedule: Any, *, now: datetime | None = None) -> str:
-    """Set up a task in the system's scheduler, replacing the one of the same name.
+    """Set up a task in the system's scheduler. One of the same name is replaced only when Heliox made it.
 
     ``schedule`` is a form of ``pilot.system.schedule_form``. What this system cannot run exactly as asked raises
     ValueError with the sentence for the person, before anything is written.
@@ -360,8 +426,11 @@ async def schedule_create(name: str, command: str, schedule: Any, *, now: dateti
     if refused:
         raise ValueError(refused)
     form = schedule_form.canonical(schedule)
+    existing_one = await existing_task(name)
+    if existing_one == "other":
+        raise ValueError(_name_taken(name))
     if CURRENT_PLATFORM == Platform.WINDOWS:
-        await _create_windows(name, command, form, now)
+        await _create_windows(name, command, form, now, replace=existing_one == "heliox")
     elif CURRENT_PLATFORM == Platform.MACOS:
         await _create_macos(name, command, form)
     else:

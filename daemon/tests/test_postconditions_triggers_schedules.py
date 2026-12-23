@@ -683,7 +683,8 @@ async def test_macos_plist_written_by_create_hands_each_argument_over_as_it_is(
     target = tmp_path / "com.pilot.controlled-task.plist"
     monkeypatch.setattr(scheduler, "CURRENT_PLATFORM", Platform.MACOS)
     monkeypatch.setattr(scheduler.os.path, "expanduser", lambda path: str(target))
-    monkeypatch.setattr(scheduler, "run_command", AsyncMock(return_value=(0, "", "")))
+    answers = AsyncMock(side_effect=[(113, "", "Could not find service"), (0, "", "")])  # list, load
+    monkeypatch.setattr(scheduler, "run_command", answers)
 
     await scheduler.schedule_create("controlled-task", "note 'a && b < c'", "0 9 * * *")
 

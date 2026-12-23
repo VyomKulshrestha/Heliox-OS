@@ -14,10 +14,14 @@ from pilot.system import scheduler
 from pilot.system.platform_detect import Platform
 
 
+async def _launchctl(args, **_kwargs):
+    return (113, "", "Could not find service") if args[1] == "list" else (0, "", "")
+
+
 @pytest.fixture
 def macos(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     target = tmp_path / "com.pilot.controlled-task.plist"
-    run = AsyncMock(return_value=(0, "", ""))
+    run = AsyncMock(side_effect=_launchctl)
     monkeypatch.setattr(scheduler, "CURRENT_PLATFORM", Platform.MACOS)
     monkeypatch.setattr(scheduler.os.path, "expanduser", lambda path: str(target))
     monkeypatch.setattr(scheduler, "run_command", run)
@@ -45,7 +49,10 @@ async def test_cron_forms_become_launchd_timing(macos, schedule: str, timing: di
     written = plistlib.loads(target.read_bytes())
     assert {key: value for key, value in written.items() if key.startswith("Start")} == timing
     assert written["ProgramArguments"] == ["echo", "hi"]
-    run.assert_awaited_once_with(["launchctl", "load", str(target)])
+    assert [call.args[0] for call in run.await_args_list] == [
+        ["launchctl", "list", "com.pilot.controlled-task"],  # the name is free
+        ["launchctl", "load", str(target)],
+    ]
 
 
 @pytest.mark.parametrize(
