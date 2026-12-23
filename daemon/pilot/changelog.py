@@ -33,9 +33,11 @@ CHANGELOG = {
                 "description": (
                     "Each step on the card says in one sentence what it will do and whether it can be undone, under "
                     "what you asked. The three reviewers answer in one strip: Clear, Flagged, Stopped or Did not run. "
-                    "A spoken request may ask for what a typed one may; only a click in the window approves it."
+                    "A spoken request may ask for what a typed one may. A card it raises is approved by a click or "
+                    "a typed confirmation in the window, or, if you have turned camera gestures on, by a thumbs-up "
+                    "or a palm pushed forward once the card has been on screen for a second."
                 ),
-                "jarvis_announce": "Each approval card now says what every step will do. Only a click approves it.",
+                "jarvis_announce": "Each approval card now says what every step will do, before you approve it.",
             },
             {
                 "name": "Live Companion",

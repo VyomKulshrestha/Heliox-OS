@@ -1195,8 +1195,10 @@ scope override), and they arm the human takeover watcher like background jobs.
 What a person may ask for by typing they may ask for by speaking at the
 computer; only the approval differs. A step of a spoken request (or of a job
 started by voice) that the `voice` profile does not allow outright and the
-typed ceiling does is not refused: it raises an approval card that always asks,
-and only a click or a typed confirmation in the window approves it. The `voice`
+typed ceiling does is not refused: it raises an approval card that always asks.
+It is approved by a click or a typed confirmation in the window, or, if you have
+turned camera gestures on, by a thumbs-up or a palm pushed forward once the card
+has been on screen for a second. The `voice`
 profile stays "what a spoken request may do without a card". The gateway's one
 rule (`AgentGateway.step_reason`) applies this to the preview before a card and
 to the run-time check alike. Still refused for a spoken request, with the
