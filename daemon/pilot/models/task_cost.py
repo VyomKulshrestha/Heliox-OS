@@ -57,6 +57,13 @@ class RequestCost:
     pauses: list[dict[str, Any]] = field(default_factory=list)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
 
+    def go_on_from(self, asked: RequestCost) -> None:
+        """This request carries out the answer to a question ``asked`` ended with: what planning cost there is part of
+        the same task, on its cards, against its cap and in its receipt."""
+        self.usd, self.calls, self.estimated = asked.usd, asked.calls, asked.estimated
+        self.input_tokens, self.output_tokens = asked.input_tokens, asked.output_tokens
+        self.unpriced = set(asked.unpriced)
+
     @property
     def at_cap(self) -> bool:
         return self.cap_usd > 0 and self.usd >= self.cap_usd

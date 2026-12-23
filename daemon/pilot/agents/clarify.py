@@ -770,6 +770,7 @@ class Choice:
     request: Any  # pilot.task_request.TaskRequest: the person's words, with the pick as what they then said
     attachments: str = ""
     context: Any = None  # the conversation before the request (pilot.conversation.planner_context)
+    cost: Any = None  # what the request that asked has spent (pilot.models.task_cost.RequestCost)
 
     def planner_input(self) -> str:
         """For planning again: the person's words, and the picked things by their full paths."""
@@ -790,6 +791,7 @@ class Question:
     source: str = "text"
     attachments: str = ""
     context: Any = None
+    cost: Any = None  # RequestCost: the request that carries out the answer goes on from it
     asked_at: float = field(default=0.0)
 
     def shown(self, seconds_left: int) -> dict[str, Any]:
@@ -815,6 +817,7 @@ class Question:
             request=self.request.with_corrections(said),
             attachments=self.attachments,
             context=self.context,
+            cost=self.cost,
         )
 
     def unanswered(self) -> str:

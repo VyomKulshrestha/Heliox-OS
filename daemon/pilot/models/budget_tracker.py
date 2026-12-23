@@ -650,9 +650,16 @@ class BudgetTracker:
                 if request is not None:
                     await db.execute(
                         """INSERT INTO task_costs (task_id, month, models, total_usd, measured) VALUES (?, ?, ?, ?, ?)
-                           ON CONFLICT(task_id) DO UPDATE SET total_usd = total_usd + excluded.total_usd,
+                           ON CONFLICT(task_id) DO UPDATE SET total_usd = total_usd + ?,
                                measured = MIN(measured, excluded.measured)""",
-                        (request.task_id, month, request.models, cost, int(measured)),
+                        (
+                            request.task_id,
+                            month,
+                            request.models,
+                            request.usd + cost,  # the first row also holds what an answered request went on from
+                            int(measured),
+                            cost,
+                        ),
                     )
                 await db.commit()
 

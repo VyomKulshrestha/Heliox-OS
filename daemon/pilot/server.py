@@ -4374,7 +4374,7 @@ class PilotServer:
                     task_id=context.task_id,
                     user_id=context.user_id,
                 ),
-                self._cost_scope(context.task_id),
+                self._cost_scope(context.task_id, asked=getattr(params.get("_question_choice"), "cost", None)),
             ):
                 try:
                     if self._memory is not None:
@@ -5302,6 +5302,7 @@ class PilotServer:
                         source=interaction_source,
                         attachments=review_attachments,
                         context=conversation_context,
+                        cost=current_request.get(),
                     )
                     # The request ends here with the question as its reply; nothing runs or is held while it waits.
                     await self._open_question.ask(question)
@@ -11502,6 +11503,10 @@ class PilotServer:
             return await self._answer_active_task_question(text)
         if requested_mode not in {"", "correct", "stop"}:
             return {"status": "error", "message": "Unsupported in-task mode."}
+        question = self._open_question.current
+        if requested_mode != "stop" and question and isinstance(self._question_answer(question, text), list):
+            # "The April one" answers the question that waits, not this task or the limit it may be paused at.
+            return {"status": "answered", "message": QUESTION_BUSY}
         plan_id = self._interactive_pending_confirmation()
         if requested_mode != "stop" and plan_id:
             # Typed or spoken text never answers an approval. "Yes" is not a correction either: it would deny
@@ -16903,9 +16908,12 @@ class PilotServer:
 
     # ── What one task costs, and its cap (pilot.models.task_cost) ──
 
-    def _cost_scope(self, task_id: str, *, background: bool = False) -> Any:
-        """The running total every model call of this request is added to, with the default cap from Settings."""
+    def _cost_scope(self, task_id: str, *, background: bool = False, asked: RequestCost | None = None) -> Any:
+        """The running total every model call of this request is added to, with the default cap from Settings. A
+        request that carries out the answer to a question goes on from what the request that ``asked`` it spent."""
         request = RequestCost(task_id, background=background)
+        if asked is not None:
+            request.go_on_from(asked)
         if can_cap(self.config):
             request.cap_usd = float(self.config.model.default_task_cap_usd or 0.0)
         try:

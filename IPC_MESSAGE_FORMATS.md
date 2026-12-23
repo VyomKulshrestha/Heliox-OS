@@ -195,6 +195,10 @@ The same guard applies while a step of the running task waits on a narrator
 `execution_interrupt`: an approval phrase leaves the interrupt pending, a denial
 phrase denies it, and the reply's `plan_id` is the interrupt's `interrupt_...` id.
 
+While a `question_asked` question waits, text that names one of its choices is not a correction of the running task: the
+reply is `{ "status": "answered", "message": "I'm still on another task. Tell me which one when it's done." }`, and the
+task, its approval and the question all stay as they were.
+
 Neither branch writes a `USER_CORRECTION`, sets a live correction or replans. Any
 other text keeps the correction behaviour above, which denies the pending
 approval with `resolution_path: "interject_correction"`.
@@ -3727,6 +3731,8 @@ the plan may add (`pilot.models.task_cost`):
   the same point (the plan here, the approval in `confirm_required`) to their end, with the same planner and talk
   models and the same number of steps that call a model. They are absent with fewer than 5 such tasks, for a dry run
   and for a second plan of the same task. Tasks that were stopped, or had a call that was not measured, do not count.
+- A request that carries out the answer to a `question_asked` question goes on from what the request that asked had
+  spent, so `spent_usd` includes the planning before the question.
 - `kind` is `priced`, `unpriced` (no known price: `line` gives the tokens), `local` or `subscription`.
 - `can_cap` says whether a limit can be set; `cap_usd` is the one in force, at first `model.default_task_cap_usd`.
 
