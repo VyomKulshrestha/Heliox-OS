@@ -140,6 +140,21 @@ def test_a_folder_in_the_way_or_a_folder_copied_waits(tmp_path):
     assert _timing(folder_copy, home=tmp_path) is ReviewTiming.BEFORE
 
 
+@pytest.mark.parametrize("kind", [ActionType.FILE_COPY, ActionType.FILE_MOVE])
+def test_a_file_that_is_not_there_needs_no_review(tmp_path, kind):
+    gone, there = tmp_path / "gone.txt", tmp_path / "there.txt"
+    there.write_text("x")
+    step = _file_action(kind, gone, tmp_path / "x.txt")
+    assert _timing(step, home=tmp_path) is ReviewTiming.NOT_NEEDED
+    # Everything that could matter if the file appeared just then still waits, and a second step is reviewed.
+    assert _timing(step, home=tmp_path / "other") is ReviewTiming.BEFORE
+    assert _timing(step, home=tmp_path, undo=SimpleNamespace(enabled=False, max_task_mb=1)) is ReviewTiming.BEFORE
+    assert _timing(step, _delete(), home=tmp_path) is ReviewTiming.BEFORE
+    assert _timing(step, _file_action(ActionType.FILE_READ, there), home=tmp_path) is ReviewTiming.BESIDE
+    assert _timing(_file_action(kind, there, tmp_path / "x.txt"), home=tmp_path) is ReviewTiming.BESIDE
+    assert review_timing(_plan(step), card_anyway=True, undo=UNDO, home=tmp_path) is ReviewTiming.WITH_CARD
+
+
 def test_a_move_across_drives_waits(tmp_path):
     source = tmp_path / "a.txt"
     source.write_text("a")
@@ -407,6 +422,21 @@ async def test_a_note_runs_and_replies_before_its_review_answers_and_a_concern_c
     assert len(remark) == 1
     # Not "WARN", "REVISE" or "STOP": the window shows it as a remark and nothing speaks a stop for a finished task.
     assert remark[0]["decision"] == "REMARK" and remark[0]["original_decision"] == "WARN"
+
+
+@pytest.mark.asyncio
+async def test_a_copy_of_a_file_that_is_not_there_asks_no_model():
+    model, executor = _NeverAnswers(), _Executor()
+    folder = Path(NOTE).parent
+    step = _file_action(ActionType.FILE_COPY, folder / "gone_timing.txt", folder / "x_timing.txt")
+    server = _server(_plan(step), ExecutionCompanion(model), executor)
+    ws = _FakeWs()
+
+    await asyncio.wait_for(server._handle_execute({"input": "copy gone_timing.txt to x_timing.txt"}, ws), 10)
+    await asyncio.gather(*list(server._companion_follow_up_tasks), return_exceptions=True)
+
+    assert executor.ran == 1 and model.calls == 0
+    assert _sent(ws, "companion_plan_review") == [] and _sent(ws, "confirm_required") == []
 
 
 # ── a risky plan without a card: waits, short limit, a card when unanswered ──

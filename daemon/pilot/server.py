@@ -6035,7 +6035,8 @@ class PilotServer:
             await ws.send(_notification("status", {"phase": "executing"}))
             from pilot.agents.review_timing import require_kept_copies
 
-            require_kept_copies(plan.actions if beside_review_started else ())
+            unreviewed = model_review_due and timing is ReviewTiming.NOT_NEEDED
+            require_kept_copies(plan.actions if beside_review_started or unreviewed else ())
             if beside_review_started:
                 self._start_review_beside(
                     ws, cancel_event, plan_id, reviewer_request, plan, review_screen_context, auto_revision_count

@@ -15,6 +15,11 @@ that took about 3 s of a 7 s note, every turn. Its answer only matters for what 
   answer is no evidence the plan is right, so the plan then asks the person first (``UNANSWERED_REASON``): a failed
   review is never read as approval of something that could hurt.
 
+- ``not_needed``: the plan is one copy or move of a file that is not there. The step fails before it changes anything,
+  and the reply ("I couldn't find ...") is built in code from that failure, so no answer of the review could change
+  either: no model is asked. The same limits hold as for ``beside`` (the person's own folders, a kept copy of a file
+  in the way, one drive), so a file that appears just then is copied or moved the way undo can put back.
+
 What the journal keeps, and so what counts as "can be put back" here (``_capture_file``, ``_keep_copy``):
 
 - a write: the file's earlier content when it exists (a copy), or nothing when the file is new (undo deletes it);
@@ -55,6 +60,7 @@ class ReviewTiming(StrEnum):
     BESIDE = "beside"
     WITH_CARD = "with_card"
     BEFORE = "before"
+    NOT_NEEDED = "not_needed"
 
 
 def _is_read(action: Any) -> bool:
@@ -140,8 +146,8 @@ class _Probe:
         if action.action_type == ActionType.FILE_WRITE:
             return self.own(path) and not path.is_dir() and self.keep(path)
         destination_raw = str(getattr(params, "destination", "") or "")
-        if not destination_raw or not path.is_file():
-            return False  # a folder copied or moved, or a source not there: not this class
+        if not destination_raw or (path.exists() and not path.is_file()):
+            return False  # a folder copied or moved: not this class
         destination = Path(os.path.abspath(destination_raw))
         final = destination / path.name if destination.is_dir() else destination
         if not (self.own(path) and self.own(final)):
@@ -176,6 +182,14 @@ def step_cannot_hurt(action: Any, probe: _Probe) -> bool:
         return False
 
 
+def _finds_nothing(actions: Any) -> bool:
+    """One copy or move whose source is not there, a broken link included: it fails before it changes anything."""
+    if len(actions) != 1 or actions[0].action_type not in (ActionType.FILE_COPY, ActionType.FILE_MOVE):
+        return False
+    source = str(getattr(actions[0].parameters, "path", "") or actions[0].target or "")
+    return bool(source) and not os.path.exists(source)
+
+
 def review_timing(
     plan: Any,
     *,
@@ -190,7 +204,7 @@ def review_timing(
         return ReviewTiming.WITH_CARD
     probe = _Probe(undo, home=home, device_of=device_of, private=private)
     if all(step_cannot_hurt(action, probe) for action in plan.actions):
-        return ReviewTiming.BESIDE
+        return ReviewTiming.NOT_NEEDED if _finds_nothing(plan.actions) else ReviewTiming.BESIDE
     return ReviewTiming.BEFORE
 
 
