@@ -107,9 +107,7 @@ async def test_stage_and_commit_by_relative_name_work_the_first_time(repo):
         assert done["success"], done
         said = step_said(ActionResult(action=action, success=True, output=json.dumps(done))).spoken
         assert said == (
-            "Staged README.md in repo."
-            if kind == "git_stage"
-            else 'Committed 1 file to repo on main: "Update readme".'
+            "Staged README.md in repo." if kind == "git_stage" else 'Committed 1 file to repo on main: "Update readme".'
         )
 
 
@@ -124,3 +122,170 @@ def test_the_whole_repository_is_still_called_every_change(repo):
         parameters=GitParams(repo_path=str(repo), files=[str(repo / "README.md")]),
     )
     assert effect_said(one).shown == "Stage README.md in repo."
+
+
+# ── shell and code steps that are one of Heliox's own actions ───────────────────────────────────────────────────
+
+
+def _mkdir(folder: Path | str, **parameters) -> dict:
+    return {
+        "action_type": "shell_command",
+        "target": str(folder),
+        "parameters": {"command": "mkdir", "args": [str(folder)], **parameters},
+    }
+
+
+def _file(kind: str, path: Path | str, destination: Path | str = "", **more) -> dict:
+    parameters = {"path": str(path), **({"destination": str(destination)} if destination else {}), **more}
+    return {"action_type": kind, "target": str(path), "parameters": parameters}
+
+
+def _kinds(plan: ActionPlan) -> list[str]:
+    assert plan.error is None, plan.error
+    return [action.action_type.value for action in plan.actions]
+
+
+def _asks(plan: ActionPlan) -> bool:
+    return any(action.requires_confirmation or action.asks_every_time for action in plan.actions)
+
+
+def test_make_a_folder_and_move_a_file_into_it_needs_no_card(tmp_path):
+    archive, note = tmp_path / "archive", tmp_path / "notes" / "note.txt"
+    plan = planned([_mkdir(archive), _file("file_move", note, archive / "note.txt")], f"Make {archive} and move {note}")
+    assert _kinds(plan) == ["file_move"] and not _asks(plan)
+    assert plan.actions[0].parameters.destination == str(archive / "note.txt")
+
+
+@pytest.mark.asyncio
+async def test_a_move_to_the_folder_itself_still_goes_into_it(tmp_path):
+    from pilot.system.filesystem import file_move
+
+    note, archive = tmp_path / "note.txt", tmp_path / "archive"
+    note.write_text("x", encoding="utf-8")
+    plan = planned([_mkdir(archive), _file("file_move", note, archive)], "Make the folder and move the note in")
+    assert _kinds(plan) == ["file_move"]
+    await file_move(plan.actions[0].parameters.path, plan.actions[0].parameters.destination)
+    assert (archive / "note.txt").read_text(encoding="utf-8") == "x"
+
+
+def test_two_folders_each_with_a_file_step_and_a_nested_one(tmp_path):
+    a, b = tmp_path / "a", tmp_path / "b"
+    steps = [
+        _mkdir(a), _mkdir(a / "deep"), _mkdir(b),
+        _file("file_write", a / "deep" / "x.txt", content="x"),
+        _file("file_copy", a / "deep" / "x.txt", b / "x.txt"),
+    ]  # fmt: skip
+    assert _kinds(planned(steps, "make them")) == ["file_write", "file_copy"]
+
+
+@pytest.mark.parametrize("script", ['mkdir "{0}"', "mkdir -p {0}", "md '{0}'"])
+def test_a_one_line_script_that_makes_the_folder_goes_too(tmp_path, script):
+    folder = tmp_path / "archive"
+    step = {"action_type": "shell_script", "target": "x", "parameters": {"script": script.format(folder)}}
+    assert _kinds(planned([step, _file("file_write", folder / "x.txt", content="x")], "do it")) == ["file_write"]
+
+
+def test_every_other_folder_step_keeps_its_card(tmp_path):
+    folder = tmp_path / "archive"
+    write = _file("file_write", folder / "x.txt", content="x")
+    elsewhere = _file("file_write", tmp_path / "x.txt", content="x")
+    shell = {"action_type": "shell_command", "target": "x", "parameters": {"command": "dir", "args": [str(folder)]}}
+    script = {"action_type": "shell_script", "target": "x", "parameters": {"script": f"mkdir {folder} && del *"}}
+    for steps, request in (
+        ([_mkdir(folder)], "make an empty folder"),
+        ([_mkdir(folder), elsewhere], "make a folder and write a file"),
+        ([_mkdir(folder), shell, write], "do it"),
+        ([_mkdir(folder, elevated=True), write], "do it"),
+        ([_mkdir(str(folder) + "%X%"), write], "do it"),
+        ([_mkdir(folder), _file("file_copy", tmp_path / "src", folder, recursive=True)], "do it"),
+        ([script, write], "do it"),
+        ([_mkdir(folder), write], "run the command mkdir for the folder, then write the file"),
+    ):
+        plan = planned(steps, request)
+        assert _kinds(plan) == [step["action_type"] for step in steps]
+        assert _asks(plan)
+
+
+@pytest.mark.parametrize(("command", "kind"), [("move", "file_move"), ("mv", "file_move"), ("copy", "file_copy")])
+def test_a_plain_move_or_copy_is_the_file_action(tmp_path, command, kind):
+    a, b = str(tmp_path / "a.txt"), str(tmp_path / "b.txt")
+    step = {"action_type": "shell_command", "target": a, "parameters": {"command": command, "args": [a, b]}}
+    plan = planned([step], "move it")
+    assert _kinds(plan) == [kind] and not _asks(plan)
+    assert (plan.actions[0].parameters.path, plan.actions[0].parameters.destination) == (a, b)
+
+
+def test_a_move_with_a_switch_or_a_pattern_stays_a_command(tmp_path):
+    a, b = str(tmp_path / "a.txt"), str(tmp_path / "b.txt")
+    for args in (["/y", a, b], [str(tmp_path / "*.txt"), b], ["/y", a], ["a.txt", b], [a, b, "&", "del", a]):
+        step = {"action_type": "shell_command", "target": a, "parameters": {"command": "move", "args": args}}
+        plan = planned([step], "move it")
+        assert _kinds(plan) == ["shell_command"] and _asks(plan)
+
+
+FETCH = {"action_type": "api_request", "target": "https://example.com", "parameters": {"url": "https://example.com"}}
+TITLES = (
+    "import re\nm = re.search(r'<title[^>]*>(.*?)</title>', PREV_OUTPUT, re.I | re.S)\n"
+    "print(m.group(1).strip() if m else 'No title found')",
+    "import re\nm = re.search(r'<title[^>]*>(.*?)</title>', PREV_OUTPUT, re.I | re.S)\n"
+    "print('Page title: ' + m.group(1).strip() if m else 'No <title> tag found in the response')",
+    "from bs4 import BeautifulSoup\nsoup = BeautifulSoup(PREV_OUTPUT, 'html.parser')\nprint(soup.title.string)",
+    "import json, re\nbody = json.loads(PREV_OUTPUT)['body']\nprint(re.findall('<title>(.*?)</title>', body)[0])",
+)
+TEXTS = (
+    "import re\nprint(re.sub(r'<[^>]+>', ' ', PREV_OUTPUT))",
+    "from bs4 import BeautifulSoup\nprint(BeautifulSoup(PREV_OUTPUT, 'html.parser').get_text())",
+)
+
+
+def _code(code: str) -> dict:
+    parameters = {"code": code, "language": "python"}
+    return {"action_type": "code_execute", "target": "", "parameters": parameters, "use_previous_output": True}
+
+
+@pytest.mark.parametrize("code", TITLES)
+def test_code_that_only_reads_the_title_goes_and_the_fetch_answers(code):
+    plan = planned(
+        [FETCH, _code(code)], "Fetch https://example.com with an HTTP GET request and tell me the page title"
+    )
+    assert _kinds(plan) == ["api_request"] and not _asks(plan)
+    assert plan.explanation == "Fetch the page at example.com and give its title."
+    body = {"status": 200, "url": "https://example.com", "body": "<head><title>Example Domain</title></head><p>Hi</p>"}
+    said = step_said(ActionResult(action=plan.actions[0], success=True, output=json.dumps(body)))
+    assert said.spoken == "Example.com answered 200. The page title is Example Domain."
+
+
+@pytest.mark.parametrize("code", TEXTS)
+def test_code_that_only_reads_the_text_is_a_scrape(code):
+    plan = planned([FETCH, _code(code)], "read https://example.com to me")
+    assert _kinds(plan) == ["api_scrape"] and not _asks(plan)
+    assert plan.actions[0].parameters.url == "https://example.com" and not plan.actions[0].parameters.selector
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        TITLES[0] + "\nopen('x.txt', 'w').write(PREV_OUTPUT)",
+        TITLES[0] + "\nprint(PREV_OUTPUT[:200])",
+        TITLES[0].replace("'No title found'", "PREV_OUTPUT"),
+        "import os\n" + TITLES[0],
+        "import re\nprint(re.findall('<h1>(.*?)</h1>', PREV_OUTPUT))",
+        "import re\nprint(re.search('<title>(.*?)</title>', PREV_OUTPUT).group(1), re.sub('<[^>]+>', '', PREV_OUTPUT))",
+        "print(PREV_OUTPUT.count('title'))",
+        "print(PREV_OUTPUT)",
+        "__import__('os').system('x')\n" + TITLES[0],
+        "print(",
+        "",
+    ],
+)
+def test_code_that_does_anything_else_keeps_its_card(code):
+    plan = planned([FETCH, _code(code)], "tell me about the page")
+    assert _kinds(plan) == ["api_request", "code_execute"] and _asks(plan)
+
+
+def test_a_request_for_code_a_later_step_or_a_post_keeps_the_code_step(tmp_path):
+    save = {**_file("file_write", tmp_path / "t.txt", content="{PREV_OUTPUT}"), "use_previous_output": True}
+    post = {**FETCH, "parameters": {"url": "https://example.com", "method": "POST"}}
+    assert "code_execute" in _kinds(planned([FETCH, _code(TITLES[0])], "use Python code to get the page title"))
+    assert "code_execute" in _kinds(planned([FETCH, _code(TITLES[0]), save], "save the page title"))
+    assert "code_execute" in _kinds(planned([post, _code(TITLES[0])], "post it and tell me the title"))

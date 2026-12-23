@@ -72,7 +72,7 @@ from pilot.actions import (
 from pilot.agents import request_match
 from pilot.agents.read_catalog import reads_for_prompt
 from pilot.agents.request_folders import is_strictly_inside
-from pilot.agents.typed_steps import repository_files
+from pilot.agents.typed_steps import as_typed, repository_files
 from pilot.memory import session_recall
 from pilot.memory.session_recall import EARLIER_TURNS_LOOKED_AT, earlier_turns
 from pilot.memory.sliding_window import fit_messages_to_token_budget
@@ -1984,6 +1984,9 @@ class Planner:
 
         # Post-process: fix common LLM structural errors
         actions = self._postprocess_actions(actions)
+        # A shell or code step that is exactly one of Heliox's own actions is that action, which needs no approval.
+        actions, now_does = as_typed(actions, _PERSON_WORDS.get() or user_input)
+        explanation = now_does or explanation
         actions = _limit_expects(actions)
 
         missing_destination = next(
