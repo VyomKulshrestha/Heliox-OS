@@ -370,12 +370,18 @@ def _git_branch(step: Step) -> Said:
     return _said(f"Switched {_repo(step)} to the {'new ' if new else ''}branch {branch}.")
 
 
+def _every_change(name: str, repo: str) -> bool:
+    """Whether a git step's file stands for every change: ".", "*", or the repository's own folder."""
+    return name in {".", "*"} or bool(repo) and undoubled(name).rstrip("\\/") == undoubled(repo).rstrip("\\/")
+
+
 def _git_stage(step: Step) -> Said:
     files = step.field("staged_files") or getattr(step.p, "files", None) or []
     files = [str(name) for name in files if str(name).strip()]
-    if len(files) == 1 and files[0] not in {".", "*"}:
+    everything = any(_every_change(name, step.param("repo_path")) for name in files)
+    if len(files) == 1 and not everything:
         return _said(f"Staged {name_of(files[0])} in {_repo(step)}.")
-    if files and all(name not in {".", "*"} for name in files):
+    if files and not everything:
         return _said(f"Staged {plural(len(files), 'file')} in {_repo(step)}.")
     return _said(f"Staged every change in {_repo(step)}.")
 
@@ -2201,9 +2207,10 @@ def _effect_git_commit(card: Card) -> str:
 def _effect_git_stage(card: Card) -> str:
     repo = name_of(card.param("repo_path") or card.target) or "the repository"
     files = [str(name) for name in getattr(card.p, "files", None) or [] if str(name).strip()]
-    if len(files) == 1 and files[0] not in {".", "*"}:
+    everything = any(_every_change(name, card.param("repo_path")) for name in files)
+    if len(files) == 1 and not everything:
         return f"Stage {name_of(files[0])} in {repo}."
-    if files and all(name not in {".", "*"} for name in files):
+    if files and not everything:
         return f"Stage {plural(len(files), 'file')} in {repo}."
     return f"Stage every change in {repo}."
 

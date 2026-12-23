@@ -72,6 +72,7 @@ from pilot.actions import (
 from pilot.agents import request_match
 from pilot.agents.read_catalog import reads_for_prompt
 from pilot.agents.request_folders import is_strictly_inside
+from pilot.agents.typed_steps import repository_files
 from pilot.memory import session_recall
 from pilot.memory.session_recall import EARLIER_TURNS_LOOKED_AT, earlier_turns
 from pilot.memory.sliding_window import fit_messages_to_token_budget
@@ -2488,6 +2489,8 @@ class Planner:
                 p["directory"] = target
         elif action_type in _FOLDER_PATH_TYPES:
             _one_of(p, "path", ("directory", "folder", "dir"))
+        if action_type in (ActionType.GIT_STAGE, ActionType.GIT_COMMIT) and isinstance(p.get("files"), list):
+            p["files"] = repository_files(str(p.get("repo_path") or ""), p["files"])
         if action_type in (ActionType.FILE_COPY, ActionType.FILE_MOVE):
             _one_of(p, "path", ("source", "src", "from"))
             _one_of(p, "destination", ("dest", "target_path", "to"))
