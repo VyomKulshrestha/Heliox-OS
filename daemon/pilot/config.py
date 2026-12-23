@@ -1111,15 +1111,25 @@ class PilotConfig:
         """Adopt edits made to the config files while Heliox runs; True when something was reloaded.
 
         Only configs that were loaded from or saved to disk take part, so test configs
-        built in memory never pick up the person's real files.
+        built in memory never pick up the person's real files. Files broken while
+        Heliox runs keep the settings in use and block saving; repaired, they are
+        adopted and saving works again.
         """
         known = getattr(self, "_disk_signature", None)
-        if known is None or known == _disk_signature():
+        if known is None:
+            return False
+        if known == _disk_signature():
+            if getattr(self, "_broken_since_read", False):  # the files are again as they were when they were last read
+                self._broken_since_read = False
+                self._load_errors = []
             return False
         fresh = type(self).load()
         if fresh.load_errors:
             self._load_errors = fresh.load_errors
+            self._broken_since_read = True
             return False
+        self._broken_since_read = False
+        self._load_errors = []
         for item in fields(self):
             setattr(self, item.name, getattr(fresh, item.name))
         for (section, key), value in getattr(self, "_runtime_override_values", {}).items():
@@ -1137,7 +1147,7 @@ class PilotConfig:
             raise ConfigWriteBlocked(
                 "Heliox could not read your config file, so it will not overwrite it: "
                 + " ".join(self.load_errors)
-                + " Fix the file and restart Heliox, or use Reset to defaults."
+                + " Fix the file, or use Reset to defaults."
             )
         from pilot.real_folders import refuse_real_folders
 
