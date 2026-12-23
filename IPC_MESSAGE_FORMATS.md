@@ -3719,13 +3719,13 @@ the plan may add (`pilot.models.task_cost`):
 
 ```json
 {
-  "task_id": "4f0c2a9e", "kind": "priced", "line": "Spent so far: $0.0350. ...", "details": ["..."],
+  "task_id": "4f0c2a9e", "kind": "priced", "line": "Spent so far: $0.035. No estimate yet.", "details": ["..."],
   "spent_usd": 0.035, "input_tokens": 2000, "output_tokens": 1000,
   "low_usd": 0.024, "high_usd": 0.056, "earlier_tasks": 12, "can_cap": true, "cap_usd": null
 }
 ```
 
-- `line` is the sentence to show and `details` what it rests on. `spent_usd` is measured: every model call made for
+- `line` is what the card shows, at most two sentences, and `details` what it rests on. `spent_usd` is measured: every model call made for
   the request, at its own model's price.
 - `low_usd` and `high_usd` are the 10th and 90th percentile of what earlier finished tasks on this computer spent from
   the same point (the plan here, the approval in `confirm_required`) to their end, with the same planner and talk
@@ -4161,7 +4161,7 @@ offers **Review undo**, which calls `undo_preview`. The `execute` reply of the w
 that ran the task carries the same `undo` and `receipt_id`, so the UI can show Undo and
 **Verify receipt** on that task's own message.
 
-`cost` (`{ "line": "Model cost: $0.1050", "spent_usd": 0.105 }`, here and in the `execute` reply) is what the task's
+`cost` (`{ "line": "Model cost: $0.105", "spent_usd": 0.105 }`, here and in the `execute` reply) is what the task's
 model calls had cost when it ended, measured. It is absent for a local model, a subscription and a reply without a plan.
 
 Questions about the person's own history are answered in code, never by the planner or

@@ -72,7 +72,6 @@ from pilot.models.task_cost import (
     cost_view,
     current_request,
     finished_line,
-    limit_text,
     model_steps,
     models_key,
     pause_sentence,
@@ -17056,7 +17055,7 @@ class PilotServer:
                     "actions": [
                         {
                             "action_type": "cost_limit",
-                            "target": f"Go on, with a new limit of {limit_text(offered)}",
+                            "target": f"Go on, with a new limit of {usd_text(offered)}",
                             "description": f"Spent so far: {usd_text(request.usd)}.",
                             "index": 0,
                             "requires_root": False,

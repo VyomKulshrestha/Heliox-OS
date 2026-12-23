@@ -1,14 +1,17 @@
 import { fireEvent, render, screen } from "@testing-library/svelte";
 import { describe, expect, it, vi } from "vitest";
 import "../../i18n";
-import { capText, parseCap, planCostFrom, type PlanCost } from "../utils/costCap";
+import { capText, parseCap, planCostFrom, usdText, type PlanCost } from "../utils/costCap";
 import ConfirmDialog from "./ConfirmDialog.svelte";
 import CostLine from "./CostLine.svelte";
 
 const priced: PlanCost = {
   task_id: "t1",
-  line: "Spent so far: $0.0350. Running it: earlier tasks like this cost between $0.0240 and $0.0560.",
-  details: ["The range rests on 5 earlier tasks on this computer."],
+  line: "Spent so far: $0.035. Earlier tasks like this cost $0.024 to $0.056 to run.",
+  details: [
+    "No step of this plan calls a model, but Heliox's own checks may.",
+    "The range rests on 5 earlier tasks on this computer.",
+  ],
   can_cap: true,
   cap_usd: 0.5,
 };
@@ -32,6 +35,24 @@ describe("the amount someone types", () => {
     expect(parseCap("0")).toEqual({ ok: true, usd: null });
     for (const text of ["-1", "ten", "1e9", "1.2.3"]) expect(parseCap(text)).toEqual({ ok: false });
     expect([capText(0.5), capText(0.125), capText(null)]).toEqual(["0.50", "0.125", ""]);
+  });
+
+  it("writes an amount as the daemon does", () => {
+    const amounts = [0, 0.00004, 0.0001, 0.0012, 0.005, 0.00999, 0.035, 0.0567, 0.105, 0.5, 1.25, 1000];
+    expect(amounts.map(usdText)).toEqual([
+      "$0.00",
+      "less than $0.0001",
+      "$0.0001",
+      "$0.0012",
+      "$0.005",
+      "$0.01",
+      "$0.035",
+      "$0.057",
+      "$0.105",
+      "$0.50",
+      "$1.25",
+      "$1000.00",
+    ]);
   });
 
   it("ignores a plan without cost fields, as an older daemon sends it", () => {
@@ -62,12 +83,12 @@ describe("CostLine", () => {
   });
 
   it("sets the limit from the keyboard and says what the daemon answered", async () => {
-    const onsetcap = vi.fn().mockResolvedValueOnce("This task has already used $0.0350.").mockResolvedValueOnce("");
+    const onsetcap = vi.fn().mockResolvedValueOnce("This task has already used $0.035.").mockResolvedValueOnce("");
     render(CostLine, { cost: priced, cap: "0.50", editable: true, onsetcap });
     await fireEvent.input(limitBox(), { target: { value: "0.01" } });
     await fireEvent.submit(limitBox().form!); // Enter in the field
     expect(onsetcap).toHaveBeenLastCalledWith(0.01);
-    expect(await screen.findByText("This task has already used $0.0350.")).toBeTruthy();
+    expect(await screen.findByText("This task has already used $0.035.")).toBeTruthy();
     await fireEvent.input(limitBox(), { target: { value: "2" } });
     await fireEvent.submit(limitBox().form!);
     expect(await screen.findByText("Heliox asks again at $2.00.")).toBeTruthy();

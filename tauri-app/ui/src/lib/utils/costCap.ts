@@ -35,6 +35,14 @@ export function parseCap(text: string): CapEntry {
   return Number.isFinite(usd) ? { ok: true, usd: usd === 0 ? null : usd } : { ok: false };
 }
 
+/** An amount in a sentence, written as the daemon writes it (`usd_text` in pilot/models/task_cost.py). */
+export function usdText(usd: number): string {
+  if (usd > 0 && usd < 0.0001) return "less than $0.0001";
+  const [whole, cents = ""] = usd.toFixed(usd >= 0.01 ? 3 : 4).split(".");
+  return `$${whole}.${cents.replace(/0+$/, "").padEnd(2, "0")}`;
+}
+
+/** An amount for the limit's text field, as exact as the limit is. */
 export function capText(usd: number | null | undefined): string {
   if (!usd) return "";
   const text = usd.toFixed(4).replace(/0+$/, "");

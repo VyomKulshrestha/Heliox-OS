@@ -471,9 +471,9 @@ describe("confirmation outcome", () => {
   it("keeps the cost of a plan and its approval, and sends a changed limit with the approval only", async () => {
     daemonMocks.call.mockResolvedValue({ status: "ok", confirmed: true, cap_usd: 0.5 });
     const { session } = await import("./session");
-    const cost = { task_id: "t1", line: "Spent so far: $0.0350.", details: [], can_cap: true, cap_usd: 0.2 };
+    const cost = { task_id: "t1", line: "Spent so far: $0.035.", details: [], can_cap: true, cap_usd: 0.2 };
     notificationHandler!("plan_preview", { plan_id: "p1", actions: [], explanation: "x", cost });
-    expect(get(session).currentPlan?.cost?.line).toBe("Spent so far: $0.0350.");
+    expect(get(session).currentPlan?.cost?.line).toBe("Spent so far: $0.035.");
     notificationHandler!("confirm_required", { plan_id: "p1", actions: [], cost });
     expect(get(session).confirmCost?.cap_usd).toBe(0.2);
     expect(get(session).confirmCostPause).toBeNull();

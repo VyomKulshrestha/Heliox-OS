@@ -2,7 +2,7 @@
   // One line about model charges on the plan and approval cards: what was spent, what earlier tasks like this cost
   // (the basis is one click away) and, where calls are charged in dollars, a limit for this one task.
   import { _ } from "svelte-i18n";
-  import { capText, parseCap, type PlanCost } from "../utils/costCap";
+  import { parseCap, usdText, type PlanCost } from "../utils/costCap";
 
   interface Props {
     cost: PlanCost;
@@ -30,8 +30,7 @@
     const usd = entry.usd;
     const refused = await onsetcap(usd);
     saving = false;
-    note =
-      refused || (usd ? $_("cost.limit_set", { values: { amount: `$${capText(usd)}` } }) : $_("cost.limit_cleared"));
+    note = refused || (usd ? $_("cost.limit_set", { values: { amount: usdText(usd) } }) : $_("cost.limit_cleared"));
   }
 </script>
 

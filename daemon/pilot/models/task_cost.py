@@ -199,17 +199,12 @@ def cost_range(earlier: Sequence[float]) -> tuple[float, float] | None:
 
 
 def usd_text(value: float) -> str:
-    """Dollars as the budget view writes them: four decimals under a dollar, two from there."""
+    """Every amount this feature shows or says: "$0.50", "$0.035", "$1.25". Two or three decimals from a cent up, and
+    a fourth below a cent, so a small charge does not read as nothing (``usdText`` in the window does the same)."""
     if 0 < value < 0.0001:
         return "less than $0.0001"
-    return f"${value:.4f}" if value < 1 else f"${value:.2f}"
-
-
-def limit_text(value: float) -> str:
-    """A limit as the person set it: "$0.50", "$0.025"."""
-    text = f"{value:.4f}".rstrip("0")
-    whole, _, cents = text.partition(".")
-    return f"${whole}.{cents.ljust(2, '0')}"
+    whole, _, cents = f"{value:.{3 if value >= 0.01 else 4}f}".partition(".")
+    return f"${whole}.{cents.rstrip('0').ljust(2, '0')}"
 
 
 def tokens_text(request: RequestCost) -> str:
@@ -220,7 +215,7 @@ def _spent(request: RequestCost) -> str:
     if not request.calls:
         return "No model calls so far."
     if request.estimated:
-        return f"Spent so far: about {usd_text(request.usd)}, part of it estimated."
+        return f"Spent so far: about {usd_text(request.usd)}."
     return f"Spent so far: {usd_text(request.usd)}."
 
 
@@ -268,18 +263,21 @@ def cost_view(
             f"({tokens_text(request)}), at the provider's price for each model."
         )
         if request.estimated:
-            details.append("A call ended before the provider reported its use, so Heliox counted that one itself.")
+            details.append(
+                "Part of it is estimated: a call ended before the provider reported its use, so Heliox counted that "
+                "one itself."
+            )
         if dry_run:
             line += " Running this makes no further model calls."
         elif request.background:
             pass
         else:
             if not request.model_steps:
-                line += " No step of this plan calls a model, but Heliox's own checks may."
+                details.append("No step of this plan calls a model, but Heliox's own checks may.")
             if request.plans > 1:
                 line += " No estimate for a second plan of the same task."
             elif found is None:
-                line += " No estimate yet: Heliox has not run enough tasks like this."
+                line += " No estimate yet."
                 details.append(
                     f"An estimate needs {MIN_RECORDS} earlier tasks like this one; there "
                     f"{'is' if len(earlier) == 1 else 'are'} {len(earlier)} so far."
@@ -289,9 +287,9 @@ def cost_view(
                 view["low_usd"], view["high_usd"] = round(low, 6), round(high, 6)
                 low_text, high_text = usd_text(low), usd_text(high)
                 line += (
-                    f" Running it: earlier tasks like this cost about {high_text}."
+                    f" Earlier tasks like this cost about {high_text} to run."
                     if low_text == high_text
-                    else f" Running it: earlier tasks like this cost between {low_text} and {high_text}."
+                    else f" Earlier tasks like this cost {low_text} to {high_text} to run."
                 )
                 steps = request.model_steps
                 details.append(
@@ -304,7 +302,7 @@ def cost_view(
                     f"{'' if starting else 'reviews, '}steps, repairs, and what Heliox learns from the result."
                 )
     if request.background and request.cap_usd:
-        details.append(f"This job stops when its model calls reach {limit_text(request.cap_usd)}.")
+        details.append(f"This job stops when its model calls reach {usd_text(request.cap_usd)}.")
     view["line"] = line
     view["details"] = details
     return view
@@ -324,10 +322,10 @@ def pause_sentence(request: RequestCost) -> str:
     """Said and shown when the cap is reached; short enough for the spoken limit."""
     if request.unpriced:
         return (
-            f"{PAUSE_OPENING}{limit_text(request.cap_usd)}, counted at the highest known price. "
+            f"{PAUSE_OPENING}{usd_text(request.cap_usd)}, counted at the highest known price. "
             "Set a new limit in the window, or stop."
         )
-    return f"{PAUSE_OPENING}{limit_text(request.cap_usd)} for model calls. Set a new limit in the window, or stop."
+    return f"{PAUSE_OPENING}{usd_text(request.cap_usd)} for model calls. Set a new limit in the window, or stop."
 
 
 def suggested_cap(request: RequestCost) -> float:
@@ -337,9 +335,7 @@ def suggested_cap(request: RequestCost) -> float:
 
 def stopped_sentence(request: RequestCost) -> str:
     what = "The job" if request.background else "I"
-    return (
-        f"{what} stopped at the limit of {limit_text(request.cap_usd)} for model calls. Steps already done stay done."
-    )
+    return f"{what} stopped at the limit of {usd_text(request.cap_usd)} for model calls. Steps already done stay done."
 
 
 _WILL = re.compile(

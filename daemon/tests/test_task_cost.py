@@ -199,13 +199,12 @@ async def test_the_plan_shows_what_the_provider_reported_and_no_estimate_without
     cost = preview["cost"]
     assert cost["spent_usd"] == pytest.approx(CALL_USD)
     assert (cost["input_tokens"], cost["output_tokens"], cost["earlier_tasks"]) == (*CALL, 0)
-    assert cost["line"] == (
-        "Spent so far: $0.0350. No step of this plan calls a model, but Heliox's own checks may. "
-        "No estimate yet: Heliox has not run enough tasks like this."
-    )
+    assert cost["line"] == "Spent so far: $0.035. No estimate yet."
+    assert "No step of this plan calls a model, but Heliox's own checks may." in cost["details"]
+    assert "An estimate needs 5 earlier tasks like this one; there are 0 so far." in cost["details"]
     assert "low_usd" not in cost
     # Planning and both steps: three calls, said beside the receipt.
-    assert response["cost"] == {"line": "Model cost: $0.1050", "spent_usd": pytest.approx(3 * CALL_USD)}
+    assert response["cost"] == {"line": "Model cost: $0.105", "spent_usd": pytest.approx(3 * CALL_USD)}
 
 
 async def test_the_range_is_the_10th_and_90th_percentile_of_enough_like_tasks(make) -> None:
@@ -226,7 +225,7 @@ async def test_the_range_is_the_10th_and_90th_percentile_of_enough_like_tasks(ma
     cost = setup.ws.params("plan_preview")[0]["cost"]
     # From the plan on: each record's spend from the start, and the $0.01 between plan and start.
     assert (cost["low_usd"], cost["high_usd"]) == (pytest.approx(0.024), pytest.approx(0.056))
-    assert cost["line"].endswith("Running it: earlier tasks like this cost between $0.0240 and $0.0560.")
+    assert cost["line"] == "Spent so far: $0.035. Earlier tasks like this cost $0.024 to $0.056 to run."
     assert cost["earlier_tasks"] == 5
     assert "The range rests on 5 earlier tasks on this computer" in " ".join(cost["details"])
 
@@ -284,14 +283,50 @@ def test_the_wording_where_there_is_no_price(config: PilotConfig, line: str, can
     assert "low_usd" not in view
 
 
+@pytest.mark.parametrize(
+    ("usd", "text"),
+    [
+        (0.0, "$0.00"),
+        (0.00004, "less than $0.0001"),
+        (0.0001, "$0.0001"),
+        (0.0012, "$0.0012"),
+        (0.005, "$0.005"),
+        (0.00999, "$0.01"),
+        (0.035, "$0.035"),
+        (0.0567, "$0.057"),
+        (0.105, "$0.105"),
+        (0.5, "$0.50"),
+        (1.25, "$1.25"),
+        (1000.0, "$1000.00"),
+    ],
+)
+def test_an_amount_has_no_needless_digits_and_a_small_one_is_not_nothing(usd: float, text: str) -> None:
+    assert tc.usd_text(usd) == text
+
+
+def test_the_line_on_the_cards_is_at_most_two_short_sentences() -> None:
+    request = tc.RequestCost("t", usd=0.035, calls=1, plans=1)
+    lines = [tc.cost_view(_config(), request, earlier)["line"] for earlier in ([], [0.024] * 6, [0.024, 0.056] * 9)]
+    assert lines == [
+        "Spent so far: $0.035. No estimate yet.",
+        "Spent so far: $0.035. Earlier tasks like this cost about $0.024 to run.",
+        "Spent so far: $0.035. Earlier tasks like this cost $0.024 to $0.056 to run.",
+    ]
+    assert all(len(for_ear(line)) <= SPOKEN_LIMIT for line in lines)  # "what will that cost" says the same line
+    request.estimated = True
+    view = tc.cost_view(_config(), request)
+    assert view["line"] == "Spent so far: about $0.035. No estimate yet."
+    assert any(detail.startswith("Part of it is estimated: ") for detail in view["details"])
+
+
 def test_a_dry_run_and_a_second_plan_say_so() -> None:
     request = tc.RequestCost("t", usd=0.01, calls=1, plans=1)
     assert tc.cost_view(_config(), request, [1.0] * 9, dry_run=True)["line"] == (
-        "Spent so far: $0.0100. Running this makes no further model calls."
+        "Spent so far: $0.01. Running this makes no further model calls."
     )
     request.plans = 2
-    assert tc.cost_view(_config(), request, [1.0] * 9)["line"].endswith(
-        "No estimate for a second plan of the same task."
+    assert tc.cost_view(_config(), request, [1.0] * 9)["line"] == (
+        "Spent so far: $0.01. No estimate for a second plan of the same task."
     )
 
 
@@ -313,7 +348,7 @@ async def test_the_cap_pauses_before_the_next_call_and_a_click_raises_it(make) -
     # A limit already passed is refused and the question stays open.
     answer = {"plan_id": question["plan_id"], "confirmed": True, "approved_indices": [0], "input_channel": "dialog"}
     low = await setup.server._handle_confirm({**answer, "cost_cap_usd": 0.05}, setup.ws)
-    assert low["message"] == "This task has already used $0.0700, so the limit must be higher."
+    assert low["message"] == "This task has already used $0.07, so the limit must be higher."
     assert (await setup.server._handle_confirm({**answer, "cost_cap_usd": 0.5}, setup.ws))["status"] == "ok"
     response = await running
     assert response["status"] == "success"
@@ -533,11 +568,11 @@ async def test_the_cost_is_answered_when_asked(make) -> None:
     server = setup.server
     assert await server._cost_request("what did that cost?") is None  # nothing has run
     await setup.request()
-    assert await server._cost_request("What did that cost?") == "That cost $0.1050 in model calls."
+    assert await server._cost_request("What did that cost?") == "That cost $0.105 in model calls."
     assert await server._cost_request("what will that cost") is None  # no plan is open
     server._last_turn_kind = "answer"  # the talk moved on: "that" may be a flight
     assert await server._cost_request("how much did that cost") is None
-    assert await server._cost_request("what did that task cost") == "That cost $0.1050 in model calls."
+    assert await server._cost_request("what did that task cost") == "That cost $0.105 in model calls."
     server._interactive_request_active = True
     view = setup.ws.params("plan_preview")[0]["cost"]
     assert (await server._handle_interject({"input": "what will that cost?"}, setup.ws))["message"] == view["line"]
