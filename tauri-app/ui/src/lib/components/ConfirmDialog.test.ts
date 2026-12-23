@@ -342,6 +342,8 @@ describe("ConfirmDialog keyboard and selection safety", () => {
       "riskAssessment",
       "gnomon",
       "checks",
+      "cost",
+      "costPause",
       "submitting",
       "error",
     ]);

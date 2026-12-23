@@ -27,6 +27,8 @@ export interface PilotSettings {
     max_tokens_per_action: number;
     max_tokens_per_task: number;
     max_usd_per_task: number;
+    /** Heliox asks when one task's model calls reach this many dollars; 0 or absent (an older daemon): off. */
+    default_task_cap_usd?: number;
     max_consecutive_failures: number;
   };
   security: {
@@ -202,6 +204,7 @@ const defaultSettings: PilotSettings = {
     max_tokens_per_action: 12000,
     max_tokens_per_task: 100000,
     max_usd_per_task: 0.1,
+    default_task_cap_usd: 0,
     max_consecutive_failures: 3,
   },
   security: {

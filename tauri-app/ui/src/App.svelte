@@ -33,6 +33,7 @@
   import { presence } from "./lib/stores/presenceNow";
   import AgentRunCard from "./lib/components/AgentRunCard.svelte";
   import PlanChecks from "./lib/components/PlanChecks.svelte";
+  import PlanCostLine from "./lib/components/PlanCostLine.svelte";
   import VirtualList from "./lib/components/VirtualList.svelte";
   import PluginsTab from "./lib/components/PluginsTab.svelte";
   import GitConflictResolver from "./lib/components/GitConflictResolver.svelte";
@@ -320,10 +321,13 @@
       riskAssessment={$session.confirmRiskAssessment}
       gnomon={$session.confirmGnomon}
       checks={$session.currentPlan?.plan_id === $session.confirmPlanId ? $session.currentPlan?.checks : null}
+      cost={$session.confirmCost}
+      costPause={$session.confirmCostPause}
       submitting={$session.confirmSubmitting}
       error={$session.confirmError}
       onselectionchange={(indices) => session.setConfirmSelection($session.confirmPlanId, indices)}
-      onconfirm={(approvedIndices) => session.confirm(true, approvedIndices, { inputChannel: "dialog" })}
+      onconfirm={(approvedIndices, costCapUsd) =>
+        session.confirm(true, approvedIndices, { inputChannel: "dialog", costCapUsd })}
       ondeny={() => session.confirm(false, undefined, { inputChannel: "dialog" })}
     />
   {/key}
@@ -804,6 +808,9 @@
               {/each}
             </ol>
             <PlanChecks checks={msg.plan.checks} />
+            {#if msg.plan.cost}
+              <PlanCostLine cost={msg.plan.cost} running={Boolean(live) && $session.loading} />
+            {/if}
             {@render copyControl(msg)}
           </section>
         {:else if msg.type === "result"}
@@ -907,6 +914,9 @@
                   >
                     {$_("task_footer.receipt")}
                   </button>
+                {/if}
+                {#if msg.task.cost}
+                  <span class="task-note">{msg.task.cost}</span>
                 {/if}
                 {#if msg.task.receiptCheck}
                   <span class="task-note" role="status">{msg.task.receiptCheck}</span>

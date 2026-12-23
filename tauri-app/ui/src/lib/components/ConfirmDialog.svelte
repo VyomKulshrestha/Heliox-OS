@@ -2,6 +2,8 @@
   import type { PlanAction, PlanChecks as PlanChecksData } from "../stores/session";
   import PlanChecks, { criticRaised, findingsForStep } from "./PlanChecks.svelte";
   import ReviewPoll from "./ReviewPoll.svelte";
+  import CostLine from "./CostLine.svelte";
+  import { capText, parseCap, type PlanCost } from "../utils/costCap";
   import { reviewPoll, summarisePoll } from "../utils/reviewPoll";
   import { Shield, ShieldAlert, ShieldCheck, ShieldX, SlidersHorizontal } from "@lucide/svelte";
   import { describeAction } from "../utils/actionDetails";
@@ -10,7 +12,8 @@
 
   interface Props {
     actions: PlanAction[];
-    onconfirm: (approvedIndices: number[]) => void;
+    /** `costCapUsd` is given only when the person changed this task's limit (null: no limit). */
+    onconfirm: (approvedIndices: number[], costCapUsd?: number | null) => void;
     ondeny: () => void;
     /** Called on mount and on every toggle with the indices that are checked, so a gesture approves only these. */
     onselectionchange?: (approvedIndices: number[]) => void;
@@ -21,6 +24,10 @@
     gnomon?: Record<string, unknown> | null;
     /** What the world model and Gnomon reported for this plan; the dialog covers the plan card that shows it. */
     checks?: PlanChecksData | null;
+    /** What the task has cost and may cost, and its limit. */
+    cost?: PlanCost | null;
+    /** This is the question a task that reached its limit asks, with the limit the daemon offers. */
+    costPause?: { offeredUsd: number } | null;
     submitting?: boolean;
     error?: string;
   }
@@ -35,6 +42,8 @@
     riskAssessment = null,
     gnomon = null,
     checks = null,
+    cost = null,
+    costPause = null,
     submitting = false,
     error = "",
   }: Props = $props();
@@ -57,10 +66,18 @@
   const isPlainLine = (action: PlanAction) =>
     isSettingChange(action) || ["send_off", "delete_data", "replace_data", "record_data"].includes(action.action_type);
   let settingsOnly = $derived(actions.length > 0 && actions.every(isSettingChange));
+  let approveLabel = $derived(
+    costPause ? $_("cost.go_on") : settingsOnly ? $_("confirm.setting_approve") : $_("confirm.approve"),
+  );
   // For one setting the reason is that line's own description; it is said once, under the line.
   let reasonShown = $derived(
     reason && !(settingsOnly && actions.some((action) => action.description?.trim() === reason.trim())) ? reason : "",
   );
+
+  // The limit for this task as typed; it starts at the one in force, or the one the question offers.
+  const startingCap = untrack(() => capText(costPause ? costPause.offeredUsd : cost?.cap_usd));
+  let cap = $state(startingCap);
+  let capEntry = $derived(parseCap(cap));
 
   let approved = $state<boolean[]>([]);
   let anyApproved = $derived(approved.some((v) => v));
@@ -180,7 +197,9 @@
 
   function handleConfirm() {
     if (submitting) return;
-    onconfirm(checkedIndices());
+    if (!capEntry.ok) return;
+    if (costPause || cap !== startingCap) onconfirm(checkedIndices(), capEntry.usd);
+    else onconfirm(checkedIndices());
   }
 
   function handleDeny() {
@@ -253,6 +272,9 @@
       {#if settingsOnly}
         <span class="setting-icon"><SlidersHorizontal size={18} aria-hidden="true" /></span>
         <span id={titleId}>{$_("confirm.setting_title")}</span>
+      {:else if costPause}
+        <span class="setting-icon"><SlidersHorizontal size={18} aria-hidden="true" /></span>
+        <span id={titleId}>{$_("cost.pause_title")}</span>
       {:else}
         <span class="review-icon {shield}" aria-hidden="true">
           {#if shield === "stopped"}
@@ -270,117 +292,133 @@
     </div>
 
     <div class="confirm-scroll" class:more-below={moreBelow} bind:this={scrollEl} onscroll={updateMoreBelow}>
-      <p class="confirm-body">
-        {settingsOnly ? $_("confirm.setting_body") : $_("confirm.body")}
-      </p>
-
-      {#if !settingsOnly}
-        <ReviewPoll cells={poll} />
-      {/if}
-
-      {#if riskAssessment}
-        <div class="world-model-warning" role="alert">
-          <strong>
-            World model interruption ·
-            {Math.round(Number(riskAssessment.world_model_score ?? 0) * 100)}% predicted risk
-          </strong>
-          <span>{reason}</span>
-          <small title={predictionSourceIds.length ? `Sources: ${predictionSourceIds.join(", ")}` : undefined}>
-            Based on: {predictionBasis}
-          </small>
-        </div>
-      {/if}
-
-      {#if reasonShown && !riskAssessment}
-        <p class="confirm-reason">{reasonShown}</p>
-      {/if}
-
-      {#if gnomon && gnomon.escalate}
-        <div class="gnomon-review" role="note">
-          <strong>Gnomon review</strong>
-          {#each Array.isArray(gnomon.reasons) ? gnomon.reasons : [] as line}
-            <span>{line}</span>
-          {/each}
-          <small>Advisory: Gnomon can ask for approval but never grants it.</small>
-        </div>
-      {/if}
-
-      <!-- Lines the blocks above already show are left out; for a direct request Gnomon's reasons are in the reason. -->
-      <PlanChecks
-        {checks}
-        hideWorldModel={Boolean(riskAssessment)}
-        hideGnomon={Boolean(gnomon?.escalate || checks?.gnomon?.escalate)}
-        stepsShownElsewhere={stepsWithFindings}
-        compact
-        hideNotRun
-      />
-
-      {#if request.trim()}
-        <p class="confirm-request">{$_("confirm.you_asked", { values: { request: request.trim() } })}</p>
-      {/if}
-
-      <ul class="confirm-list">
-        {#each actions as action, i}
-          <li>
-            <div class="confirm-row">
-              <label class="confirm-checkbox">
-                <input
-                  type="checkbox"
-                  checked={approved[i]}
-                  disabled={submitting}
-                  aria-describedby={stepFindings[i]?.length ? `${titleId}-review-${i}` : undefined}
-                  onchange={() => toggle(i)}
-                />
-              </label>
-              {#if isPlainLine(action)}
-                <span class="setting-target">{action.target}</span>
-              {:else if action.says}
-                <span class="step-says">{action.says}</span>
-              {:else}
-                <strong>{action.action_type}</strong> on
-                <code>{action.target}</code>
-              {/if}
-              {#if action.requires_root}
-                <span class="root-tag">{$_("tier.root")}</span>
-              {/if}
-              {#if action.destructive}
-                <span class="destructive-tag">{$_("tier.destructive")}</span>
-              {/if}
-              {#if action.irreversible}
-                <span class="irreversible-tag">{$_("tier.irreversible")}</span>
-              {/if}
-              {#if action.undo?.kind === "undoable"}
-                <span class="undo-tag can-undo" title={action.undo.reason}>{$_("undo.badge_undoable")}</span>
-              {:else if action.undo?.kind === "not_undoable"}
-                <span class="undo-tag" title={action.undo.reason}>{$_("undo.badge_not_undoable")}</span>
-              {/if}
-              {#if action.says && !isPlainLine(action)}
-                <!-- The step as Heliox will run it, under the sentence: its action type and its full target. -->
-                <span class="step-raw"><strong>{action.action_type}</strong> on <code>{action.target}</code></span>
-              {/if}
-            </div>
-            {#if isPlainLine(action) && action.description}
-              <p class="setting-description">{action.description}</p>
-            {/if}
-            {#if stepFindings[i]?.length}
-              <ul class="step-review" class:warns={criticWarns} id={`${titleId}-review-${i}`}>
-                {#each stepFindings[i] as finding, j (j)}
-                  <li>
-                    <ShieldAlert size={12} aria-hidden="true" />
-                    <span><span class="step-review-name">Safety review:</span> {finding.text}</span>
-                  </li>
-                {/each}
-              </ul>
-            {/if}
-            {#each isPlainLine(action) ? [] : describeAction(action) as detail (detail.label)}
-              <div class="action-detail">
-                <span class="detail-label">{detail.label}</span>
-                {#if detail.code}<pre>{detail.value}</pre>{:else}<span class="detail-value">{detail.value}</span>{/if}
-              </div>
-            {/each}
-          </li>
+      {#if costPause}
+        <p class="confirm-body">{reason}</p>
+        {#each actions as action}
+          {#if action.description}<p class="confirm-reason">{action.description}</p>{/if}
         {/each}
-      </ul>
+        <CostLine
+          cost={{ task_id: "", line: $_("cost.pause_body"), details: [], can_cap: true, cap_usd: null }}
+          bind:cap
+          editable
+          disabled={submitting}
+        />
+      {:else}
+        <p class="confirm-body">
+          {settingsOnly ? $_("confirm.setting_body") : $_("confirm.body")}
+        </p>
+
+        {#if !settingsOnly}
+          <ReviewPoll cells={poll} />
+        {/if}
+
+        {#if riskAssessment}
+          <div class="world-model-warning" role="alert">
+            <strong>
+              World model interruption ·
+              {Math.round(Number(riskAssessment.world_model_score ?? 0) * 100)}% predicted risk
+            </strong>
+            <span>{reason}</span>
+            <small title={predictionSourceIds.length ? `Sources: ${predictionSourceIds.join(", ")}` : undefined}>
+              Based on: {predictionBasis}
+            </small>
+          </div>
+        {/if}
+
+        {#if reasonShown && !riskAssessment}
+          <p class="confirm-reason">{reasonShown}</p>
+        {/if}
+
+        {#if gnomon && gnomon.escalate}
+          <div class="gnomon-review" role="note">
+            <strong>Gnomon review</strong>
+            {#each Array.isArray(gnomon.reasons) ? gnomon.reasons : [] as line}
+              <span>{line}</span>
+            {/each}
+            <small>Advisory: Gnomon can ask for approval but never grants it.</small>
+          </div>
+        {/if}
+
+        <!-- Lines the blocks above already show are left out; for a direct request Gnomon's reasons are in the reason. -->
+        <PlanChecks
+          {checks}
+          hideWorldModel={Boolean(riskAssessment)}
+          hideGnomon={Boolean(gnomon?.escalate || checks?.gnomon?.escalate)}
+          stepsShownElsewhere={stepsWithFindings}
+          compact
+          hideNotRun
+        />
+
+        {#if request.trim()}
+          <p class="confirm-request">{$_("confirm.you_asked", { values: { request: request.trim() } })}</p>
+        {/if}
+
+        <ul class="confirm-list">
+          {#each actions as action, i}
+            <li>
+              <div class="confirm-row">
+                <label class="confirm-checkbox">
+                  <input
+                    type="checkbox"
+                    checked={approved[i]}
+                    disabled={submitting}
+                    aria-describedby={stepFindings[i]?.length ? `${titleId}-review-${i}` : undefined}
+                    onchange={() => toggle(i)}
+                  />
+                </label>
+                {#if isPlainLine(action)}
+                  <span class="setting-target">{action.target}</span>
+                {:else if action.says}
+                  <span class="step-says">{action.says}</span>
+                {:else}
+                  <strong>{action.action_type}</strong> on
+                  <code>{action.target}</code>
+                {/if}
+                {#if action.requires_root}
+                  <span class="root-tag">{$_("tier.root")}</span>
+                {/if}
+                {#if action.destructive}
+                  <span class="destructive-tag">{$_("tier.destructive")}</span>
+                {/if}
+                {#if action.irreversible}
+                  <span class="irreversible-tag">{$_("tier.irreversible")}</span>
+                {/if}
+                {#if action.undo?.kind === "undoable"}
+                  <span class="undo-tag can-undo" title={action.undo.reason}>{$_("undo.badge_undoable")}</span>
+                {:else if action.undo?.kind === "not_undoable"}
+                  <span class="undo-tag" title={action.undo.reason}>{$_("undo.badge_not_undoable")}</span>
+                {/if}
+                {#if action.says && !isPlainLine(action)}
+                  <!-- The step as Heliox will run it, under the sentence: its action type and its full target. -->
+                  <span class="step-raw"><strong>{action.action_type}</strong> on <code>{action.target}</code></span>
+                {/if}
+              </div>
+              {#if isPlainLine(action) && action.description}
+                <p class="setting-description">{action.description}</p>
+              {/if}
+              {#if stepFindings[i]?.length}
+                <ul class="step-review" class:warns={criticWarns} id={`${titleId}-review-${i}`}>
+                  {#each stepFindings[i] as finding, j (j)}
+                    <li>
+                      <ShieldAlert size={12} aria-hidden="true" />
+                      <span><span class="step-review-name">Safety review:</span> {finding.text}</span>
+                    </li>
+                  {/each}
+                </ul>
+              {/if}
+              {#each isPlainLine(action) ? [] : describeAction(action) as detail (detail.label)}
+                <div class="action-detail">
+                  <span class="detail-label">{detail.label}</span>
+                  {#if detail.code}<pre>{detail.value}</pre>{:else}<span class="detail-value">{detail.value}</span>{/if}
+                </div>
+              {/each}
+            </li>
+          {/each}
+        </ul>
+        {#if cost}
+          <CostLine {cost} bind:cap editable disabled={submitting} />
+        {/if}
+      {/if}
     </div>
 
     <div class="confirm-footer" class:divided={moreBelow}>
@@ -388,21 +426,21 @@
         <p class="confirm-error" role="alert">{error}</p>
       {/if}
 
-      <div class="confirm-actions" class:stopped={!settingsOnly && worst === "stopped"}>
+      <div class="confirm-actions" class:stopped={!settingsOnly && !costPause && worst === "stopped"}>
         <button
           class="btn-deny"
-          title={$_("confirm.deny")}
+          title={costPause ? $_("cost.stop") : $_("confirm.deny")}
           disabled={submitting}
           bind:this={denyButton}
-          onclick={handleDeny}>{$_("confirm.deny")}</button
+          onclick={handleDeny}>{costPause ? $_("cost.stop") : $_("confirm.deny")}</button
         >
         <button
           class="btn-confirm"
-          title={settingsOnly ? $_("confirm.setting_approve") : $_("confirm.approve")}
-          disabled={!anyApproved || submitting}
+          title={approveLabel}
+          disabled={!anyApproved || submitting || !capEntry.ok}
           onclick={handleConfirm}
         >
-          {submitting ? $_("confirm.submitting") : settingsOnly ? $_("confirm.setting_approve") : $_("confirm.approve")}
+          {submitting ? $_("confirm.submitting") : approveLabel}
         </button>
       </div>
     </div>

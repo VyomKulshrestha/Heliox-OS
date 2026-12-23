@@ -249,6 +249,19 @@
     "show_changes": "Show what changed in each file",
     "no_file_changes": "No file contents changed in this task."
   },
+  "cost": {
+    "basis": "What this rests on",
+    "limit_label": "Stop and ask if this task passes, in dollars",
+    "no_limit": "no limit",
+    "set_limit": "Set limit",
+    "limit_set": "Heliox asks again at {amount}.",
+    "limit_cleared": "No limit for this task.",
+    "limit_invalid": "Type an amount in dollars, such as 0.50.",
+    "pause_title": "This task reached its limit",
+    "pause_body": "Nothing more is sent to the model until you answer. Leave the amount empty for no limit.",
+    "go_on": "Go on",
+    "stop": "Stop the task"
+  },
   "task_footer": {
     "undo": "Undo {count, plural, one {# change} other {# changes}}",
     "undone": "Undone",

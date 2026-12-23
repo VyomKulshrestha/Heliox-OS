@@ -467,4 +467,29 @@ describe("confirmation outcome", () => {
 
     expect(chatTexts(session)).toEqual(["Approval denied."]);
   });
+
+  it("keeps the cost of a plan and its approval, and sends a changed limit with the approval only", async () => {
+    daemonMocks.call.mockResolvedValue({ status: "ok", confirmed: true, cap_usd: 0.5 });
+    const { session } = await import("./session");
+    const cost = { task_id: "t1", line: "Spent so far: $0.0350.", details: [], can_cap: true, cap_usd: 0.2 };
+    notificationHandler!("plan_preview", { plan_id: "p1", actions: [], explanation: "x", cost });
+    expect(get(session).currentPlan?.cost?.line).toBe("Spent so far: $0.0350.");
+    notificationHandler!("confirm_required", { plan_id: "p1", actions: [], cost });
+    expect(get(session).confirmCost?.cap_usd).toBe(0.2);
+    expect(get(session).confirmCostPause).toBeNull();
+    await session.confirm(true, [0], { inputChannel: "dialog", costCapUsd: null });
+    expect(daemonMocks.call).toHaveBeenLastCalledWith("confirm", {
+      plan_id: "p1",
+      confirmed: true,
+      approved_indices: [0],
+      input_channel: "dialog",
+      cost_cap_usd: null,
+    });
+    requireConfirmation("cost-1");
+    expect(get(session).confirmCost).toBeNull(); // an older daemon sends no cost
+    notificationHandler!("confirm_required", { plan_id: "cost-2", actions: [], cost_pause: { offered_usd: 0.14 } });
+    expect(get(session).confirmCostPause).toEqual({ offeredUsd: 0.14 });
+    expect(await session.setTaskCostCap("t1", 0.5)).toBe("");
+    expect(daemonMocks.call).toHaveBeenLastCalledWith("task_cost_cap", { task_id: "t1", cap_usd: 0.5 });
+  });
 });

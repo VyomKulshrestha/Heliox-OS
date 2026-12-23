@@ -1,4 +1,5 @@
 import { undoSentences, type UndoCounts } from "../utils/undoSentences";
+import { planCostFrom, type PlanCost } from "../utils/costCap";
 import { writable, get } from "svelte/store";
 import { _ } from "svelte-i18n";
 import { call, connect, isConnected, onConnectionState, onNotification, requireOkResult } from "../api/daemon";
@@ -110,6 +111,8 @@ export interface Plan {
   dry_run?: boolean;
   /** What the world model and Gnomon reported for this plan before it ran; absent parts were not sent. */
   checks?: PlanChecks;
+  /** What the request has cost and what running the plan may add; absent from an older daemon. */
+  cost?: PlanCost;
 }
 
 /** Machine values from the world model's evaluation; null when the model did not produce one. */
@@ -268,6 +271,13 @@ export interface TaskFooter {
   receiptId?: string;
   undo?: { taskKey: string; available: boolean; undoable: number; notUndoable: number; undone?: boolean };
   receiptCheck?: string;
+  /** What the task's model calls cost, measured, as the daemon words it. */
+  cost?: string;
+}
+
+function costPauseFrom(value: unknown): { offeredUsd: number } | null {
+  if (!value || typeof value !== "object") return null;
+  return { offeredUsd: Number((value as Record<string, unknown>).offered_usd ?? 0) };
 }
 
 function spokenFrom(result: Record<string, unknown>): { spoken?: string } {
@@ -287,7 +297,9 @@ function taskFooterFrom(result: Record<string, unknown>): TaskFooter | undefined
       notUndoable: Number(undo.not_undoable ?? 0),
     };
   }
-  return footer.receiptId || footer.undo ? footer : undefined;
+  const cost = result.cost && typeof result.cost === "object" ? (result.cost as Record<string, unknown>) : null;
+  if (cost && typeof cost.line === "string" && cost.line) footer.cost = cost.line;
+  return footer.receiptId || footer.undo || footer.cost ? footer : undefined;
 }
 
 export interface LiveActionState {
@@ -435,6 +447,9 @@ interface SessionState {
   confirmGnomon: Record<string, unknown> | null;
   /** True when the pending approval belongs to background work (a job, scheduled run or workflow). */
   confirmBackground: boolean;
+  /** The pending approval's cost line, and the question of a task that reached its limit for model calls. */
+  confirmCost: PlanCost | null;
+  confirmCostPause: { offeredUsd: number } | null;
   confirmSubmitting: boolean;
   confirmError: string;
   /** Reported by ConfirmDialog on mount and on every toggle; null until it reports for the current approval. */
@@ -578,6 +593,8 @@ const initialState: SessionState = {
   confirmRiskAssessment: null,
   confirmGnomon: null,
   confirmBackground: false,
+  confirmCost: null,
+  confirmCostPause: null,
   confirmSubmitting: false,
   confirmError: "",
   confirmSelection: null,
@@ -1073,6 +1090,7 @@ function createSession() {
           explanation: String(p.explanation ?? ""),
           actions: (p.actions ?? []) as PlanAction[],
           dry_run: Boolean(p.dry_run),
+          cost: planCostFrom(p.cost),
           ...(p.world_model_enabled === false ? { checks: { worldModel: { enabled: false } } } : {}),
         };
         const newLiveActions: LiveActionState[] = plan.actions.map((a, i) => ({
@@ -1187,6 +1205,8 @@ function createSession() {
               : null,
           confirmGnomon: p.gnomon && typeof p.gnomon === "object" ? (p.gnomon as Record<string, unknown>) : null,
           confirmBackground: Boolean(p.source),
+          confirmCost: planCostFrom(p.cost) ?? null,
+          confirmCostPause: costPauseFrom(p.cost_pause),
           confirmSubmitting: false,
           confirmError: "",
           ...freshApprovalPresentation(s),
@@ -1660,6 +1680,8 @@ function createSession() {
             approval.risk_assessment && typeof approval.risk_assessment === "object"
               ? (approval.risk_assessment as Record<string, unknown>)
               : null,
+          confirmCost: null,
+          confirmCostPause: null,
           confirmSubmitting: false,
           confirmError: "",
           ...freshApprovalPresentation(s),
@@ -2076,7 +2098,7 @@ function createSession() {
   async function confirm(
     accepted: boolean,
     approvedIndices?: number[],
-    opts: { inputChannel?: ConfirmInputChannel } = {},
+    opts: { inputChannel?: ConfirmInputChannel; costCapUsd?: number | null } = {},
   ): Promise<ConfirmOutcome> {
     const confirmation = get({ subscribe });
     if (confirmation.confirmSubmitting) return { kind: "not_sent", reason: "submitting" };
@@ -2108,6 +2130,9 @@ function createSession() {
     }
     if (opts.inputChannel !== undefined) {
       params.input_channel = opts.inputChannel;
+    }
+    if (accepted && opts.costCapUsd !== undefined) {
+      params.cost_cap_usd = opts.costCapUsd;
     }
 
     update((s) => ({ ...s, confirmSubmitting: true, confirmError: "" }));
@@ -2178,6 +2203,16 @@ function createSession() {
 
   function cancelRollback() {
     update((s) => ({ ...s, rollbackPending: false }));
+  }
+
+  /** The limit for the running task's model calls, set on its plan card. Answers "" or why it was refused. */
+  async function setTaskCostCap(taskId: string, usd: number | null): Promise<string> {
+    try {
+      const result = (await call("task_cost_cap", { task_id: taskId, cap_usd: usd })) as Record<string, unknown>;
+      return result.status === "ok" ? "" : String(result.message ?? "The limit was not changed.");
+    } catch (err) {
+      return String(err instanceof Error ? err.message : err);
+    }
   }
 
   async function confirmRollback() {
@@ -2600,6 +2635,7 @@ function createSession() {
     sendCommand,
     answerQuestion,
     confirm,
+    setTaskCostCap,
     setConfirmSelection,
     setConfirmVisible,
     requestRollback,

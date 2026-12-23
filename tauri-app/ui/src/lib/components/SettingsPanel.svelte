@@ -2726,6 +2726,31 @@
 
     <div class="setting-row">
       <div class="setting-info">
+        <label class="setting-label" for="default-task-cap">Ask before a task costs more than (USD)</label>
+        <span class="setting-desc"
+          >At this amount a task pauses before its next model call and asks you to set a new limit or stop. A background
+          job stops and says so. 0 turns it off. You can change it for one task on its plan. The per-task cap above
+          still stops a task's steps on its own, unless you set a limit on that task.</span
+        >
+      </div>
+      <input
+        id="default-task-cap"
+        type="number"
+        class="input-sm"
+        min="0"
+        step="0.05"
+        value={$settings.model.default_task_cap_usd ?? 0}
+        onchange={(e) =>
+          saveSetting(
+            "model",
+            { default_task_cap_usd: parseFloat((e.target as HTMLInputElement).value) || 0 },
+            { event: e },
+          )}
+      />
+    </div>
+
+    <div class="setting-row">
+      <div class="setting-info">
         <span class="setting-label">Failure threshold</span>
         <span class="setting-desc">Circuit breaker trips after this many consecutive action failures in a task.</span>
       </div>
