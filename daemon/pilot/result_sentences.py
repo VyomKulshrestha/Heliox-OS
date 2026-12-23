@@ -1233,7 +1233,7 @@ def trigger_fire_sentence(trigger: Any, outcome: str, *, error: str = "", second
     timeout, fault, waits (a step needs an approval nobody gave), unreadable, unavailable, job_done, job_failed, notice
     (a notice-only trigger: what happened, by the file's name), refused (a step its maker may not do), older_maker
     (the same for a trigger stored before its maker was kept), skill_waits (``error`` is the id of a skill whose code
-    the person has not approved)."""
+    the person has not approved), unclear (``error`` says what the trigger's words fit several of)."""
     entry = trigger_entry(trigger)
     named = trigger_named(entry)
     lead = named[:1].upper() + named[1:] + " fired"
@@ -1270,6 +1270,7 @@ def trigger_fire_sentence(trigger: Any, outcome: str, *, error: str = "", second
         "unavailable": f"{lead}, but I could not run its steps just then.",
         "job_done": f"{lead}, and its job finished.",
         "job_failed": f"{lead}, but its job did not finish.",
+        "unclear": f"{lead}, but I did not do what it asks. {error}",
     }
     return sentences[outcome]
 
@@ -2696,6 +2697,16 @@ def plan_said(results: Sequence[ActionResult], request: str = "") -> Said:
             spoken=for_ear(f"{answer.spoken} {outcome.spoken}") or answer.spoken,
         )
     return outcome
+
+
+def all_read_said(results: Sequence[ActionResult]) -> Said:
+    """A read whose request fitted several files: each one's answer under its name and folder, and one sentence aloud."""
+    parts = []
+    for result in results:
+        path = str(getattr(result.action.parameters, "path", "") or result.action.target)
+        parts.append(f"{name_of(path)} in {folder_of(path)}:\n{step_said(result).shown}")
+    count = {2: "Two", 3: "Three", 4: "Four"}.get(len(results), str(len(results)))
+    return Said(shown="\n\n".join(parts), spoken=f"{count} files fit that, so I put all of them on the screen.")
 
 
 def job_waits_sentence(goal: str, *, step: str = "", more: int = 0) -> str:

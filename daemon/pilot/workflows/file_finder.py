@@ -115,6 +115,10 @@ class FileFinder:
         self._now = now
         self._budget = budget_seconds
 
+    def roots(self) -> list[Path]:
+        """The person's own folders, the ones searched."""
+        return self._roots()
+
     def downloads(self, since: float) -> list[Path]:
         folder = self._downloads()
         try:

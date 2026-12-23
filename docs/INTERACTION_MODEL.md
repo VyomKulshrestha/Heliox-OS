@@ -1639,6 +1639,51 @@ So a television's "Delete them all." after Heliox asks "...or deleted?" is said 
 - "a destructive answer to Heliox's question is said back; a spoken yes opens the dialog, never approves"
   (`tests/test_conversation_say_back.py`).
 
+### Which one do you mean?
+
+"Delete the report" with `report-march.docx` and `report-april.docx` in the person's folders fits both. The planner
+picks one; `pilot.agents.clarify` checks the pick in code before anything is shown or run, and when the words fit
+another file, folder or trigger equally well, Heliox asks one short question and does nothing until it is answered.
+
+**When it asks.** All of these hold:
+- the plan deletes, moves, overwrites or copies the thing, or reads it for another step;
+- two to four things match exactly the same words of the request, by name, folder and kind of file;
+- the words do not choose ("all", "the newest", a full path, "the one from March"), and neither the conversation (its
+  latest line that names one of them), the window in front nor the person's profile names the planner's pick alone;
+- for a copy or a read, the files are not identical.
+
+A plan that only reads one file reads every candidate and shows them all, with no question. The search covers the
+folders of the file finder for about a second, reads names and dates, and holds a plan up for at most 3 seconds.
+
+**The question** is worded in code, the same for every model: "Which report do you mean, report-march.docx or
+report-april.docx?" Files of one name are told apart by their folder ("the one in Documents or the one in
+Downloads"). Aloud it is "Which report do you mean, report march or report april?", within the spoken word cap; names
+too long for that become "Three files fit that, and they are on the screen. Which one do you mean?"
+The conversation, which a model elsewhere may read, keeps it as "Which report do you mean?", without the names.
+
+**The answer** is a click, typed words or spoken words: "the April one", "the second", "the newest", "the one in
+Downloads". Every word has to be explained by the candidates or the request; one that is not makes it a new request
+("delete the April invoice"). "Hold on" leaves the question waiting. The pick replaces the planner's own in the plan,
+which goes on to its preview, its reviews and its approval card; it is planned again, with the full path, only when
+the old name sits inside code, a command or text. An answer never approves: a "yes" to the card that follows is
+refused as before. The plan runs under the narrower of the sources of the request and the answer.
+
+**The end.** One question per request, and Live's question about a slip counts as that one. The question waits five
+minutes, as a card does, in the daemon: a window opened meanwhile shows it. After that Heliox says "I got no answer
+about which report you meant, so nothing was done." Another request ends it at once; "forget it" ends it with "Okay,
+I've left it. Nothing was done." When two things are open and the second would be changed too, Heliox asks about
+neither and says which two were unclear.
+
+**With nobody present** (a schedule, a trigger, a background job, a request from another program) nothing is asked.
+The job ends before its first change with a notice: "Two files fit "report" and it does not say which one is meant,
+so nothing was changed."
+
+`conversation.ask_when_unsure` (Settings, Security, on by default) turns it off: the planner's pick then goes on as
+any plan does. `question_counts.json` in the state folder keeps six numbers and a day: plans looked at, questions
+asked, and how they ended.
+
+**Fakes only** (`tests/test_clarify.py`): how often it asks in real use is what the counts are for.
+
 ## 4. Not in this pass
 
 * The quick road covers single actions only; anything with two steps goes to the planner.

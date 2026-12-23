@@ -676,6 +676,10 @@ class ConversationConfig:
     # gives way (pilot.conversation.debate). "when_it_matters" speaks up on real clashes and risks only, "often" on
     # smaller trade-offs too, "off" never. It never refuses, delays a stop, approves or changes a safety decision.
     disagree: str = "when_it_matters"  # "off" | "when_it_matters" | "often"
+    # When a request fits two to four files, folders or triggers equally well and a wrong pick would matter, Heliox asks
+    # one short question and waits (pilot.agents.clarify). Off: the planner's own pick goes on to the plan, the reviews
+    # and the approval card, as for any request.
+    ask_when_unsure: bool = True
 
 
 @dataclass
@@ -1512,6 +1516,7 @@ def _validate_config_types(raw: dict) -> None:
             "second_voice_threshold": int,
             "acknowledge": bool,
             "disagree": str,
+            "ask_when_unsure": bool,
         },
         "supervision": {
             "enabled": bool,
@@ -1961,6 +1966,9 @@ def _merge_config(config: PilotConfig, raw: dict[str, Any]) -> PilotConfig:
         disagree = c_raw.get("disagree")
         if isinstance(disagree, str) and disagree.strip().casefold() in ("off", "when_it_matters", "often"):
             config.conversation.disagree = disagree.strip().casefold()
+        asks = c_raw.get("ask_when_unsure")
+        if isinstance(asks, bool):
+            config.conversation.ask_when_unsure = asks
 
     if "supervision" in raw and isinstance(raw["supervision"], dict):
         s_raw = raw["supervision"]

@@ -463,6 +463,11 @@ PHONE_READ_ONLY_ACTIONS = (
 )
 # "Got it" and "okay okay" stop Heliox's voice and nothing else: said after an answer they only acknowledge it.
 VOICE_SOFT_STOPS = frozenset({"got it", "okay got it", "okay okay", "ok ok"})
+# The question Heliox asks when a request fits several things (pilot.agents.clarify), and how it ends.
+CLARIFY_SECONDS = 3.0  # looking through the person's folders for other matches holds a plan up no longer than this
+QUESTION_DROPPED = "Okay, I've left it. Nothing was done."
+QUESTION_GONE = "That question has closed, so nothing was done. Ask again if you still want it."
+QUESTION_BUSY = "I'm still on another task. Tell me which one when it's done."
 STOP_ACK_SECONDS = 15.0  # a stop said this soon after the person cut Heliox off is about that cut
 VOICE_STOP_PHRASES = voice_words.ENGLISH_STOPS  # and each voice language's: voice_words.is_stop
 # Spoken or typed undo only opens the preview: undoing still needs a click on its Undo button.
@@ -1625,6 +1630,10 @@ class PilotServer:
         self._say_back_waiting: asyncio.Future[str] | None = None  # "..., yes?" said, waiting for the next words
         self._said_back: set[str] = set()  # answers said back and not confirmed: the same again is dropped silently
         self._voice_end_said = False
+        # The one question waiting for an answer ("Which report do you mean, ...?"), when a request fitted several things.
+        from pilot.conversation.open_question import OpenQuestion
+
+        self._open_question = OpenQuestion(self._question_closed)
         # When the person last cut Heliox's voice off: "Wait, stop." right after it is acknowledged aloud.
         self._voice_cut_off_at = float("-inf")  # never: 0.0 would be "just now" in the first seconds after boot
         self._workspaces: Any = None
@@ -2527,6 +2536,7 @@ class PilotServer:
             self._autonomous.set_broadcast(self._autonomous_broadcast)
             self._autonomous.set_speech(self._speak_companion_text)
             self._autonomous.set_approval_handler(self._wait_for_autonomous_confirmation)
+            self._autonomous.set_unclear(self._job_is_unclear)
             # Neural input starts after ready and connects its staged tasks to this executor then.
             logger.info("AutonomousExecutor initialized")
         except Exception:
@@ -2899,6 +2909,7 @@ class PilotServer:
             "voice_listener_stop": self._handle_voice_listener_stop,
             "voice_listener_stats": self._handle_voice_listener_stats,
             "voice_follow_up_counts_reset": self._handle_voice_follow_up_counts_reset,
+            "question_counts": self._handle_question_counts,
             "voice_listen_now": self._handle_voice_listen_now,
             "voice_new_conversation": self._handle_voice_new_conversation,
             "speech_models_list": self._handle_speech_models_list,
@@ -4017,6 +4028,9 @@ class PilotServer:
         # shared confirmation/cancellation slot.
         self._interactive_request_active = True
         try:
+            params, ended = await self._question_turn(params, ws)
+            if ended is not None:
+                return ended
             return await self._handle_execute_reserved(params, ws)
         finally:
             self._interactive_request_active = False
@@ -4084,6 +4098,170 @@ class PilotServer:
                     "explanation": said,
                 }
         return {**params, "input": left_out(text)}, None
+
+    # ── one question when a request fits several things (pilot.agents.clarify) ──
+
+    def _clarifier(self) -> Any:
+        from pilot.agents.clarify import Clarifier
+        from pilot.system.triggers import describe_trigger, get_engine
+
+        finder = self._file_finder
+        return Clarifier(
+            roots=finder.roots if finder is not None else list,
+            triggers=lambda request: [(t.id, t.name, describe_trigger(t)) for t in get_engine().resolve(request)],
+        )
+
+    def _question_counts(self) -> Any:
+        """The question counts in the state folder (pilot.conversation.open_question)."""
+        counts = getattr(self, "_question_counts_store", None)
+        if counts is None:
+            from pilot.config import STATE_DIR
+            from pilot.conversation.open_question import QuestionCounts
+
+            counts = self._question_counts_store = QuestionCounts(STATE_DIR / "question_counts.json")
+        return counts
+
+    async def _handle_question_counts(self, params: dict[str, Any], ws: ServerConnection) -> dict:
+        """How many questions Heliox asked and how they ended; ``reset`` starts again from zero, from today."""
+        counts = self._question_counts()
+        return {"status": "ok", "question_counts": counts.reset() if params.get("reset") is True else counts.read()}
+
+    async def _what_is_unclear(self, request: str, plan: Any, settled_by: tuple[str, ...] = ()) -> Any:
+        """What ``plan`` guessed at (pilot.agents.clarify), or None: also with asking turned off, and when the
+        person's folders cannot be looked through in time."""
+        if not self.config.conversation.ask_when_unsure:
+            return None
+        try:
+            if plan.actions:
+                self._question_counts().add("plans")
+            return await bounded(
+                asyncio.to_thread(self._clarifier().find, request, plan, settled_by=settled_by), CLARIFY_SECONDS
+            )
+        except Exception:
+            logger.warning("Could not check whether the request fits several things", exc_info=True)
+            return None
+
+    async def _settling_texts(self, conversation_context: Any, session_id: str) -> tuple[str, ...]:
+        """What may already say which one is meant, the latest first: the conversation before the request, the last
+        request of this chat, the window in front, and what the person told Heliox about themselves."""
+        texts = [text for _who, text in reversed(conversation_context.lines)] if conversation_context else []
+        with contextlib.suppress(Exception):
+            for turn in await self._memory.get_history(limit=1, session_id=session_id, current_conversation=True):
+                texts.append(f"{turn.get('user_input') or ''} {turn.get('explanation') or ''}")
+        with contextlib.suppress(Exception):
+            texts.append(self._screen_vision.get_recent_text_context().partition("\n")[0])
+        with contextlib.suppress(Exception):
+            texts += self._user_profile.context_lines()
+        return tuple(text for text in texts if isinstance(text, str) and text.strip())
+
+    async def _job_is_unclear(self, goal: str, plan: Any) -> str:
+        """The sentence a background job ends with when its goal fits several things, or "": nobody is asked."""
+        from pilot.agents.clarify import TwoUnclear, nobody_to_ask, only_reads
+
+        unclear = await self._what_is_unclear(goal, plan)
+        if unclear is None or only_reads(plan):
+            return ""
+        return nobody_to_ask(unclear.first if isinstance(unclear, TwoUnclear) else unclear)
+
+    async def _question_closed(self, question: Any, why: str) -> None:
+        """The waiting question ended: every window takes it away. Without an answer, the person is told nothing was
+        done, aloud when they had asked aloud."""
+        from pilot.conversation.open_question import UNANSWERED
+
+        self._question_counts().add(why)
+        said = question.unanswered() if why == UNANSWERED else ""
+        await self._broadcast_notification(
+            "question_closed", {"id": question.id, "reason": why, **({"message": said} if said else {})}
+        )
+        if said and question.source == "voice":
+            await self._speak_voice_response(
+                said, channel=SpeechChannel.TASK_NARRATION, dedupe_key=f"voice-question-ended:{question.id}"
+            )
+
+    def _question_answer(self, question: Any, text: str) -> list[int] | str | None:
+        """What the person's words are to the waiting question: its choices, "dropped", or None (something else)."""
+        from pilot.agents.clarify import DROPPED, is_thinking, read_answer
+
+        words, language = _normalize_spoken_phrase(text), self._spoken_language()
+        if is_thinking(text):
+            return None
+        if voice_words.is_control_word(words, language):
+            return DROPPED
+        return read_answer(question.request.words, question.unclear.candidates, text)
+
+    async def _question_turn(self, params: dict[str, Any], ws: Any) -> tuple[dict[str, Any], dict | None]:
+        """A request that arrives while a question waits: its answer (a pressed choice, or words that name one)
+        becomes the request it completes; words that drop it end it; anything else is a new request and ends the
+        question too. Queued tasks and requests from other programs leave it waiting.
+
+        An answer chooses, and nothing more: what it chose goes through the plan, the reviews and the approval card
+        as any request does, under the narrower of the two sources."""
+        from pilot.agents.clarify import DROPPED, is_thinking
+        from pilot.conversation.adapters import TYPED_SOURCES
+        from pilot.conversation.open_question import ANSWERED, MOVED_ON
+
+        question = self._open_question.current
+        source = str(params.get("source") or "interactive").strip().lower()
+        asked_id, choice = params.get("question_id"), params.get("choice")
+        picked: list[int] | str | None = None
+        if "_question_picks" in params:
+            asked_id, picked = params["_question_picks"]
+        if asked_id is not None:
+            if question is None or question.id != asked_id:
+                return params, await self._said_in_chat(QUESTION_GONE, ws)
+            if picked is None:
+                if type(choice) is not int or not 0 <= choice < len(question.unclear.candidates):
+                    return params, {"status": "error", "message": "choice must be the index of one of the candidates"}
+                picked = [choice]
+        elif (
+            question is None
+            or source not in TYPED_SOURCES | {"voice"}
+            or asyncio.current_task() is self._queued_execute_worker
+        ):
+            return params, None
+        else:
+            words = str(params.get("input") or "")
+            if not words.strip() or is_thinking(words):
+                return params, None
+            picked = None if params.get("attachments") else self._question_answer(question, words)
+            if picked == DROPPED:
+                await self._open_question.close(DROPPED)
+                return params, await self._said_in_chat(QUESTION_DROPPED, ws)
+            if picked is None:
+                await self._open_question.close(MOVED_ON)
+                return params, None
+        made = question.choose(picked)
+        await self._open_question.close(ANSWERED)
+        if made.unclear.kind != "trigger":
+            for candidate in made.picked:
+                if not await asyncio.to_thread(Path(candidate.value).exists):
+                    gone = f"{candidate.named()} is not there any more, so nothing was done."
+                    return params, await self._said_in_chat(gone, ws)
+        rest = {
+            key: value
+            for key, value in params.items()
+            if key not in ("question_id", "choice", "attachments", "_question_picks")
+        }
+        return {
+            **rest,
+            "input": made.request.display(),
+            "source": "voice" if "voice" in (source, question.source) else source,
+            "_question_choice": made,
+        }, None
+
+    async def _said_in_chat(self, said: str, ws: Any) -> dict[str, Any]:
+        """A reply that ends a request with one sentence: nothing was planned."""
+        if ws is not None:
+            with contextlib.suppress(Exception):
+                await ws.send(_notification("conversation_response", {"explanation": said}))
+        return {
+            "status": "success",
+            "conversational": True,
+            "dry_run": False,
+            "results": [],
+            "message": said,
+            "explanation": said,
+        }
 
     async def _handle_execute_reserved(self, params: dict[str, Any], ws: ServerConnection) -> dict:
         requested_task_id = str(params.get("task_id") or uuid.uuid4())
@@ -4350,8 +4528,15 @@ class PilotServer:
         headings and instructions, not the person's words, so it is never stored or shown as the request: every
         record and display below uses ``request_text`` (``TaskRequest.display()``).
         """
+        # The person answered "which one do you mean": the request goes on with what they picked. Only the server's own
+        # object counts, which no client message can contain.
+        from pilot.agents.clarify import Choice
+
+        chosen = params.get("_question_choice") if isinstance(params.get("_question_choice"), Choice) else None
+        if chosen is not None and review_inputs is None:
+            review_inputs = (chosen.request, chosen.attachments)
         # A voice shortcut or "do that again" becomes an ordinary request with the normal approvals.
-        expansion = await self._expand_request(str(params.get("input") or ""))
+        expansion = await self._expand_request(str(params.get("input") or "")) if chosen is None else None
         if expansion is not None:
             params = {**params, "input": expansion[0]}
             await ws.send(_notification("request_expanded", {"input": expansion[0], "note": expansion[1]}))
@@ -4374,9 +4559,13 @@ class PilotServer:
         # the person's own earlier lines, labelled. Taken only as the layer's object, never as text from a client.
         from pilot.conversation.planner_context import CONVERSATION_MARKER, context_from_params
 
-        conversation_context = context_from_params(params)
+        conversation_context = context_from_params(params) if chosen is None else chosen.context
         request_text = task_request.display()  # what is stored and shown as this task's request
 
+        if chosen is not None:
+            user_input = chosen.planner_input()  # the picked thing by its full path, for a plan made again
+            if chosen.attachments:
+                user_input += f"{ATTACHED_CONTEXT_MARKER}{chosen.attachments}"
         if attachments:
             formatted_attachments = []
 
@@ -4548,7 +4737,7 @@ class PilotServer:
 
         # Timeline questions ("what was I working on this morning?") are answered from the local
         # timeline in code; they never reach the planner or a model.
-        if not attachments:
+        if not attachments and chosen is None:
             timeline_answer = await self._control_reply(str(user_input))
             if timeline_answer is not None:
                 await ws.send(_notification("conversation_response", {"explanation": timeline_answer}))
@@ -4774,6 +4963,9 @@ class PilotServer:
         # runs after the request is recorded and the first status is sent, so an answered turn ends like the
         # planner's conversational reply: stored in the session history, the reply sent, the task completed.
         held_words = ""  # the version of their own words the person chose when Live asked about a slip
+        # One question per request: none is asked about a request the person already answered one for.
+        may_ask = review_inputs is None and not params.get("_live_asked")
+        shows_all = False  # a read whose request fits several files shows all of them
         if not attachments and review_inputs is None and expansion is None and self._conversation_ready():
             from pilot.conversation.adapters import TYPED_SOURCES, offer_to_live, typed_turn
 
@@ -4795,6 +4987,7 @@ class PilotServer:
                     }
                 user_input = held.proceed
                 held_words = str(held.proceed)  # the version of their own words the person chose
+                may_ask = False
             typed = (
                 await typed_turn(self, str(user_input), ws, _notification)
                 if interaction_source in TYPED_SOURCES
@@ -4927,6 +5120,8 @@ class PilotServer:
             if using_minimal_retry:
                 plan = _pending_retry_plan
                 _pending_retry_plan = None
+            elif attempt == 0 and chosen is not None and chosen.plan is not None:
+                plan = chosen.plan  # the plan that raised the question, with what the person picked in it
             elif quick_attempt:
                 plan, quick_plan = quick_plan, None  # used once; any later attempt is planned normally
             else:
@@ -5040,6 +5235,58 @@ class PilotServer:
                     logger.info("Terminal provider failure; skipping redundant planning retries")
                 await _emit_task_complete("error", plan.error)
                 return {"status": "error", "message": plan.error}
+
+            if attempt == 0 and may_ask and not quick_attempt and not dry_run:
+                from pilot.agents.clarify import Question, TwoUnclear, nobody_to_ask, only_reads, read_all
+                from pilot.conversation.adapters import TYPED_SOURCES
+
+                unclear = await self._what_is_unclear(
+                    task_request.words, plan, await self._settling_texts(conversation_context, chat_session_id)
+                )
+                present = interaction_source in TYPED_SOURCES | {"voice"}
+                if cancel_event.is_set():
+                    return await _phase_cancelled("planning")
+                if unclear is not None and only_reads(plan):
+                    plan, shows_all = read_all(plan, unclear), True
+                elif isinstance(unclear, TwoUnclear) or (unclear is not None and not present):
+                    said = unclear.sentence if isinstance(unclear, TwoUnclear) and present else ""
+                    said = said or nobody_to_ask(getattr(unclear, "first", unclear))
+                    await _emit_task_complete("cancelled", said)
+                    return {"status": "cancelled", "message": said, "spoken": said, "results": []}
+                elif unclear is not None:
+                    question = Question(
+                        id=uuid.uuid4().hex[:8],
+                        unclear=unclear,
+                        text=unclear.shown,
+                        plan=plan,
+                        request=task_request,
+                        source=interaction_source,
+                        attachments=review_attachments,
+                        context=conversation_context,
+                    )
+                    # The request ends here with the question as its reply; nothing runs or is held while it waits.
+                    await self._open_question.ask(question)
+                    self._question_counts().add("asked")
+                    if self._memory:
+                        asked_plan = ActionPlan(actions=[], explanation=unclear.kept, raw_input=request_text)
+                        self._spawn_post_execution_task(
+                            _record_memory(asked_plan, []), self._memory_record_tasks, "memory"
+                        )
+                    await ws.send(_notification("conversation_response", {"explanation": question.text}))
+                    shown_question = self._open_question.shown()
+                    if shown_question is not None:
+                        await self._broadcast_notification("question_asked", shown_question)
+                    await _emit_task_complete("success", question.text)
+                    return {
+                        "status": "success",
+                        "conversational": True,
+                        "dry_run": False,
+                        "results": [],
+                        "message": question.text,
+                        "spoken": unclear.spoken(self._spoken_word_cap()),
+                        "explanation": question.text,
+                        "question": shown_question,
+                    }
 
             last_explanation = plan.explanation
 
@@ -6025,6 +6272,10 @@ class PilotServer:
                 )
 
                 outcome_said = success_reply(plan, results, verification, dry_run=dry_run)
+                if shows_all and attempt == 0:
+                    from pilot.result_sentences import all_read_said
+
+                    outcome_said = all_read_said(results)
                 message = outcome_said.shown
                 self._recent_companion_context_by_session[chat_session_id] = (
                     f"Previous request: {_sanitize_summary(request_text, limit=300)}\n"
@@ -11133,6 +11384,16 @@ class PilotServer:
 
         return {"status": "ok", "profile": profile_name, "policy": asdict(updated)}
 
+    def _spoken_word_cap(self) -> int:
+        """How many words a reply may have when it is said: the person's own answer length, else the usual cap."""
+        from pilot.conversation import layer_for
+        from pilot.conversation.layer import SPOKEN_WORD_CAP
+
+        try:
+            return int(layer_for(self)._word_cap())
+        except Exception:
+            return SPOKEN_WORD_CAP
+
     def _interactive_pending_confirmation(self) -> str:
         """The plan_id of the confirmation the interactive task is waiting on, or "" when it waits on none.
 
@@ -13529,7 +13790,10 @@ class PilotServer:
             # A trigger stored before its maker was kept, whose job a step was refused for: told once what to do.
             await self._trigger_waits(trigger, str(getattr(trigger, "action_command", "") or ""), why="older maker")
             return
-        sentence = trigger_fire_sentence(trigger, "job_done" if done else "job_failed")
+        unclear = "" if done else str(getattr(job, "unclear", "") or "")
+        sentence = trigger_fire_sentence(
+            trigger, "unclear" if unclear else "job_done" if done else "job_failed", error=unclear
+        )
         await self._trigger_told(trigger, sentence, key=f"job-{job_id}")
 
     async def _handle_background_tasks(self, params: dict, ws: ServerConnection) -> dict:
@@ -14209,6 +14473,9 @@ class PilotServer:
         """A window connected: what came due while nobody could see or hear it goes to it now (held reminders, and
         today's brief if its time passed with no window open), and a job's approval card still waiting."""
         self._show_waiting_job_cards()
+        waiting_question = self._open_question.shown()
+        if waiting_question is not None:
+            self._spawn_window_task(self._broadcast_notification("question_asked", waiting_question))
         tasks: set[asyncio.Task[Any]] = self.__dict__.setdefault("_notice_tasks", set())
 
         async def give() -> None:
@@ -16342,6 +16609,7 @@ class PilotServer:
                 "recorded_workflows.stop_manual_visual_capture",
                 self._recorded_workflows.stop_manual_visual_capture(save=False),
             )
+        self._open_question.stop()
         await self._release_pending_confirmations_for_shutdown()
         await self._stop_in_flight()
 
@@ -18131,14 +18399,53 @@ class PilotServer:
         if waited >= 0.05:
             logger.info("Waited %.2f s for the person to finish before taking %s", waited, voice_turn.turn_id)
 
+        # "Which report do you mean?" is waiting: these words answer it, drop it, or are a new request, which ends it.
+        # A turn the listener doubted is none of these. While another task runs, a stop is for that task.
+        from pilot.system.voice import voice_turn_addressed
+
+        question = self._open_question.current
+        if question is not None and voice_turn_addressed.get() != "doubtful_follow_up":
+            from pilot.agents.clarify import DROPPED, is_thinking
+            from pilot.conversation.open_question import MOVED_ON
+
+            answered = self._question_answer(question, command_text)
+            busy = self._interactive_request_active
+            if isinstance(answered, list) and not busy:
+                if self._reach_limited(command_text):
+                    await self._say_wake_first(command_text)
+                    return
+                ANSWERED_HELIOX_QUESTION.set("")  # it picks for the person's own request; it asks for nothing itself
+                conversation.memory.add_user(command_text)
+                await self._run_spoken_request(
+                    question.request.words,
+                    command_text,
+                    voice_turn,
+                    execute_params={"_question_picks": (question.id, answered)},
+                )
+                return
+            if isinstance(answered, list) or (answered == DROPPED and not busy):
+                said = QUESTION_BUSY if busy else QUESTION_DROPPED
+                if not busy:
+                    await self._open_question.close(DROPPED)
+                self._last_turn_kind = "answer"
+                await self._broadcast_notification(
+                    "voice_result", {"command": command_text, "status": "answered", "message": said}
+                )
+                await self._speak_voice_response(
+                    said, channel=SpeechChannel.TASK_NARRATION, dedupe_key=f"voice-question:{uuid.uuid4()}"
+                )
+                return
+            if not busy and not is_thinking(command_text):
+                await self._open_question.close(MOVED_ON)
+
         # Heliox Live sees every addressed turn before any road takes it (denials and approvals of a waiting plan,
         # corrections during a task and a turn the listener doubted were handled above and never go to it). A slip
         # ("Monday the nineteenth", a number unlike the one said a moment ago) is asked about in one short question,
         # and nothing runs until the person's answer, which comes back through here as the next turn; "never mind"
         # or "stop" then drops it. A stop with no question waiting is never held and goes on to stop.
         from pilot.conversation.adapters import offer_to_live
-        from pilot.system.voice import voice_turn_addressed
 
+        live_asked = False
         if not self._interactive_request_active and voice_turn_addressed.get() != "doubtful_follow_up":
             voice_turn.live_text = command_text
             held = await offer_to_live(self, command_text)
@@ -18153,7 +18460,7 @@ class PilotServer:
                     )
                 if held.proceed is None:
                     return  # waiting for the person's answer, or dropped: nothing runs
-                command_text = held.proceed
+                command_text, live_asked = held.proceed, True
                 normalized_command = _normalize_spoken_phrase(command_text)
 
         from pilot.conversation.withheld import holds_left_out, withhold
@@ -18553,6 +18860,27 @@ class PilotServer:
             )
             return
         command_text = turn.planner_input if turn is not None else command_text
+        await self._run_spoken_request(
+            command_text,
+            spoken_command,
+            voice_turn,
+            turn=turn,
+            proactive_decision=proactive_decision,
+            execute_params={"_live_asked": True} if live_asked else None,
+        )
+
+    async def _run_spoken_request(
+        self,
+        command_text: str,
+        spoken_command: str,
+        voice_turn: Any,
+        *,
+        turn: Any = None,
+        proactive_decision: Any = None,
+        execute_params: dict[str, Any] | None = None,
+    ) -> None:
+        """Carry out a spoken request and say how it ended. ``command_text`` is the request, ``spoken_command`` the
+        words as they were said, ``turn`` the conversation layer's reading of them, when it read them."""
         interaction = await self._interaction_runtime.start(command_text, source="voice")
         interaction_id = str(interaction["interaction_id"])
         language = getattr(
@@ -18613,6 +18941,7 @@ class PilotServer:
                         "source": "voice",
                         "_interaction_id": interaction_id,
                         **(turn.execute_params() if turn is not None else {}),  # the quick road's one-action plan
+                        **(execute_params or {}),
                     },
                     _BroadcastConnection(self._broadcast_notification),
                 )
@@ -18676,8 +19005,11 @@ class PilotServer:
                 spoken = speakable_message(result_text, limit=300)
                 spoken = (turn.spoken_result(result_text, status) if turn is not None else "") or spoken
             if turn is not None:
-                # The next question can refer to what was done, in the words the person heard.
-                turn.finish(status, result_text, spoken)
+                # The next question can refer to what was done, in the words the person heard. A question that named
+                # files is kept without their names: they were found on this computer and the models never saw them.
+                asked = self._open_question.current if response.get("question") else None
+                heard = asked.unclear.kept if asked is not None else ""
+                turn.finish(status, heard or result_text, heard or spoken)
             told, self._voice_end_said = self._voice_end_said and status != "success", False
             if not told:  # the person ended it by voice and has heard what was dropped
                 await self._speak_voice_response(

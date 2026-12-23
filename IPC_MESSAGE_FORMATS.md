@@ -12,7 +12,7 @@ The Heliox OS UI and daemon communicate over a local WebSocket using the [JSON-R
 | Request timeout | 5 minutes |
 | Reconnect interval | 3 seconds (auto-reconnect on close) |
 
-The daemon currently registers **344 WebSocket RPC methods**. That is the API
+The daemon currently registers **345 WebSocket RPC methods**. That is the API
 surface count, not the action catalog: Heliox exposes **162 action
 types** through the guarded planner/executor system. This document names every
 registered RPC method; grouped tables are used where several methods share one
@@ -129,6 +129,24 @@ source the step would run under) ends before any approval card with `"status": "
 "gateway_denied"`, each refused step in `results` with `"skip_reason": "gateway_denied"`, and the failure sentence of
 that kind as `message` and `spoken` ("I didn't call 127.0.0.1: my safety rules don't allow that from here, so
 nothing was sent. Asking again won't change it."). It is final: no repair round, no second card.
+
+A request that fits two to four files, folders or triggers equally well ends with one question instead of a guess:
+`"status": "success"`, `"conversational": true`, no results, the question as `message` and `spoken`, and `question`
+with the same object as the `question_asked` notification below. Nothing ran and nothing is held while it waits.
+
+Its answer is another `execute`. A pressed choice adds two fields, the question's `id` and the candidate's `index`:
+
+```json
+{ "input": "report-april.docx", "session_id": "chat_123", "question_id": "3f2a91bc", "choice": 1 }
+```
+
+`choice` must be a JSON integer that is the `index` of one of the candidates; anything else returns `{ "status":
+"error" }` and the question keeps waiting. A `question_id` that is not the waiting question's returns the sentence
+"That question has closed, so nothing was done. Ask again if you still want it." An `execute` without these fields is
+read as the answer when every word of it is explained by the candidates' names, folders and dates, an order ("the
+second") or the request itself. "Forget it", "never mind", "no" and "neither" end the question with nothing done.
+Anything else is a new request, and it ends the question too. An answer chooses and never approves: the chosen plan is
+previewed and reviewed, and shows its approval card, as any plan does.
 
 A conversational request may validly return no actions:
 
@@ -2105,6 +2123,14 @@ Start the follow-up counts again from zero, from today.
 **Params:** `{}`
 **Result:** `{ "status": "ok", "follow_up_counts": { "since": "...", "taken": 0, ... } }`
 
+#### `question_counts`
+How often Heliox asked which thing was meant, and how the questions ended (`pilot.conversation.open_question`).
+
+**Params:** `{}`, or `{ "reset": true }` to start again from zero, from today.
+**Result:** `{ "status": "ok", "question_counts": { "since": "YYYY-MM-DD", "plans": n, "asked": n, "answered": n,
+"dropped": n, "moved_on": n, "unanswered": n } }`. `plans` is how many plans were looked at. Six numbers and a day,
+kept on this computer only.
+
 #### `voice_listen_now`
 The microphone button while always-listening is on: the next sentence (within `seconds`, default 10) is taken
 as addressed to Heliox without the wake phrase, as if the person had said "Hey Heliox". Broadcasts
@@ -3799,6 +3825,37 @@ the UI keys only on `plan_id`. A spoken denial's `voice_result` is sent only aft
 (waiting at most one second for it). The `interject` and `abort` replies do not wait: the UI keeps
 the dialog unanswerable from the moment it sends them until this notification closes it. A wait cancelled outright (the request itself was cancelled) sends
 nothing; that request's `execute` reply ends the task instead.
+
+---
+
+### `question_asked`
+Broadcast when a request fits several things and Heliox asks which one is meant, and again to a window that connects
+while the question waits. At most one question waits at a time.
+
+```json
+{
+  "id": "3f2a91bc",
+  "text": "Which report do you mean, report-march.docx or report-april.docx?",
+  "request": "Delete the report",
+  "candidates": [
+    { "index": 0, "label": "report-march.docx", "detail": "in Documents, changed 12 March" },
+    { "index": 1, "label": "report-april.docx", "detail": "in Documents, changed 14 April" }
+  ],
+  "seconds_left": 300
+}
+```
+
+There are two to four candidates, in the order the question names them. No full path is in it. The window shows a
+button for each and answers with `execute` (`question_id` and `choice`, above).
+
+### `question_closed`
+Broadcast when the question for `id` no longer waits. `reason` is `answered`, `dropped` ("forget it"), `moved_on` (the
+person asked for something else) or `unanswered` (no answer in five minutes, or another question took its place).
+`message` is present for `unanswered`, a sentence for the conversation; it is also said when the request was spoken.
+
+```json
+{ "id": "3f2a91bc", "reason": "unanswered", "message": "I got no answer about which report you meant, so nothing was done." }
+```
 
 ---
 

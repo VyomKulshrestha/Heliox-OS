@@ -27,7 +27,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Awaitable, Callable, Coroutine
 
-from pilot.actions import RECONCILE_NOT_RETRY_ACTIONS, ActionPlan, ActionType
+from pilot.actions import READ_ONLY_ACTIONS, RECONCILE_NOT_RETRY_ACTIONS, ActionPlan, ActionType
 from pilot.security.gateway import InvocationSource, TaskScopeOverride
 from pilot.security.human_control import agent_initiated
 from pilot.security.source_scope import (
@@ -52,6 +52,7 @@ MAX_AUTONOMOUS_ROUNDS_PER_STEP = 6
 MAX_TASK_MEMORY_QUERY_CHARS = 2400
 DESKTOP_SETTLE_SECONDS = 0.15
 
+_READ_ONLY_NAMES = frozenset(action.value for action in READ_ONLY_ACTIONS)
 _DESKTOP_LOOP_ACTIONS = frozenset(
     {
         ActionType.OPEN_APPLICATION,
@@ -276,6 +277,8 @@ class AutonomousJob:
     person_words: str = ""
     # The sentence for a step refused because of the job's origin, when one was (the job's report says it).
     refusal: str = ""
+    # The sentence for a goal that fits several things and does not say which, when that ended the job.
+    unclear: str = ""
     # A scheduled run or a recording's replay: beside its list, reads and steps with nothing at stake may run
     # (pilot.security.source_scope.harmless_beside_list), within the maker's ceiling.
     harmless_beside_list: bool = False
@@ -411,6 +414,7 @@ class AutonomousExecutor:
         self._broadcast: Callable[[str, Any], Coroutine[Any, Any, None]] | None = None
         self._speech: Callable[[str, str, str], Coroutine[Any, Any, Any]] | None = None
         self._approval: Callable[[AutonomousJob, ActionPlan, str], Coroutine[Any, Any, bool]] | None = None
+        self._unclear: Callable[[str, ActionPlan], Awaitable[str]] | None = None
         self._jobs: dict[str, AutonomousJob] = {}
         self._active_tasks: dict[str, asyncio.Task[None]] = {}
         self._stopping = False
@@ -422,6 +426,11 @@ class AutonomousExecutor:
     def set_speech(self, fn: Callable[[str, str, str], Coroutine[Any, Any, Any]]) -> None:
         """Set the shared companion speech coordinator."""
         self._speech = fn
+
+    def set_unclear(self, fn: Callable[[str, ActionPlan], Awaitable[str]]) -> None:
+        """Set what says in one sentence that a plan guessed between several things its goal fits, or "". Nobody is
+        asked during a job: the job ends with that sentence (pilot.agents.clarify)."""
+        self._unclear = fn
 
     def set_orchestrator(self, orchestrator: Any) -> None:
         """Route autonomous plans through executable specialist agents."""
@@ -748,6 +757,8 @@ class AutonomousExecutor:
                 job.result_summary = "All steps failed."
             if job.refusal:
                 job.result_summary = job.refusal  # the one sentence: a step this job's origin may not run
+            elif job.unclear:
+                job.result_summary = job.unclear  # the one sentence: what the goal does not say
 
         except asyncio.CancelledError:
             if self._stopping and job.status != JobStatus.CANCELLED:
@@ -1337,6 +1348,13 @@ class AutonomousExecutor:
                         )
                         step.error = f"The plan needed actions outside the approved list: {', '.join(outside)}"
                         continue
+                if self._unclear is not None and not job.dry_run and completed_action_types <= _READ_ONLY_NAMES:
+                    # Until the first step that changes something: after it, files the job itself made would match too.
+                    unclear = await self._unclear(goal, plan)
+                    if unclear:
+                        job.unclear = step.error = unclear
+                        progress.append(f"Round {round_index + 1}: {unclear}")
+                        break
                 is_desktop_round = any(action.action_type in _DESKTOP_LOOP_ACTIONS for action in plan.actions)
                 if vision_disabled and is_desktop_round:
                     step.error = "Screen vision is disabled; interactive actions were not executed."
