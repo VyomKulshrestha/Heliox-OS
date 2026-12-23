@@ -9,7 +9,9 @@ stops for approval. ``as_typed`` takes the few such steps that are exactly one o
 
 - a plain ``mkdir`` of a folder that a later file step of the plan puts something into: file_write, file_copy and
   file_move make the folder they write to, so the step goes;
-- a plain ``move`` or ``copy`` of one full path to another: file_move or file_copy, which can be undone;
+- a plain ``move`` or ``copy`` of one full path to another: file_move or file_copy, which can be undone. What is plain
+  depends on the shell that would run the step (``_command``): "/y" is a switch to cmd and a path to bash, and
+  PowerShell's move refuses to replace a file where cmd's and bash's replace it, as file_move does;
 - code after a page fetch that prints the page's title: the fetch's own answer names it, so the step goes; code that
   prints the page's text: api_scrape, which returns it.
 
@@ -28,9 +30,11 @@ import ast
 import logging
 import ntpath
 import os
+import posixpath
 import re
 from collections.abc import Sequence
 from pathlib import PurePosixPath, PureWindowsPath
+from types import ModuleType
 from urllib.parse import urlsplit
 
 from pilot.actions import Action, ActionType, ApiRequestParams, FileParams
@@ -69,7 +73,7 @@ def repository_files(repo: str, files: Sequence[str]) -> list[str]:
     """``files`` of a git step in the repository ``repo``, each relative name as its full path when that stays inside
     ``repo`` ("." is ``repo`` itself, every change). A name that leaves it, and every name when ``repo`` is not a full
     path, stays as written, for the validator to refuse."""
-    if not (PureWindowsPath if os.name == "nt" else PurePosixPath)(repo or "").is_absolute():
+    if not full_path(repo):
         return list(files)
     return [_repository_file(repo, name) if isinstance(name, str) else name for name in files]
 
@@ -83,13 +87,30 @@ _ASKS_FOR_CODE = re.compile(
 )
 # Anything a shell would expand, join or redirect: such a line is more than its one path.
 _SHELL_MEANING = re.compile(r"[*?%$`~|&;<>(){}\[\]!^\n\r\"']")
+# cmd also splits a line at , and = and joins two files at +; PowerShell makes a list at , and reads curly quotes as
+# quotes.
+_WINDOWS_MEANING = re.compile("[,=+\u2018\u2019\u201a\u201b\u201c\u201d\u201e]")
 _FILE_STEPS = frozenset({ActionType.FILE_WRITE, ActionType.FILE_COPY, ActionType.FILE_MOVE})
-_MOVES = {
-    "move": ActionType.FILE_MOVE,
-    "mv": ActionType.FILE_MOVE,
-    "copy": ActionType.FILE_COPY,
-    "cp": ActionType.FILE_COPY,
-}
+_CMD, _POWERSHELL, _POSIX = "cmd", "powershell", "posix"
+_MOVES = {"mv": ActionType.FILE_MOVE, "cp": ActionType.FILE_COPY}
+_WINDOWS_MOVES = {**_MOVES, "move": ActionType.FILE_MOVE, "copy": ActionType.FILE_COPY}
+_INTERPRETERS = {
+    "powershell": _POWERSHELL, "pwsh": _POWERSHELL, "cmd": _CMD, "bash": _POSIX, "sh": _POSIX, "zsh": _POSIX,
+}  # fmt: skip
+# One word of a line, whole: quoted from end to end, or with no quote in it. 'a"b c"' and '"a""b"' are neither.
+_WORD = re.compile(r"""[ \t]*(?:"([^"]*)"|'([^']*)'|([^\s"']+))(?=[ \t]|$)""")
+
+
+def _paths(windows: bool) -> ModuleType:
+    return ntpath if windows else posixpath
+
+
+def full_path(text: str, windows: bool | None = None) -> bool:
+    """Whether ``text`` is a full path on Windows, or on Linux and macOS (None: on this computer). "C:/a.txt" is a
+    relative name on Linux, "/a.txt" has no drive on Windows, and "~/a.txt" is full on neither."""
+    if windows is None:
+        windows = os.name == "nt"
+    return (PureWindowsPath if windows else PurePosixPath)(text or "").is_absolute()
 
 
 def _plain(action: Action) -> bool:
@@ -104,44 +125,71 @@ def _plain(action: Action) -> bool:
     )
 
 
-def _command(action: Action) -> list[str]:
-    """The words of a shell step that is one plain command, quotes read; [] for any other step."""
-    if not _plain(action):
+def _words(line: str, quotes: str) -> list[str]:
+    """The words of one line, when each is whole and no quote but those in ``quotes`` is used; else []."""
+    line = line.strip(" \t")
+    if any(mark in line and mark not in quotes for mark in "\"'"):
         return []
+    words, at = [], 0
+    while at < len(line):
+        found = _WORD.match(line, at)
+        if found is None:
+            return []
+        words.append(next(group for group in found.groups() if group is not None))
+        at = found.end()
+    return words
+
+
+def _command(action: Action, windows: bool) -> tuple[str, list[str]]:
+    """The shell that would run a step and the words it would read, for a step that is one plain command, as
+    pilot.system.command_line and platform_detect.run_shell_script run it; ("", []) for any other step."""
+    if not _plain(action):
+        return "", []
     params = action.parameters
     if action.action_type == ActionType.SHELL_COMMAND:
-        words = [str(getattr(params, "command", "") or ""), *map(str, getattr(params, "args", None) or [])]
-        if not any('"' in word or "'" in word for word in words):
-            return words
-        line = " ".join(words)
-    elif action.action_type == ActionType.SHELL_SCRIPT:
-        line = str(getattr(params, "script", "") or "").strip()
-    else:
-        return []
-    if "\n" in line:
-        return []
-    found = re.findall(r"\"([^\"]*)\"|'([^']*)'|(\S+)", line)
-    return [double or single or bare for double, single, bare in found]
+        command, args = str(getattr(params, "command", "") or ""), list(map(str, getattr(params, "args", None) or []))
+        shell = _CMD if windows else _POSIX
+        if args or not windows:
+            return shell, [command, *args]  # each argument is one word as it is: a quote in it is part of the name
+        return shell, _words(command, '"')  # a whole line as the command is taken apart on Windows only
+    if action.action_type != ActionType.SHELL_SCRIPT:
+        return "", []
+    named = str(getattr(params, "interpreter", None) or ("powershell" if windows else "bash"))
+    shell = _INTERPRETERS.get(named, "")
+    if not shell or (shell == _POSIX) is windows:
+        return "", []  # bash on Windows and PowerShell on Linux have paths and commands of their own
+    # A quoted name in a cmd script is changed on its way to cmd.
+    line = str(getattr(params, "script", "") or "").strip()
+    return shell, _words(line, "" if shell == _CMD else "\"'")
 
 
-def _full_path(text: str) -> bool:
-    """One full path, by this computer's rules, with nothing in it a shell reads ("/y" on Windows is a switch)."""
-    if not text or _SHELL_MEANING.search(text):
+def _is_place(text: str, shell: str) -> bool:
+    """One full path, as ``shell`` reads it, with nothing in it the shell reads as more than a name."""
+    windows = shell != _POSIX
+    if not full_path(text, windows) or _SHELL_MEANING.search(text):
         return False
-    return PureWindowsPath(text).is_absolute() if os.name == "nt" else text.startswith("/") and "\\" not in text
+    if not windows:
+        return "\\" not in text
+    return not _WINDOWS_MEANING.search(text) and not (shell == _CMD and "/" in text)
 
 
-def _folder_made(action: Action) -> str:
+def _folder_made(action: Action, windows: bool) -> str:
     """The one folder a plain mkdir step makes; "" for any other step."""
-    words = _command(action)
-    if len(words) < 2 or words[0].casefold() not in {"mkdir", "md"}:
+    shell, words = _command(action, windows)
+    if len(words) < 2:
         return ""
-    rest = [word for word in words[1:] if word not in {"-p", "--parents"}]
-    return os.path.normpath(rest[0]) if len(rest) == 1 and _full_path(rest[0]) else ""
+    name = words[0].casefold() if windows else words[0]
+    if name != "mkdir" and not (windows and name == "md"):
+        return ""
+    # To cmd "-p" is a second folder.
+    also = {_POSIX: {"-p", "--parents"}, _POWERSHELL: {"-p"}}.get(shell, set())
+    rest = [word for word in words[1:] if word not in also]
+    return _paths(windows).normpath(rest[0]) if len(rest) == 1 and _is_place(rest[0], shell) else ""
 
 
-def _same(one: str, other: str) -> bool:
-    return os.path.normcase(os.path.normpath(one)) == os.path.normcase(os.path.normpath(other))
+def _same(one: str, other: str, windows: bool) -> bool:
+    paths = _paths(windows)
+    return paths.normcase(paths.normpath(one)) == paths.normcase(paths.normpath(other))
 
 
 def _written_path(action: Action) -> str:
@@ -149,30 +197,31 @@ def _written_path(action: Action) -> str:
     return str((params.path if action.action_type == ActionType.FILE_WRITE else params.destination) or "")
 
 
-def _without_folder_steps(actions: list[Action]) -> list[Action]:
+def _without_folder_steps(actions: list[Action], windows: bool) -> list[Action]:
+    paths = _paths(windows)
     kept = list(actions)
     for index in range(len(kept) - 1, -1, -1):
-        folder = _folder_made(kept[index])
+        folder = _folder_made(kept[index], windows)
         if not folder:
             continue
         users: list[int] = []
         for later in range(index + 1, len(kept)):
             step = kept[later]
-            if _folder_made(step):
+            if _folder_made(step, windows):
                 continue
             if step.action_type not in _FILE_STEPS:
                 break  # a step that may need the folder to be there: nothing after it counts
-            if _full_path_inside(_written_path(step), folder):
+            if _full_path_inside(_written_path(step), folder, windows):
                 users.append(later)
         if not users:
             continue
-        into = [later for later in users if _same(_written_path(kept[later]), folder)]
+        into = [later for later in users if _same(_written_path(kept[later]), folder, windows)]
         if any(kept[later].action_type == ActionType.FILE_WRITE or kept[later].parameters.recursive for later in into):
             continue
         for later in into:
             # "move a.txt to archive" meant into the folder just made: without that step it would name the file.
             step = kept[later]
-            inside = os.path.join(folder, ntpath.basename(step.parameters.path.rstrip("\\/").replace("/", "\\")))
+            inside = paths.join(folder, paths.basename(paths.normpath(step.parameters.path)))
             kept[later] = step.model_copy(
                 update={"parameters": step.parameters.model_copy(update={"destination": inside})}
             )
@@ -181,17 +230,38 @@ def _without_folder_steps(actions: list[Action]) -> list[Action]:
     return kept
 
 
-def _full_path_inside(path: str, folder: str) -> bool:
-    return os.path.isabs(path) and _inside(os.path.normpath(path), folder)
+def _full_path_inside(path: str, folder: str, windows: bool) -> bool:
+    paths = _paths(windows)
+    if not full_path(path, windows):
+        return False
+    path, folder = paths.normcase(paths.normpath(path)), paths.normcase(folder)
+    try:
+        return paths.commonpath([path, folder]) == folder
+    except ValueError:  # two drives
+        return False
 
 
-def _typed_move(action: Action) -> Action:
-    words = _command(action)
-    kind = _MOVES.get(words[0].casefold()) if len(words) == 3 else None
-    if kind is None or action.expect is not None or not (_full_path(words[1]) and _full_path(words[2])):
+def _typed_move(action: Action, earlier: Sequence[Action], windows: bool) -> Action:
+    shell, words = _command(action, windows)
+    if len(words) != 3 or action.expect is not None:
         return action
+    kind = _WINDOWS_MOVES.get(words[0].casefold()) if windows else _MOVES.get(words[0])
+    source, destination = words[1:]
+    if kind is None or not (_is_place(source, shell) and _is_place(destination, shell)):
+        return action
+    if source.endswith(("/", "\\")) or destination.endswith(("/", "\\")):
+        return action  # "into that folder, which has to be there": the file action would make a file of that name
+    if kind is ActionType.FILE_COPY:
+        if os.path.isdir(source):
+            return action  # each shell does something else with a folder, and file_copy refuses it
+    elif os.path.lexists(os.path.join(destination, _paths(windows).basename(source))):
+        return action  # moved into a folder that holds that name: a shell replaces it, file_move does not
+    if shell == _POWERSHELL and kind is ActionType.FILE_MOVE:
+        # It refuses to replace a file, which file_move does. Nothing before it in the plan may put one there either.
+        if os.path.isfile(destination) or not all(_folder_made(step, windows) for step in earlier):
+            return action
     logger.info("Plan: a plain %s command is the %s action", words[0], kind.value)
-    return Action(action_type=kind, target=words[1], parameters=FileParams(path=words[1], destination=words[2]))
+    return Action(action_type=kind, target=source, parameters=FileParams(path=source, destination=destination))
 
 
 # ── code that only reads a fetched page's title or text ──────────────────────────────────────────────────────────
@@ -311,13 +381,16 @@ def _read_page_steps(actions: list[Action]) -> tuple[list[Action], str]:
     return [*actions[:-2], fetch], f"Fetch the page at {host} and give its {part}."
 
 
-def as_typed(actions: Sequence[Action], request: str) -> tuple[list[Action], str]:
+def as_typed(actions: Sequence[Action], request: str, *, windows: bool | None = None) -> tuple[list[Action], str]:
     """``actions`` with each shell or code step that is exactly one of Heliox's own actions replaced by it (see the
-    module's text), and the plan's new explanation when the old one described a step that is gone, else ""."""
+    module's text), and the plan's new explanation when the old one described a step that is gone, else "". ``windows``:
+    the system whose shells would run the steps (None: this computer's)."""
+    windows = os.name == "nt" if windows is None else windows
     steps = list(actions)
     if _ASKS_FOR_CODE.search(_without_paths(request)):
         return steps, ""
-    steps = _without_folder_steps([_typed_move(step) for step in steps])
+    steps = [_typed_move(step, steps[:index], windows) for index, step in enumerate(steps)]
+    steps = _without_folder_steps(steps, windows)
     return _read_page_steps(steps)
 
 
