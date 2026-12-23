@@ -591,8 +591,12 @@ class BargeInWatcher:
         finally:
             # The next piece of the reply starts from what this one heard of Heliox (BargeInGate.seed).
             with contextlib.suppress(Exception):
-                # A piece just cut is still heard until the device has played what it held.
-                self.listener.barge_echo = (self.clock() + _output_line.still_heard_for(), self.gate.echo_samples())
+                # A piece just cut is still heard until the device has played what it held. One this watch stops is cut
+                # right after it, so its fade and the open line's own latency are still to come.
+                heard_for = _output_line.still_heard_for()
+                if self.detected_at is not None:
+                    heard_for = max(heard_for, FADE_SECONDS + _output_line.output_latency())
+                self.listener.barge_echo = (self.clock() + heard_for, self.gate.echo_samples())
 
     async def _wait_for_speech_start(self, timeout: float | None = None) -> bool:
         deadline = None if timeout is None else self.clock() + timeout
@@ -4414,6 +4418,7 @@ class ContinuousVoiceListener:
         self._running = False
         self._task: asyncio.Task[None] | None = None
         self._transcriber_warmup_task: asyncio.Task[None] | None = None
+        self._turn_warmup_task: asyncio.Task[None] | None = None  # turn-taking switched on while listening
         # Set when every recogniser has run its first inference (_warm_recognisers); None before start().
         self._warmed: asyncio.Event | None = None
         # After a recogniser ran out of memory: the Whisper size used instead, and Parakeet set aside (_out_of_memory).
@@ -4927,10 +4932,10 @@ class ContinuousVoiceListener:
         hearing = asr_process.recognisers()
         stopped = (await asyncio.to_thread(hearing.status))["stopped"]
         hearing.on_stop = self._recognisers_stopped
+        self._loop = asyncio.get_running_loop()  # before the first notice: _schedule sends nothing without it
         self._recogniser_missing_said = False
         self._note_recogniser_missing()  # listening starts anyway: the voice bar says what is missing
         self._warmed = asyncio.Event()
-        self._loop = asyncio.get_running_loop()
         if stopped:
             self._say_recognisers_stopped(hearing.status(), new=False)  # not tried again until the person asks
         elif self._on_status:
@@ -5024,7 +5029,7 @@ class ContinuousVoiceListener:
         wants_streaming = voice.transcription_engine == "streaming"
         if (smart and self._turn_detector is None) or (wants_streaming and self._streaming is None):
             # Turned on while listening: load in the background and use the plain path until it is ready.
-            asyncio.ensure_future(self._warm_turn_taking())
+            self._schedule(self._start_turn_warmup)
         recorder.turn_detector = (
             self._turn_detector if smart and self._turn_detector is not None and self._turn_detector.ready else None
         )
@@ -5063,6 +5068,16 @@ class ContinuousVoiceListener:
         return bool(text) and (
             is_short_decision(text) or is_safe_fast_phrase(text) or voice_words.is_control_word(text, language)
         )
+
+    async def _start_turn_warmup(self) -> None:
+        if self._running and (self._turn_warmup_task is None or self._turn_warmup_task.done()):
+            self._turn_warmup_task = asyncio.create_task(self._warm_turn_taking_quietly())
+
+    async def _warm_turn_taking_quietly(self) -> None:
+        try:
+            await self._warm_turn_taking()
+        except Exception as error:  # the plain path goes on without it
+            logger.warning("Turn taking could not be loaded: %s", error)
 
     async def _warm_turn_taking(self) -> None:
         """Load Smart Turn and, when chosen, the streaming recognizer before the first utterance."""
@@ -5374,10 +5389,11 @@ class ContinuousVoiceListener:
             await asyncio.gather(self._capture_watch_task, return_exceptions=True)
         self._capture_watch_task = None
 
-        if self._transcriber_warmup_task and not self._transcriber_warmup_task.done():
-            self._transcriber_warmup_task.cancel()
-            await asyncio.gather(self._transcriber_warmup_task, return_exceptions=True)
-        self._transcriber_warmup_task = None
+        for warming in (self._transcriber_warmup_task, self._turn_warmup_task):
+            if warming and not warming.done():
+                warming.cancel()
+                await asyncio.gather(warming, return_exceptions=True)
+        self._transcriber_warmup_task = self._turn_warmup_task = None
 
         current = asyncio.current_task()
         command_tasks = tuple(task for task in self._command_tasks if task is not current)
