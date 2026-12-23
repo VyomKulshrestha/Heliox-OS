@@ -1,12 +1,8 @@
 name: Plugin Marketplace Validation
 
 on:
+  # Runs on every pull request (no paths filter) because branch protection requires this job's check.
   pull_request:
-    paths:
-      - "plugins/**"
-      - "scripts/validate_marketplace.py"
-      - "daemon/pilot/plugins/marketplace.py"
-      - ".github/workflows/marketplace.yml"
   push:
     branches: [main]
     paths:
