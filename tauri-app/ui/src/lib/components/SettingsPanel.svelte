@@ -13,6 +13,7 @@
   import TalkModel from "./TalkModel.svelte";
   import PlannerModel from "./PlannerModel.svelte";
   import BudgetSpent from "./BudgetSpent.svelte";
+  import RecogniserStoppedRow from "./RecogniserStoppedRow.svelte";
   import SpeechDriverErrorsRow from "./SpeechDriverErrorsRow.svelte";
   import LocalVoices from "./LocalVoices.svelte";
   import { pocketVoicesOffered } from "../firstRun";
@@ -2115,6 +2116,7 @@
 
     <SpeechDriverErrorsRow />
     <LocalVoices />
+    <RecogniserStoppedRow />
   </section>
 
   <section class="settings-group">
