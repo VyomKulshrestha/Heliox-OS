@@ -14,7 +14,6 @@ from __future__ import annotations
 import functools
 import logging
 import os
-import plistlib
 import sys
 from collections.abc import Callable, Iterable
 from pathlib import Path
@@ -87,6 +86,8 @@ def bundle_display_name(exe: str, read: Callable[[Path], bytes] = Path.read_byte
     for index in range(len(parts) - 1, -1, -1):
         if parts[index].endswith(".app"):
             try:
+                import plistlib  # brings the XML parser, and only a macOS app bundle needs it
+
                 info = plistlib.loads(read(Path(*parts[: index + 1]) / "Contents" / "Info.plist"))
             except Exception:
                 return ""

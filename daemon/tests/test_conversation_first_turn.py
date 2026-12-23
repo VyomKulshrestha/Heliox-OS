@@ -144,4 +144,7 @@ async def test_the_code_handlers_modules_are_imported_when_the_listener_starts(m
     await server._warm_code_handlers()
     assert "pilot.agents.screen_vision" in imported  # the screen read's
     assert "pilot.workflows.user_profile" in imported  # read from _profile_request's own source
+    # A request that becomes a task: its reply's sentences, and what its steps and approvals call.
+    assert {"pilot.response_contract", "pilot.system.desktop_observe"} <= set(imported)
+    assert {"pilot.live.spoken", "pilot.security.autorun_places", "pilot.system.late_start"} <= set(imported)
     assert all(name.startswith("pilot.") for name in imported)

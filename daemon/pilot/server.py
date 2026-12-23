@@ -17895,11 +17895,12 @@ class PilotServer:
             warm_output_line()
 
     async def _warm_code_handlers(self) -> None:
-        """Import, in a worker thread, every module the code handlers and the screen read import on first use, so the
-        first spoken turn of the day does not pay for it on the event loop (0.25 s in the code handlers and 0.55 to
-        0.75 s in the screen read on the bench, 13 November; every later turn 0.00). The modules are read from the
-        handlers' own source, so a handler added later is covered without a list to keep. Imports only: nothing is
-        asked, read or changed."""
+        """Import, in a worker thread, every module the code handlers, a request that becomes a task
+        (_handle_execute_inner, its reply's sentences included) and the screen read import on first use, so the first
+        spoken turn of the day does not pay for it on the event loop (0.25 s in the code handlers and 0.55 to 0.75 s
+        in the screen read on the bench, 13 November; every later turn 0.00). The modules are read from the handlers'
+        own source, so a handler added later is covered without a list to keep. Imports only: nothing is asked, read
+        or changed."""
         import ast
         import importlib
         import inspect
@@ -17907,7 +17908,10 @@ class PilotServer:
 
         def modules() -> list[str]:
             found = {"pilot.agents.screen_vision", "pilot.conversation.adapters", "pilot.workflows.routines"}
-            for handler in self._code_handlers():
+            # Imported by what a task calls, not named in the sources read below.
+            found |= {"pilot.live.spoken", "pilot.security.autorun_places", "pilot.task_reply"}
+            found |= {"pilot.system.late_start", "pilot.workflows.activity_timeline"}
+            for handler in (*self._code_handlers(), self._handle_execute_inner):
                 try:
                     tree = ast.parse(textwrap.dedent(inspect.getsource(handler)))
                 except (OSError, TypeError, SyntaxError):
