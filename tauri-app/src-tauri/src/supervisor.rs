@@ -511,11 +511,22 @@ pub(crate) fn kill_tree(child: &mut Child) {
     use sysinfo::{Pid, ProcessesToUpdate, System};
 
     let root = child.id();
-    let mut system = System::new();
-    system.refresh_processes(ProcessesToUpdate::All, true);
+    // Without the process list the daemon itself (and on macOS and Linux its group) is still ended below.
+    let system = match System::new() {
+        Ok(mut system) => {
+            system.refresh_processes(ProcessesToUpdate::All, true);
+            Some(system)
+        }
+        Err(error) => {
+            eprintln!(
+                "[Heliox OS] Could not list the daemon's child processes to end them: {error}"
+            );
+            None
+        }
+    };
     let links: Vec<Link> = system
-        .processes()
         .iter()
+        .flat_map(|system| system.processes())
         .map(|(pid, process)| Link {
             pid: pid.as_u32(),
             parent: process.parent().map(|parent| parent.as_u32()),
@@ -536,7 +547,10 @@ pub(crate) fn kill_tree(child: &mut Child) {
     }
     let _ = child.kill();
     for pid in tree {
-        if let Some(process) = system.process(Pid::from_u32(pid)) {
+        if let Some(process) = system
+            .as_ref()
+            .and_then(|system| system.process(Pid::from_u32(pid)))
+        {
             process.kill();
         }
     }
@@ -775,7 +789,7 @@ mod tests {
             .spawn()
             .expect("a shell");
         let tree_of = |root: u32| {
-            let mut system = System::new();
+            let mut system = System::new().expect("the process list");
             system.refresh_processes(ProcessesToUpdate::All, true);
             let links: Vec<Link> = system
                 .processes()
@@ -817,7 +831,7 @@ mod tests {
             left.retain(|pid| alive.contains(pid));
             std::thread::sleep(Duration::from_millis(100));
         }
-        let mut system = System::new();
+        let mut system = System::new().expect("the process list");
         system.refresh_processes(ProcessesToUpdate::All, true);
         let names: Vec<String> = left
             .iter()

@@ -226,7 +226,7 @@ fn last_daemon_exit(control: &Path) -> String {
 /// Every process the check started (wrappers, daemons and what they started) that is still running, as "pid name".
 fn still_running(control: &Path) -> Vec<String> {
     let pids = started_pids(control);
-    let mut system = sysinfo::System::new();
+    let mut system = sysinfo::System::new().expect("the process list");
     system.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
     pids.lines()
         .filter_map(|line| line.trim().parse::<u32>().ok())
@@ -329,7 +329,7 @@ fn started_pids(control: &Path) -> String {
 
 /// End every process the check wrote down, whatever state it is in (a suspended one included).
 fn end_started(control: &Path) {
-    let mut system = sysinfo::System::new();
+    let mut system = sysinfo::System::new().expect("the process list");
     system.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
     for pid in started_pids(control)
         .lines()

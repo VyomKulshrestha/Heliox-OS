@@ -692,26 +692,56 @@ fn clear_log_file(log_path: &std::path::Path) -> Result<String, String> {
 pub fn restart_agents() -> Result<String, String> {
     Err("No managed agent supervisor is configured; no agents were restarted".into())
 }
+/// What the window shows in place of a reading the system did not give.
+const UNAVAILABLE: &str = "Unavailable";
+
+/// The processor and memory readings, or None when the system does not give them.
+fn system_readings() -> Option<System> {
+    match System::new_all() {
+        Ok(mut sys) => {
+            sys.refresh_all();
+            Some(sys)
+        }
+        Err(error) => {
+            eprintln!("[Heliox OS] Could not read the system's processor and memory use: {error}");
+            None
+        }
+    }
+}
+
 #[tauri::command]
 pub fn system_scan() -> serde_json::Value {
-    let mut sys = System::new_all();
-    sys.refresh_all();
-    let total_mem = sys.total_memory() / (1024 * 1024);
-    let used_mem = sys.used_memory() / (1024 * 1024);
+    scan_of(system_readings().as_ref(), System::uptime().ok())
+}
+
+fn scan_of(sys: Option<&System>, uptime: Option<u64>) -> serde_json::Value {
+    let unavailable = || serde_json::json!(UNAVAILABLE);
     serde_json::json!({
         "scan_scope": "Resource telemetry only; no malware or threat scan was performed",
-        "host_os": format!("{} ({})", System::name().unwrap_or_else(|| "Windows".into()), System::os_version().unwrap_or_else(|| "10/11".into())),
-        "cpu_processor": sys.cpus().first().map(|c| c.brand().trim().to_string()).unwrap_or_default(),
-        "active_threads": sys.cpus().len(),
-        "memory_utilization": format!("{} MB / {} MB ({:.0}%)", used_mem, total_mem, (used_mem as f32 / total_mem as f32) * 100.0),
-        "system_uptime": format!("{}h {}m", System::uptime() / 3600, (System::uptime() % 3600) / 60)
+        "host_os": format!("{} ({})", System::name().unwrap_or_else(|_| "Windows".into()), System::os_version().unwrap_or_else(|_| "10/11".into())),
+        "cpu_processor": sys.map_or_else(unavailable, |sys| {
+            serde_json::json!(sys.cpus().first().map(|c| c.brand().trim().to_string()).unwrap_or_default())
+        }),
+        "active_threads": sys.map_or_else(unavailable, |sys| serde_json::json!(sys.cpus().len())),
+        "memory_utilization": sys.map_or_else(unavailable, |sys| {
+            let total_mem = sys.total_memory() / (1024 * 1024);
+            let used_mem = sys.used_memory() / (1024 * 1024);
+            serde_json::json!(format!("{} MB / {} MB ({:.0}%)", used_mem, total_mem, (used_mem as f32 / total_mem as f32) * 100.0))
+        }),
+        "system_uptime": uptime.map_or_else(unavailable, |uptime| {
+            serde_json::json!(format!("{}h {}m", uptime / 3600, (uptime % 3600) / 60))
+        })
     })
 }
 #[tauri::command]
 pub fn get_uptime() -> String {
-    let mut sys = System::new_all();
-    sys.refresh_all();
-    let uptime = System::uptime();
+    uptime_text(System::uptime().ok())
+}
+
+fn uptime_text(uptime: Option<u64>) -> String {
+    let Some(uptime) = uptime else {
+        return UNAVAILABLE.into();
+    };
     let days = uptime / 86400;
     let hours = (uptime % 86400) / 3600;
     let mins = (uptime % 3600) / 60;
@@ -719,23 +749,27 @@ pub fn get_uptime() -> String {
 }
 #[tauri::command]
 pub fn get_dashboard_status() -> serde_json::Value {
-    use sysinfo::System;
-    let mut sys = System::new_all();
-    sys.refresh_all();
+    dashboard_of(system_readings().as_ref(), crate::daemon_port_answers())
+}
+
+fn dashboard_of(sys: Option<&System>, connected: bool) -> serde_json::Value {
     serde_json::json!({
-        "connected": crate::daemon_port_answers(),
+        "connected": connected,
         "agents": serde_json::Value::Null,
-        "cpu": format!(
-            "{:.0}%",
-            sys.global_cpu_usage()
+        "cpu": sys.map_or_else(
+            || UNAVAILABLE.to_string(),
+            |sys| format!("{:.0}%", sys.global_cpu_usage())
         ),
-        "memory": format!(
-            "{:.0}%",
-            (sys.used_memory() as f32
-            / sys.total_memory() as f32) * 100.0
+        "memory": sys.map_or_else(
+            || UNAVAILABLE.to_string(),
+            |sys| format!(
+                "{:.0}%",
+                (sys.used_memory() as f32
+                / sys.total_memory() as f32) * 100.0
+            )
         ),
-        "network_up": "Unavailable",
-        "network_down": "Unavailable"
+        "network_up": UNAVAILABLE,
+        "network_down": UNAVAILABLE
     })
 }
 
@@ -1168,6 +1202,24 @@ mod tests {
     }
 
     #[test]
+    fn a_reading_the_system_does_not_give_is_said_to_be_unavailable() {
+        let scan = scan_of(None, None);
+        for name in [
+            "cpu_processor",
+            "active_threads",
+            "memory_utilization",
+            "system_uptime",
+        ] {
+            assert_eq!(scan[name], "Unavailable", "{name}");
+        }
+        let dashboard = dashboard_of(None, false);
+        assert_eq!(dashboard["cpu"], "Unavailable");
+        assert_eq!(dashboard["memory"], "Unavailable");
+        assert_eq!(uptime_text(None), "Unavailable");
+        assert_eq!(uptime_text(Some(90_061)), "1d 1h 1m");
+    }
+
+    #[test]
     fn restart_fails_when_no_supervisor_exists() {
         assert!(restart_agents().is_err());
     }
@@ -1177,7 +1229,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!(
             "heliox-log-test-{}-{}.log",
             std::process::id(),
-            System::uptime()
+            System::uptime().expect("the system's uptime")
         ));
         std::fs::write(&path, "recorded evidence\n").unwrap();
         assert_eq!(clear_log_file(&path).unwrap(), "Daemon log cleared");

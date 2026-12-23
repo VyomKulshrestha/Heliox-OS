@@ -108,9 +108,15 @@ fn daemon_child_started(child: &mut Child, source: &str) -> bool {
     }
 }
 
+/// The error the window gets when the system does not give a reading; its monitors then say the readings are
+/// unavailable instead of showing a number.
+fn no_reading(error: sysinfo::Error) -> String {
+    format!("The system's readings are unavailable: {error}")
+}
+
 #[tauri::command]
-fn get_system_stats() -> serde_json::Value {
-    let mut system = System::new_all();
+fn get_system_stats() -> Result<serde_json::Value, String> {
+    let mut system = System::new_all().map_err(no_reading)?;
     system.refresh_cpu_all();
     // CPU
     let cpu = system.global_cpu_usage();
@@ -120,25 +126,35 @@ fn get_system_stats() -> serde_json::Value {
         .map(|c| c.brand().to_string())
         .unwrap_or_default();
     let total_ram_gb = system.total_memory() / 1024 / 1024 / 1024;
-    let disks_info = Disks::new_with_refreshed_list();
-    let mut disk_size = 0;
-    for disk in &disks_info {
-        disk_size += disk.total_space() / 1024 / 1024 / 1024;
-    }
+    // The disks are read on their own: when they cannot be, the processor and memory are still shown.
+    let disks = match Disks::new_with_refreshed_list() {
+        Ok(disks) => Some(disks),
+        Err(error) => {
+            eprintln!("[Heliox OS] {}", no_reading(error));
+            None
+        }
+    };
+    let disk_size = disks.as_ref().map(|disks| {
+        disks
+            .iter()
+            .map(|disk| disk.total_space() / 1024 / 1024 / 1024)
+            .sum::<u64>()
+    });
     // RAM
     let total_memory = system.total_memory();
     let used_memory = system.used_memory();
     let ram = (used_memory as f64 / total_memory as f64) * 100.0;
     // DISKS
-    let disks = Disks::new_with_refreshed_list();
-    let mut total_disk = 0;
-    let mut used_disk = 0;
-    for disk in &disks {
-        total_disk += disk.total_space();
-        used_disk += disk.total_space() - disk.available_space();
-    }
-    let disk = (used_disk as f64 / total_disk as f64) * 100.0;
-    serde_json::json!({
+    let disk = disks.as_ref().map(|disks| {
+        let mut total_disk = 0;
+        let mut used_disk = 0;
+        for disk in disks {
+            total_disk += disk.total_space();
+            used_disk += disk.total_space() - disk.available_space();
+        }
+        (used_disk as f64 / total_disk as f64) * 100.0
+    });
+    Ok(serde_json::json!({
     "cpu": cpu,
     "ram": ram,
     "disk": disk,
@@ -148,12 +164,12 @@ fn get_system_stats() -> serde_json::Value {
     "cpu_usage": cpu,
     "total_ram": total_ram_gb,
     "disk_size": disk_size
-    })
+    }))
 }
 
 #[tauri::command]
-fn system_info() -> serde_json::Value {
-    let mut system = System::new_all();
+fn system_info() -> Result<serde_json::Value, String> {
+    let mut system = System::new_all().map_err(no_reading)?;
     system.refresh_all();
     let total_memory = system.total_memory();
     let used_memory = system.used_memory();
@@ -162,7 +178,7 @@ fn system_info() -> serde_json::Value {
     } else {
         (used_memory as f64 / total_memory as f64) * 100.0
     };
-    let disks = Disks::new_with_refreshed_list();
+    let disks = Disks::new_with_refreshed_list().map_err(no_reading)?;
     let disk_total: u64 = disks.iter().map(|disk| disk.total_space()).sum();
     let disk_used: u64 = disks
         .iter()
@@ -174,7 +190,7 @@ fn system_info() -> serde_json::Value {
         (disk_used as f64 / disk_total as f64) * 100.0
     };
 
-    serde_json::json!({
+    Ok(serde_json::json!({
         "status": "ok",
         "cpu_percent": system.global_cpu_usage(),
         "memory_percent": memory_percent,
@@ -183,9 +199,9 @@ fn system_info() -> serde_json::Value {
         "disk_percent": disk_percent,
         "disk_used": disk_used,
         "disk_total": disk_total,
-        "hostname": System::host_name().unwrap_or_else(|| "HELIOX".to_string()),
-        "uptime_seconds": System::uptime(),
-    })
+        "hostname": System::host_name().unwrap_or_else(|_| "HELIOX".to_string()),
+        "uptime_seconds": System::uptime().map_err(no_reading)?,
+    }))
 }
 
 #[tauri::command]
@@ -706,8 +722,8 @@ mod startup_tests {
 
     #[test]
     fn offline_system_info_uses_real_host_units() {
-        let info = system_info();
-        let stats = get_system_stats();
+        let info = system_info().expect("the system's readings");
+        let stats = get_system_stats().expect("the system's readings");
 
         assert_eq!(info["status"], "ok");
         assert!(info["memory_total"].as_u64().unwrap_or(0) > 1024 * 1024);
