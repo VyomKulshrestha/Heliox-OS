@@ -20,7 +20,7 @@ serde_json = "1"
 tokio = { version = "1", features = ["full"] }
 tokio-tungstenite = "0.30"
 futures-util = "0.3"
-dirs = "6"
+dirs = "7"
 
 sysinfo = "0.40"
 
