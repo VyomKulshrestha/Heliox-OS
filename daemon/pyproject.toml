@@ -164,7 +164,7 @@ voice = [
     "soundcard>=0.4.3",
     "faster-whisper>=1.1,<2",
     # Streaming recognition (Apache-2.0); its English model downloads on first use. See pilot.system.streaming_asr.
-    "sherpa-onnx>=2.0,<3",
+    "sherpa-onnx>=2.0.4,<3",
     "openai-whisper>=20231117",
 ]
 
