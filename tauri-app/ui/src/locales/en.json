@@ -302,7 +302,7 @@
     "reset_usage": "Reset Session Usage",
     "screen_vision": "Screen Vision",
     "capture_interval": "Capture Interval",
-    "capture_interval_desc": "Seconds between screen awareness captures",
+    "capture_interval_desc": "Seconds between screen awareness captures while you are active. Heliox waits longer while nothing changes and stops while the screen is locked or off.",
     "camera_intelligence": "Camera Intelligence",
     "camera_intelligence_desc": "Controls the on-device hand-depth and gaze models that share the camera. New installs use real 3D hand landmarks by default; camera frames never leave this device.",
     "enhanced_3d_hand_tracking": "Enhanced 3D Hand Tracking",
