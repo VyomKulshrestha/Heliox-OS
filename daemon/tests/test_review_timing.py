@@ -155,6 +155,25 @@ def test_a_file_that_is_not_there_needs_no_review(tmp_path, kind):
     assert review_timing(_plan(step), card_anyway=True, undo=UNDO, home=tmp_path) is ReviewTiming.WITH_CARD
 
 
+@pytest.mark.parametrize("kind", [ActionType.FILE_COPY, ActionType.FILE_MOVE])
+@pytest.mark.parametrize(
+    ("source", "destination", "windows"),
+    [
+        ("gone.txt", None, None), ("~/gone.txt", None, None), (None, "x.txt", None), (None, "~/x.txt", None),
+        ("C:/d/gone.txt", "C:/d/x.txt", False), ("d\\gone.txt", "d\\x.txt", False),
+        ("C:gone.txt", "C:x.txt", True), ("gone.txt", "x.txt", True),
+    ],
+)  # fmt: skip
+def test_a_path_that_is_not_full_on_this_system_waits_for_its_review(
+    tmp_path, monkeypatch, kind, source, destination, windows
+):
+    """The daemon runs in a folder of its own, here inside the home folder: what is not found from there is not
+    known to be missing. "C:/d/gone.txt" is such a path on Linux and macOS, as is "d\\gone.txt"."""
+    monkeypatch.chdir(tmp_path)
+    step = _file_action(kind, source or tmp_path / "gone.txt", destination or tmp_path / "x.txt")
+    assert _timing(step, home=tmp_path, windows=windows) is ReviewTiming.BEFORE
+
+
 def test_a_move_across_drives_waits(tmp_path):
     source = tmp_path / "a.txt"
     source.write_text("a")

@@ -18,7 +18,9 @@ that took about 3 s of a 7 s note, every turn. Its answer only matters for what 
 - ``not_needed``: the plan is one copy or move of a file that is not there. The step fails before it changes anything,
   and the reply ("I couldn't find ...") is built in code from that failure, so no answer of the review could change
   either: no model is asked. The same limits hold as for ``beside`` (the person's own folders, a kept copy of a file
-  in the way, one drive), so a file that appears just then is copied or moved the way undo can put back.
+  in the way, one drive), so a file that appears just then is copied or moved the way undo can put back. Both paths
+  must be full ones on this system: "gone.txt", "~/gone.txt" and, on Linux and macOS, "C:/gone.txt" say nothing about
+  which file is meant, so a plan with one of them waits for its review.
 
 What the journal keeps, and so what counts as "can be put back" here (``_capture_file``, ``_keep_copy``):
 
@@ -47,6 +49,7 @@ from typing import Any
 
 from pilot.actions import READ_ONLY_ACTIONS, ActionType, PermissionTier
 from pilot.agents.step_stakes import Stake, stake_of, step_stake
+from pilot.agents.typed_steps import full_path
 
 # The longest a risky plan without a card waits for the review on its own. On 26 November the small cloud model
 # answered in 3.0 s; the configured limit (narration.companion_timeout_seconds) applies when it is shorter.
@@ -101,7 +104,9 @@ class _Probe:
         home: Path | None,
         device_of: Callable[[Path], int | None],
         private: Callable[[Path], bool],
+        windows: bool | None = None,
     ) -> None:
+        self.windows = windows
         self.enabled = bool(getattr(undo, "enabled", False))
         self.budget = int(getattr(undo, "max_task_mb", 0) or 0) * 1024 * 1024
         self.home = Path(os.path.realpath(home or _home()))
@@ -148,6 +153,8 @@ class _Probe:
         destination_raw = str(getattr(params, "destination", "") or "")
         if not destination_raw or (path.exists() and not path.is_file()):
             return False  # a folder copied or moved: not this class
+        if not path.exists() and not (full_path(raw, self.windows) and full_path(destination_raw, self.windows)):
+            return False  # not there from the daemon's own folder, which is not what the path was written from
         destination = Path(os.path.abspath(destination_raw))
         final = destination / path.name if destination.is_dir() else destination
         if not (self.own(path) and self.own(final)):
@@ -198,11 +205,13 @@ def review_timing(
     home: Path | None = None,
     device_of: Callable[[Path], int | None] = _device,
     private: Callable[[Path], bool] = _private,
+    windows: bool | None = None,
 ) -> ReviewTiming:
-    """Reads the file system (sizes, folders, devices) for a plan of file changes: call it off the event loop."""
+    """Reads the file system (sizes, folders, devices) for a plan of file changes: call it off the event loop.
+    ``windows``: the system whose paths the plan names (None: this computer's)."""
     if card_anyway:
         return ReviewTiming.WITH_CARD
-    probe = _Probe(undo, home=home, device_of=device_of, private=private)
+    probe = _Probe(undo, home=home, device_of=device_of, private=private, windows=windows)
     if all(step_cannot_hurt(action, probe) for action in plan.actions):
         return ReviewTiming.NOT_NEEDED if _finds_nothing(plan.actions) else ReviewTiming.BESIDE
     return ReviewTiming.BEFORE
