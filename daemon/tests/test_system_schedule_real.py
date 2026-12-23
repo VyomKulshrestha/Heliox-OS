@@ -9,6 +9,7 @@ reason. A form the real scheduler refuses fails with that scheduler's own words.
 from __future__ import annotations
 
 import os
+import shutil
 import uuid
 from datetime import date, timedelta
 from types import SimpleNamespace
@@ -65,9 +66,8 @@ async def _missing() -> str:
                 return ""
             said.append((err or out).strip()[:200])
         return f"this runner has no launchd domain for the person: {'; '.join(said)}"
-    code, out, err = await run_command(["crontab", "-l"])
-    if code != 0 and "no crontab" not in f"{out}{err}".casefold():
-        return f"this runner has no usable crontab: {(err or out).strip()}"
+    if shutil.which("crontab") is None:
+        return "this runner has no crontab program"
     if await scheduler.cron_running() is False:
         return "this runner has no cron service running"
     return ""
@@ -133,6 +133,18 @@ async def test_heliox_replaces_its_own_task(run, name):
     await run(ActionType.SCHEDULE_CREATE, ScheduleParams(name=name, command=COMMAND, schedule=FORMS[3]))
     await run(ActionType.SCHEDULE_CREATE, ScheduleParams(name=name, command=COMMAND, schedule=FORMS[2]))
     assert (await scheduler.observe_schedule(name)).form == schedule_form.parse(FORMS[2])
+
+
+async def test_deleting_a_task_that_is_gone_says_so_and_changes_nothing(run, name):
+    """A name never used, then one just removed: told from the scheduler's data, not from its words."""
+    for _again in range(2):
+        with pytest.raises(LookupError, match=f"No scheduled task is called '{name}', so nothing was deleted"):
+            await scheduler.schedule_delete(name)
+        assert await scheduler.existing_task(name) == ""
+        await run(ActionType.SCHEDULE_CREATE, ScheduleParams(name=name, command=COMMAND, schedule=FORMS[3]))
+        await run(ActionType.SCHEDULE_DELETE, ScheduleParams(name=name))
+    with pytest.raises(LookupError):
+        await scheduler.schedule_delete(name)
 
 
 @pytest.mark.skipif(CURRENT_PLATFORM != Platform.WINDOWS, reason="made with schtasks, as another program would")

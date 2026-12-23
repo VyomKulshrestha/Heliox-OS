@@ -12,6 +12,7 @@ import plistlib
 import re
 import shlex
 import subprocess
+import sys
 from datetime import datetime
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
@@ -87,7 +88,8 @@ FORMS = [
 
 
 class FakeSystem:
-    """schtasks, the Task Scheduler service, launchctl and crontab, keeping what they are given."""
+    """schtasks, the Task Scheduler service, launchctl and crontab, keeping what they are given. Their messages are
+    in German: nothing Heliox decides may come from them."""
 
     def __init__(self, folder: Path) -> None:
         self.folder = folder
@@ -103,10 +105,13 @@ class FakeSystem:
         self.calls.append(args)
         program, *rest = args
         if program == "crontab":
+            if rest == ["-e"]:  # the editor changes nothing; a crontab that cannot be read never reaches it
+                assert _kwargs["env"]["EDITOR"] == _kwargs["env"]["VISUAL"] == "true"
+                return (1, "", self.crontab_error) if self.crontab_error else (0, "", "Keine Änderungen")
             if rest == ["-l"]:
                 if self.crontab_error:
                     return 1, "", self.crontab_error
-                return (1, "", "no crontab for person") if self.crontab is None else (0, self.crontab, "")
+                return (1, "", "keine Crontab für diese Person") if self.crontab is None else (0, self.crontab, "")
             if self.fail_change:
                 return 1, "", self.fail_change
             self.crontab = Path(rest[0]).read_text(encoding="utf-8")
@@ -115,7 +120,7 @@ class FakeSystem:
             verb, *what = rest
             if verb == "list":
                 if what:
-                    return (0, "", "") if what[0] in self.loaded else (113, "", "Could not find service")
+                    return (0, "", "") if what[0] in self.loaded else (113, "", "Der Dienst wurde nicht gefunden")
                 return 0, "PID\tStatus\tLabel\n" + "\n".join(f"-\t0\t{label}" for label in sorted(self.loaded)), ""
             label = Path(what[0]).name.removesuffix(".plist")
             if verb == "unload":
@@ -130,16 +135,13 @@ class FakeSystem:
             if self.fail_change:
                 return 1, "", self.fail_change
             if rest[2] in self.tasks and "/f" not in rest:
-                return 1, "", "WARNING: The task name already exists."
+                return 1, "", "WARNUNG: Der Aufgabenname ist bereits vorhanden."
             self.tasks[rest[2]] = Path(rest[4]).read_text(encoding="utf-16")
             return 0, "SUCCESS", ""
         if rest[0] == "/delete":
             self.tasks.pop(rest[2])
             return 0, "SUCCESS", ""
-        if "/tn" in rest:
-            return (0, "", "") if rest[2] in self.tasks else (1, "", "ERROR: The system cannot find the file")
-        rows = [f"{name[:40]:<40} N/A                    Ready" for name in [*self.tasks, "Vendor Updater"]]
-        return 0, "\r\n".join(["", *rows]), ""
+        raise AssertionError(f"Heliox reads nothing from {args}")
 
     def _facts(self, name: str) -> dict:
         root = ElementTree.fromstring(re.sub(r"^<\?xml[^>]*\?>", "", self.tasks[name].strip()))
@@ -159,7 +161,14 @@ class FakeSystem:
         for value in values.values():
             assert str(value) not in script or value == "Heliox OS"
         if "source" in values:
-            answer = {"tasks": [self._facts(name) for name, xml in self.tasks.items() if values["source"] in xml]}
+            others = [name for name, xml in self.tasks.items() if values["source"] not in xml]
+            answer = {
+                "tasks": [self._facts(name) for name in self.tasks if name not in others],
+                "others": [
+                    *({"name": f"\\{name}", "state": 3, "next": "1899-12-30T00:00:00"} for name in others),
+                    {"name": "\\Vendor\\Updater", "state": 1, "next": "2027-02-01T03:04:00"},
+                ],
+            }
         else:
             answer = self._facts(values["name"]) if values["name"] in self.tasks else {"found": False}
         return 0, base64.b64encode(json.dumps(answer).encode()).decode(), ""
@@ -191,7 +200,7 @@ def _action(schedule, name: str = "nightly", command: str = "backup.cmd --full")
 
 
 def _changes(fake: FakeSystem) -> list[list[str]]:
-    return [call for call in fake.calls if call[1] not in {"-l", "list", "/query"}]
+    return [call for call in fake.calls if call[1] not in {"-l", "-e", "list"}]
 
 
 # ── each form on each system, read back into the same form ──
@@ -486,8 +495,8 @@ async def test_awkward_arguments_reach_the_program_as_they_are(system):
 
 async def test_a_crontab_that_could_not_be_read_is_never_replaced(system):
     fake = system(Platform.LINUX)
-    fake.crontab_error = "crontab: permission denied"
-    with pytest.raises(RuntimeError, match="permission denied"):
+    fake.crontab_error = "crontab: Keine Berechtigung"
+    with pytest.raises(RuntimeError, match="Keine Berechtigung"):
         await scheduler.schedule_create("nightly", "backup.sh", {"every": "day", "at": "09:00"}, now=NOW)
     assert _changes(fake) == []
 
@@ -541,17 +550,18 @@ def test_a_cron_daemon_is_seen_among_the_processes(tmp_path):
     [
         (True, None, True),
         (None, None, None),
-        (False, (0, "inactive\nactive\n", ""), True),
-        (False, (3, "inactive\ninactive\n", ""), False),
-        (False, (-1, "", "Command not found: systemctl"), False),
-        (False, (1, "", "System has not been booted with systemd as init system"), False),
-        (False, (1, "", "Failed to connect to bus: Permission denied"), None),
-        (False, (-1, "", "Command timed out"), None),
+        (False, None, False),  # no systemd on this computer, and no daemon either
+        (False, 0, True),
+        (False, 3, False),
+        (False, 4, False),
+        (False, 1, None),
+        (False, -1, None),
     ],
 )
 async def test_whether_cron_runs(monkeypatch, process, systemctl, running):
-    run = AsyncMock(return_value=systemctl)
+    run = AsyncMock(return_value=(systemctl, "", "Verbindung zum Bus fehlgeschlagen"))
     monkeypatch.setattr(scheduler, "_cron_process", lambda: process)
+    monkeypatch.setattr(scheduler, "_systemd_runs", lambda: systemctl is not None)
     monkeypatch.setattr(scheduler, "run_command", run)
     assert await scheduler.cron_running() is running
     assert run.await_count == (0 if systemctl is None else 1)
@@ -679,6 +689,109 @@ async def test_a_scheduler_that_does_not_answer_replaces_nothing(system, monkeyp
     assert _changes(fake) == []
 
 
+# ── nothing depends on the display language or the region ──
+
+
+@pytest.mark.parametrize("platform", SYSTEMS)
+async def test_deleting_a_task_that_is_gone_is_said_in_heliox_s_own_words(system, platform):
+    fake = system(platform)
+    with pytest.raises(LookupError) as gone:
+        await scheduler.schedule_delete("nightly")
+    said = "No scheduled task is called 'nightly', so nothing was deleted. List them first."
+    assert str(gone.value) == said
+    assert _changes(fake) == []
+    action = Action(action_type=ActionType.SCHEDULE_DELETE, target="nightly", parameters=ScheduleParams(name="nightly"))
+    assert failure_sentence(action, said)[0] == said
+
+
+@pytest.mark.parametrize("message", ["Access is denied.", "Zugriff verweigert", "アクセスが拒否されました。"])
+def test_the_scheduler_s_own_words_are_shown_and_decide_nothing(message):
+    action = _action({"every": "day", "at": "09:00"})
+    shown, spoken = failure_sentence(action, f"Task creation failed: {message}")
+    assert shown == f"I couldn't schedule nightly.\nThe system said: Task creation failed: {message}"
+    assert spoken == "I couldn't schedule nightly. The details are on screen."
+    assert not is_final(action, f"Task creation failed: {message}")
+
+
+_FAKE_SERVICE = r"""
+$culture = [Globalization.CultureInfo]::GetCultureInfo('CULTURE')
+[Threading.Thread]::CurrentThread.CurrentCulture = $culture
+[Threading.Thread]::CurrentThread.CurrentUICulture = $culture
+$HelioxArgs = @{ name = 'NAME'; source = 'Heliox OS' }
+function FakeTask($name, $source, $state) {
+  $actions = @([pscustomobject]@{ Type = 0; Path = 'a.exe'; Arguments = '/x' })
+  $about = [pscustomobject]@{ Source = $source }
+  [pscustomobject]@{ Name = $name; Path = "\$name"; State = $state; Xml = '<Task/>'
+    NextRunTime = (New-Object DateTime 2027, 2, 1, 16, 5, 0)
+    Definition = [pscustomobject]@{ Actions = $actions; RegistrationInfo = $about } }
+}
+function FakeFolder($tasks, $folders) {
+  $folder = [pscustomobject]@{ Held = $tasks; Inner = $folders }
+  $folder | Add-Member ScriptMethod GetTasks { param($flags) $this.Held }
+  $folder | Add-Member ScriptMethod GetFolders { param($flags) $this.Inner }
+  $folder | Add-Member ScriptMethod GetTask { param($name)
+    $found = @($this.Held | Where-Object { $_.Name -eq $name })
+    if ($found.Count -eq 0) { throw (New-Object IO.FileNotFoundException 'Das System kann die Datei nicht finden.') }
+    $found[0] }
+  $folder
+}
+function FakeService {
+  $inner = FakeFolder @((FakeTask 'inner' 'Vendor' 1)) @()
+  $root = FakeFolder @((FakeTask 'nightly' 'Heliox OS' 3), (FakeTask 'other' 'Vendor' 3)) @($inner)
+  $service = [pscustomobject]@{ Root = $root }
+  $service | Add-Member ScriptMethod Connect { }
+  $service | Add-Member ScriptMethod GetFolder { param($path) $this.Root }
+  $service
+}
+"""
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="runs Windows PowerShell")
+@pytest.mark.parametrize("culture", ["en-US", "de-DE", "en-GB", "ja-JP", "ar-SA", "th-TH"])
+def test_the_windows_scripts_answer_the_same_in_every_language_and_region(culture):
+    """Both scripts as Heliox runs them, against a made-up service: month-first and day-first dates, a twelve-hour
+    clock, other calendars, and an error message in another language."""
+
+    def ask(script: str, name: str) -> dict:
+        real = "New-Object -ComObject Schedule.Service"
+        assert script.count(real) == 1  # the only way to the real scheduler, replaced before anything runs
+        fake = _FAKE_SERVICE.replace("CULTURE", culture).replace("NAME", name) + script.replace(real, "FakeService")
+        said = subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", fake],
+            capture_output=True, text=True, timeout=60, check=False,
+        )  # fmt: skip
+        assert said.returncode == 0 and said.stdout.strip(), said.stderr
+        return json.loads(base64.b64decode(said.stdout.strip().splitlines()[-1]))
+
+    task = ask(scheduler._WINDOWS_TASK_ACTIONS_SCRIPT, "nightly")
+    assert task["found"] is True and task["next"] == "2027-02-01T16:05:00"
+    assert ask(scheduler._WINDOWS_TASK_ACTIONS_SCRIPT, "gone") == {"found": False}
+    listed = ask(scheduler._WINDOWS_TASK_LIST_SCRIPT, "")
+    assert [item["name"] for item in listed["tasks"]] == ["nightly"]
+    assert listed["others"] == [
+        {"name": "\\other", "state": 3, "next": "2027-02-01T16:05:00"},
+        {"name": "\\inner", "state": 1, "next": "2027-02-01T16:05:00"},
+    ]
+
+
+def test_the_start_of_a_task_is_written_and_read_year_first():
+    form = {"every": "once", "date": "2027-02-01", "at": "16:05"}
+    definition = scheduler._windows_definition("a.exe", form, NOW)
+    assert "<StartBoundary>2027-02-01T16:05:00</StartBoundary>" in definition
+    assert scheduler._form_from_windows(definition) == form
+    assert schedule_form.moment_words(datetime(2027, 2, 1, 16, 5)) == "Monday 1 February 2027 at 16:05"
+
+
+def test_no_decision_reads_a_tool_s_words():
+    """The messages of schtasks, launchctl, crontab and systemctl are passed on, never searched."""
+    source = Path(scheduler.__file__).read_text(encoding="utf-8")
+    assert (
+        re.findall(r"\bin (?:out|err|error|_out|_err)\b|(?:out|err)\.(?:casefold|lower|find|startswith)\(", source)
+        == []
+    )
+    assert '"/query"' not in source
+
+
 # ── texts and entries of earlier versions ──
 
 
@@ -770,8 +883,10 @@ async def test_windows_lists_heliox_tasks_in_words_and_the_others_as_they_are(sy
         "- nightly: every day at 9:00, run backup.cmd. Next run: Friday 25 December 2026 at 9:00",
         "Other scheduled tasks:",
     ]
-    others = listed.split("Other scheduled tasks:")[1]
-    assert "old task" in others and "Vendor Updater" in others and "nightly" not in others
+    assert listed.splitlines()[3:] == [
+        "old task  ready",
+        "Vendor\\Updater  turned off  next run Monday 1 February 2027 at 3:04",
+    ]
     await scheduler.schedule_delete("old task")
     assert "old task" not in fake.tasks
 

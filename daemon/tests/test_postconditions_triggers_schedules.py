@@ -646,7 +646,7 @@ async def test_linux_marker_of_a_longer_name_is_not_this_task(monkeypatch: pytes
 @pytest.mark.asyncio
 async def test_linux_without_a_crontab_reads_as_absent(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(scheduler, "CURRENT_PLATFORM", Platform.LINUX)
-    monkeypatch.setattr(scheduler, "run_command", AsyncMock(return_value=(1, "", "no crontab for user")))
+    monkeypatch.setattr(scheduler, "run_command", AsyncMock(side_effect=[(1, "", "aucune crontab"), (0, "", "")]))
 
     assert await scheduler.observe_schedule("controlled-task") is None
 
@@ -714,11 +714,9 @@ async def test_linux_delete_keeps_the_task_whose_name_only_starts_the_same(monke
 _NOT_DELETED = "No scheduled task is called 'controlled-task', so nothing was deleted. List them first."
 
 
-def _windows_delete_runner(exists: bool, calls: list[list[str]]):
+def _windows_delete_runner(calls: list[list[str]]):
     async def run(args, **_kwargs):
         calls.append(list(args))
-        if args[:2] == ["schtasks", "/query"]:
-            return (0, "TaskName: controlled-task", "") if exists else (1, "", "ERROR: The system cannot find the file")
         return 0, "SUCCESS", ""
 
     return run
@@ -729,7 +727,8 @@ def _windows_delete_runner(exists: bool, calls: list[list[str]]):
 async def test_windows_delete_fails_for_a_name_that_matches_nothing(monkeypatch: pytest.MonkeyPatch, exists: bool):
     calls: list[list[str]] = []
     monkeypatch.setattr(scheduler, "CURRENT_PLATFORM", Platform.WINDOWS)
-    monkeypatch.setattr(scheduler, "run_command", _windows_delete_runner(exists, calls))
+    monkeypatch.setattr(scheduler, "run_command", _windows_delete_runner(calls))
+    monkeypatch.setattr(scheduler, "run_powershell", AsyncMock(return_value=_windows_answer({"found": exists})))
 
     result = await _run(ActionType.SCHEDULE_DELETE, ScheduleParams(name="controlled-task"))
 
@@ -770,7 +769,7 @@ async def test_macos_delete_fails_for_a_name_that_matches_nothing(
 @pytest.mark.parametrize(
     "crontab",
     [
-        (1, "", "no crontab for user"),
+        (1, "", "keine Crontab für diese Person"),
         (0, "0 9 * * * true # pilot-task:controlled-task-old\n", ""),
     ],
 )
@@ -779,7 +778,7 @@ async def test_linux_delete_fails_for_a_name_that_matches_nothing(monkeypatch: p
 
     async def run(args, **_kwargs):
         calls.append(list(args))
-        return crontab
+        return (0, "", "") if args == ["crontab", "-e"] else crontab  # an empty file was edited and left as it was
 
     monkeypatch.setattr(scheduler, "CURRENT_PLATFORM", Platform.LINUX)
     monkeypatch.setattr(scheduler, "run_command", run)
@@ -788,7 +787,7 @@ async def test_linux_delete_fails_for_a_name_that_matches_nothing(monkeypatch: p
 
     assert result.success is False
     assert result.error == _NOT_DELETED
-    assert all(call == ["crontab", "-l"] for call in calls)  # nothing was installed
+    assert all(call[1] in {"-l", "-e"} for call in calls)  # nothing was installed
 
 
 @pytest.mark.asyncio

@@ -5,6 +5,7 @@ Temp files and a fake browser page only: nothing here reads a real mailbox, cale
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import zipfile
@@ -745,9 +746,9 @@ async def test_process_env_package_and_schedule_lists_say_their_cuts(monkeypatch
     assert (await package_mgr.package_search("pkg")).notice == "Only the first 20 of 25 lines of results are shown."
 
     monkeypatch.setattr(scheduler, "CURRENT_PLATFORM", Platform.WINDOWS)
-    monkeypatch.setattr(
-        scheduler, "run_command", AsyncMock(return_value=(0, "\n".join(f"task{i}" for i in range(60)), ""))
-    )
+    tasks = {"tasks": [], "others": [{"name": f"\\task{i}", "state": 3, "next": ""} for i in range(60)]}
+    answer = base64.b64encode(json.dumps(tasks).encode()).decode()
+    monkeypatch.setattr(scheduler, "run_powershell", AsyncMock(return_value=(0, answer, "")))
     assert (await scheduler.schedule_list()).notice == "Only the first 50 of 60 scheduled tasks are shown."
 
 
@@ -757,7 +758,7 @@ async def test_schedule_list_on_linux_tells_no_crontab_from_a_failed_read(monkey
     from pilot.system.platform_detect import Platform
 
     monkeypatch.setattr(scheduler, "CURRENT_PLATFORM", Platform.LINUX)
-    monkeypatch.setattr(scheduler, "run_command", AsyncMock(return_value=(1, "", "no crontab for someone\n")))
+    monkeypatch.setattr(scheduler, "run_command", AsyncMock(side_effect=[(1, "", "keine Crontab\n"), (0, "", "")]))
     assert await scheduler.schedule_list() == "No crontab configured"
     monkeypatch.setattr(scheduler, "run_command", AsyncMock(return_value=(-1, "", "Command not found: crontab")))
     with pytest.raises(RuntimeError, match="Task list failed"):

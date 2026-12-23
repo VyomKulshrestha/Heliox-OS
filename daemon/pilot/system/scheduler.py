@@ -348,12 +348,20 @@ def _from_crontab(entry: str) -> tuple[str, str, dict[str, Any] | None]:
 
 
 async def _read_crontab(failed: str) -> str:
-    """The person's crontab, "" when they have none. Any other answer is a failed read and raises: a crontab that was
-    not read must never be replaced."""
+    """The person's crontab, "" when they have none. A failed read raises: a crontab that was not read must never be
+    replaced.
+
+    ``crontab -l`` ends with the same code for no crontab and for a failed read, and tells them apart only in words.
+    ``crontab -e`` does not: it hands the editor an empty file when there is none and fails when it cannot read the
+    crontab. The editor here is ``true``, which changes nothing, so nothing is installed."""
     code, out, err = await run_command(["crontab", "-l"])
     if code == 0:
         return out
-    if "no crontab" in f"{out}\n{err}".casefold():
+    from pilot.security.child_env import child_environment
+
+    unchanged = {**child_environment(), "VISUAL": "true", "EDITOR": "true"}
+    asked, _out, _err = await run_command(["crontab", "-e"], env=unchanged)
+    if asked == 0:
         return ""
     raise RuntimeError(f"{failed}: {err.strip() or out.strip() or f'crontab exited with {code}'}")
 
@@ -380,19 +388,22 @@ def _cron_process(proc: str = "/proc") -> bool | None:
     return False
 
 
+def _systemd_runs() -> bool:
+    """Whether systemd started this computer, as sd_booted(3) decides it, and can be asked about its units."""
+    return os.path.isdir("/run/systemd/system") and shutil.which("systemctl") is not None
+
+
 async def cron_running() -> bool | None:
     """Whether something will run the crontab: a cron daemon's process, or an active systemd unit (systemd-cron runs
     crontabs from timers, without a daemon). None when that cannot be told."""
     found = await asyncio.to_thread(_cron_process)
     if found is not False:
         return found
-    code, out, err = await run_command(["systemctl", "is-active", *_CRON_UNITS])
-    states = out.split()
-    if any(state in {"active", "activating", "reloading"} for state in states):
-        return True
-    if states or "not found" in err.casefold() or "not been booted" in err.casefold():
-        return False  # systemd has no active unit, or there is no systemd and no daemon either
-    return None
+    if not _systemd_runs():
+        return False
+    code, _out, _err = await run_command(["systemctl", "is-active", "--quiet", *_CRON_UNITS])
+    # 0: at least one unit is active; 3: none is; 4: there is no such unit. Any other code is no answer.
+    return True if code == 0 else False if code in {3, 4} else None
 
 
 CRON_NOT_RUNNING = "Cron is not running."
@@ -519,29 +530,34 @@ def _listed(entries: list[str], others: str) -> str:
     return f"{own}\n{OTHER_TASKS}\n{others}" if others.strip() else own
 
 
+def _moment(iso: str) -> str:
+    return schedule_form.moment_words(datetime.fromisoformat(iso))
+
+
+_WINDOWS_STATES = {1: "turned off", 2: "queued", 3: "ready", 4: "running"}  # Task Scheduler's TASK_STATE numbers
+
+
+def _other_windows_task(item: dict[str, Any]) -> str:
+    """A task Heliox did not mark, as one line: its name (with its folder), its state and its next run."""
+    name = str(item.get("name") or "").removeprefix("\\")
+    state = _WINDOWS_STATES.get(item.get("state"), "")
+    next_run = _next_run(item)
+    return "  ".join(part for part in (name, state, f"next run {_moment(next_run)}" if next_run else "") if part)
+
+
 async def schedule_list() -> str:
     """List scheduled tasks: the ones Heliox made in words, and the others as the system lists them."""
     from pilot.system.read_limits import noticed, with_cut
 
     if CURRENT_PLATFORM == Platform.WINDOWS:
-        code, out, err = await run_command(["schtasks", "/query", "/fo", "TABLE", "/nh"])
-        if code != 0:
-            raise RuntimeError(f"Task list failed: {err.strip()}")
         answer = await _ask_task_scheduler(_WINDOWS_TASK_LIST_SCRIPT, {"source": _WINDOWS_SOURCE})
-        entries, own = [], []
+        entries = []
         for item in answer.get("tasks") or []:
-            name = str(item.get("name") or "")
-            own.append(name[:40])  # the table cuts a name there
             next_run = _next_run(item)
-            note = f"Next run: {schedule_form.moment_words(datetime.fromisoformat(next_run))}" if next_run else ""
-            entries.append(
-                _entry_line(name, _windows_command(item), _form_from_windows(str(item.get("xml") or "")), note=note)
-            )
-        lines = [
-            line
-            for line in out.strip().split("\n")
-            if not any(line.startswith(name) and line[len(name) :][:1] in {"", " ", "\r"} for name in own)
-        ]
+            note = f"Next run: {_moment(next_run)}" if next_run else ""
+            form = _form_from_windows(str(item.get("xml") or ""))
+            entries.append(_entry_line(str(item.get("name") or ""), _windows_command(item), form, note=note))
+        lines = [_other_windows_task(item) for item in answer.get("others") or []]
         table = with_cut("\n".join(lines[:50]), min(len(lines), 50), len(lines), "scheduled tasks")
         return noticed(_listed(entries, table)) if entries else table
 
@@ -550,7 +566,6 @@ async def schedule_list() -> str:
         if code != 0:
             raise RuntimeError(f"Task list failed: {err.strip()}")
         lines = out.strip().split("\n")
-        loaded = {line.split("\t")[-1].strip() for line in lines}
         entries = []
         folder = os.path.dirname(_launch_agent_path("com.pilot"))
         files = sorted(os.listdir(folder)) if os.path.isdir(folder) else []
@@ -559,7 +574,8 @@ async def schedule_list() -> str:
                 continue
             label = file.removesuffix(".plist")
             command, form = _from_launchd(_load_plist(os.path.join(folder, file)))
-            note = "" if label in loaded else "It is not loaded, so it does not run."
+            loaded, _out, _err = await run_command(["launchctl", "list", label])
+            note = "" if loaded == 0 else "It is not loaded, so it does not run."
             entries.append(_entry_line(label.removeprefix("com.pilot."), command, form, note=note))
         if entries:
             return _listed(entries, "")
@@ -609,21 +625,24 @@ def command_key(command: str) -> str:
         return " ".join(command.split())
 
 
+# The next run is a date value of the service, written here year first whatever the region's calendar and format.
 _TASK_FACTS = (
-    "function TaskFacts($task) { $next = ''; "
-    "try { $next = ([datetime]$task.NextRunTime).ToString('s', [Globalization.CultureInfo]::InvariantCulture) } "
-    "catch { }; "
+    "function NextRun($task) { "
+    "try { ([datetime]$task.NextRunTime).ToString('s', [Globalization.CultureInfo]::InvariantCulture) } catch { '' } }; "
+    "function TaskLine($task) { "
+    "@{ name = [string]$task.Path; state = [int]$task.State; next = (NextRun $task) } }; "
+    "function TaskFacts($task) { "
     "$actions = @($task.Definition.Actions | Where-Object { $_.Type -eq 0 } | "
     "ForEach-Object { @{ path = [string]$_.Path; arguments = [string]$_.Arguments } }); "
-    "@{ found = $true; name = [string]$task.Name; actions = $actions; xml = [string]$task.Xml; next = $next } }; "
+    "@{ found = $true; name = [string]$task.Name; actions = $actions; xml = [string]$task.Xml; next = (NextRun $task) } }; "
 )
 _WINDOWS_TASK_ACTIONS_SCRIPT = (
     "$ErrorActionPreference = 'Stop'; "
     + _TASK_FACTS
     + "$service = New-Object -ComObject Schedule.Service; $service.Connect(); $json = $null; "
     "try { $task = $service.GetFolder('\\').GetTask($HelioxArgs['name']) } catch { "
-    "$codes = @($_.Exception.HResult); "
-    "if ($_.Exception.InnerException) { $codes += $_.Exception.InnerException.HResult }; "
+    # The error's number says that there is no such task (or folder); its message is in the display language.
+    "$codes = @(); for ($e = $_.Exception; $e; $e = $e.InnerException) { $codes += $e.HResult }; "
     "if ($codes -contains -2147024894 -or $codes -contains -2147024893) { $json = '{\"found\":false}' } "
     "else { throw } }; "
     "if (-not $json) { $json = ConvertTo-Json -Compress -Depth 5 -InputObject (TaskFacts $task) }; "
@@ -633,10 +652,17 @@ _WINDOWS_TASK_LIST_SCRIPT = (
     "$ErrorActionPreference = 'Stop'; "
     + _TASK_FACTS
     + "$service = New-Object -ComObject Schedule.Service; $service.Connect(); "
-    "$tasks = @($service.GetFolder('\\').GetTasks(1) | "
-    "Where-Object { $_.Definition.RegistrationInfo.Source -eq $HelioxArgs['source'] } | "
-    "ForEach-Object { TaskFacts $_ }); "
-    "$json = ConvertTo-Json -Compress -Depth 5 -InputObject @{ tasks = $tasks }; "
+    "$tasks = New-Object System.Collections.ArrayList; $others = New-Object System.Collections.ArrayList; "
+    "$root = $service.GetFolder('\\'); "
+    "foreach ($task in @($root.GetTasks(1))) { "
+    "$source = ''; try { $source = [string]$task.Definition.RegistrationInfo.Source } catch { }; "
+    "if ($source -eq $HelioxArgs['source']) { [void]$tasks.Add((TaskFacts $task)) } "
+    "else { [void]$others.Add((TaskLine $task)) } }; "
+    # A folder that may not be read is left out, as its tasks cannot be named.
+    "function AddFolders($folder) { foreach ($inner in @($folder.GetFolders(0))) { "
+    "try { foreach ($task in @($inner.GetTasks(1))) { [void]$others.Add((TaskLine $task)) }; AddFolders $inner } "
+    "catch { } } }; AddFolders $root; "
+    "$json = ConvertTo-Json -Compress -Depth 5 -InputObject @{ tasks = @($tasks); others = @($others) }; "
     "[Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($json))"
 )
 
@@ -725,13 +751,8 @@ async def schedule_exists(target: str) -> bool:
         raise ValueError("Scheduled task target is required")
 
     if CURRENT_PLATFORM == Platform.WINDOWS:
-        code, out, err = await run_command(["schtasks", "/query", "/tn", target, "/fo", "TABLE", "/nh"])
-        if code == 0:
-            return True
-        error = f"{out}\n{err}".casefold()
-        if "cannot find" in error or "does not exist" in error or "not found" in error:
-            return False
-        raise RuntimeError(f"Task observation failed: {err.strip() or out.strip()}")
+        answer = await _ask_task_scheduler(_WINDOWS_TASK_ACTIONS_SCRIPT, {"name": target})
+        return bool(answer.get("found"))
 
     if CURRENT_PLATFORM == Platform.MACOS:
         plist_name = f"com.pilot.{target}"
@@ -739,13 +760,8 @@ async def schedule_exists(target: str) -> bool:
         code, out, err = await run_command(["launchctl", "list", plist_name])
         return os.path.exists(plist_path) or code == 0
 
-    code, out, err = await run_command(["crontab", "-l"])
-    if code != 0:
-        error = f"{out}\n{err}".casefold()
-        if "no crontab" in error:
-            return False
-        raise RuntimeError(f"Crontab observation failed: {err.strip() or out.strip()}")
-    return any(_crontab_entry(line, target) is not None for line in out.splitlines())
+    lines = (await _read_crontab("Crontab observation failed")).splitlines()
+    return any(_crontab_entry(line, target) is not None for line in lines)
 
 
 async def schedule_delete(name: str = "", task_id: str | None = None) -> str:
