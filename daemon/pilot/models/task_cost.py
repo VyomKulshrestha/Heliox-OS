@@ -143,7 +143,7 @@ def _planner(model: Any) -> tuple[str, str]:
 def models_key(config: Any) -> str:
     """The planner's and the talk model's names: a change of either starts a new set of records, because every call is
     costed at its own model's price."""
-    from pilot.conversation.fast_model import fast_model_name
+    from pilot.models.catalog import fast_model_name
 
     provider, name = _planner(config.model)
     talk = "" if provider.startswith("subscription") else fast_model_name(config, provider)

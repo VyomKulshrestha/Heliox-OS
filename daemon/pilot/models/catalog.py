@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from typing import Any
 
 from pilot.models.prices import Source
 
@@ -68,6 +69,8 @@ TALK_DEFAULTS: dict[str, str] = {
     "openrouter": "anthropic/claude-haiku-5.5",
     "meta": "muse-spark-1.3",  # latency unmeasured
 }
+
+LOCAL_PROVIDERS = frozenset({"ollama", "local"})  # the model runs on this computer, or on one the person named
 
 # Defaults that have answered through Heliox's own request shape in a paid run (the conversation eval, 12 and 13
 # November, Claude key). Every other default was chosen from its provider's published list and is said to be so in
@@ -242,6 +245,25 @@ def describe(provider: str, model: str) -> str:
     if found.state == "deprecated":
         return f"{model} is deprecated by {who} and stops working{when}. {who} suggests {found.successor}."
     return f"{model} was retired by {who}{when}. {who} suggests {found.successor}."
+
+
+def fast_model_name(config: Any, provider: str) -> str:
+    """The model that talks for ``provider``: the person's own choice for talk, else the provider's fast default
+    (TALK_DEFAULTS), never the planner's model. A provider with no known fast model (none today) falls back to the
+    planner's model, so it still answers. A local model is the one model on this computer.
+
+    Here rather than in pilot.conversation, because what a task costs (pilot.models.task_cost) is counted for the
+    model reviewer's benchmarks too, and they do not load the conversation."""
+    conv = getattr(config, "conversation", None)
+    model_cfg = getattr(config, "model", None)
+    chosen = str(getattr(conv, f"{provider}_model", "") or "").strip()
+    if chosen:
+        return chosen
+    if provider in LOCAL_PROVIDERS:
+        return str(getattr(model_cfg, "ollama_model", "") or "")
+    if provider in TALK_DEFAULTS:
+        return TALK_DEFAULTS[provider]
+    return str(getattr(model_cfg, "cloud_model", "") or PLANNER_DEFAULTS.get(provider, ""))
 
 
 def catalog() -> dict[str, object]:

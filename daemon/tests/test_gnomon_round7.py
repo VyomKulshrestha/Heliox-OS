@@ -75,6 +75,15 @@ def test_the_kaggle_bundle_is_tracked_code_only():
     assert "daemon/benchmarks/runtime_review_families.py" in files
 
 
+def test_the_models_and_the_reviewer_load_no_conversation_and_no_server():
+    """The bundle is every module training can import. One import of pilot.conversation from pilot.models put the whole
+    daemon in it (327 more files), so the closure names the module that would do it again."""
+    files = build_kaggle_notebook.import_closure()
+    upward = ("daemon/pilot/conversation/", "daemon/pilot/server.py")
+    assert "daemon/pilot/models/task_cost.py" in files  # what a call costs is counted here too
+    assert not [name for name in sorted(files) if name.startswith(upward)]
+
+
 def test_the_notebook_owns_its_kaggle_output_paths():
     book = build_kaggle_notebook.notebook("run", ["--lr", "1e-4"], b"")
     train_cell = book["cells"][3]["source"]

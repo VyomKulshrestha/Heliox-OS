@@ -39,7 +39,14 @@ from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
-from pilot.models.catalog import REASONING_OFF, TALK_DEFAULTS, TALK_REASONING, openai_reasoning
+from pilot.models.catalog import (
+    LOCAL_PROVIDERS,
+    REASONING_OFF,
+    TALK_DEFAULTS,
+    TALK_REASONING,
+    fast_model_name,
+    openai_reasoning,
+)
 
 logger = logging.getLogger("pilot.conversation.fast_model")
 
@@ -67,7 +74,6 @@ WARM_SKIP_SECONDS = 60.0
 # provider keeps an idle one at least 120 s: measured 13 November). Only connections a request opened are kept;
 # nothing is opened for this.
 KEEPALIVE_SECONDS = 120.0
-LOCAL_PROVIDERS = frozenset({"ollama", "local"})
 LOCAL_CONNECT_TIMEOUT = 0.5
 OPENAI_COMPATIBLE = frozenset({"openai", "openrouter", "meta"})
 # A reply with no text is asked for once more, with the stricter request (HttpFastModel.stricter), only when it came
@@ -894,24 +900,6 @@ def _warn_once(key: str, message: str) -> None:
     if key not in _warned:
         _warned.add(key)
         logger.warning(message)
-
-
-def fast_model_name(config: Any, provider: str) -> str:
-    """The model that talks for ``provider``: the person's own choice for talk, else the provider's fast default
-    (FAST_DEFAULTS), never the planner's model. A provider with no known fast model (none today) falls back to the
-    planner's model, so it still answers. A local model is the one model on this computer."""
-    from pilot.models.cloud import DEFAULT_MODELS
-
-    conv = getattr(config, "conversation", None)
-    model_cfg = getattr(config, "model", None)
-    chosen = str(getattr(conv, f"{provider}_model", "") or "").strip()
-    if chosen:
-        return chosen
-    if provider in LOCAL_PROVIDERS:
-        return str(getattr(model_cfg, "ollama_model", "") or "")
-    if provider in FAST_DEFAULTS:
-        return FAST_DEFAULTS[provider]
-    return str(getattr(model_cfg, "cloud_model", "") or DEFAULT_MODELS.get(provider, ""))
 
 
 def describe_setup(config: Any) -> str:
