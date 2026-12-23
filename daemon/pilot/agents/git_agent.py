@@ -39,7 +39,9 @@ async def _run_git(args, cwd=None):
         stdout, stderr = await proc.communicate()
         return {
             "success": proc.returncode == 0,
-            "stdout": stdout.decode("utf-8", errors="replace").strip(),
+            # Only the end is trimmed: the first line of `git status --porcelain` may start with a space that means
+            # "changed, not staged".
+            "stdout": stdout.decode("utf-8", errors="replace").rstrip(),
             "stderr": stderr.decode("utf-8", errors="replace").strip(),
             "returncode": proc.returncode,
         }
@@ -63,7 +65,8 @@ def _parse_status(porcelain: str) -> dict[str, list[str]]:
     """
     Parse `git status --porcelain` output into categorised file lists.
 
-    Returns dict with keys: staged, unstaged, untracked
+    Returns dict with keys: staged, unstaged, untracked. The first two columns are the file's state in the index and
+    in the working tree, so the text must still have the space a line may start with.
     """
     staged, unstaged, untracked = [], [], []
     for line in porcelain.splitlines():

@@ -99,6 +99,64 @@ async def test_status_shows_untracked(agent, tmp_repo):
     assert "hello.py" in result["untracked"]
 
 
+def _git(repo, *args):
+    subprocess.run(["git", "-C", repo, *args], check=True, capture_output=True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("beside", [False, True], ids=["alone", "first of two"])
+@pytest.mark.parametrize(
+    ("state", "staged", "unstaged", "untracked", "sentence"),
+    [
+        ("modified", [], ["a.txt"], [], "1 file has changes not staged"),
+        ("staged", ["a.txt"], [], [], "1 file is staged"),
+        ("both", ["a.txt"], ["a.txt"], [], "1 file is staged and 1 file has changes not staged"),
+        ("untracked", [], [], ["a.txt"], "1 new file is not tracked yet"),
+        ("renamed", ["a.txt -> a2.txt"], [], [], "1 file is staged"),
+        ("deleted", [], ["a.txt"], [], "1 file has changes not staged"),
+        ("deletion staged", ["a.txt"], [], [], "1 file is staged"),
+    ],
+)
+async def test_each_state_is_read_for_the_first_file_listed(
+    agent, tmp_repo, state, staged, unstaged, untracked, sentence, beside
+):
+    """The first line's two columns count like any other's: a change that is not staged starts with a space."""
+    import json
+
+    from pilot.actions import Action, ActionResult, ActionType, GitParams
+    from pilot.result_sentences import step_said
+
+    first = Path(tmp_repo) / "a.txt"
+    (Path(tmp_repo) / "base.txt").write_text("base\n")
+    if state != "untracked":
+        first.write_text("one\ntwo\nthree\n")
+    _git(tmp_repo, "add", ".")
+    _git(tmp_repo, "commit", "-m", "base")
+    if state in {"modified", "staged", "both", "untracked"}:
+        first.write_text("one\ntwo\nthree\nfour\n")
+    if state in {"staged", "both"}:
+        _git(tmp_repo, "add", "a.txt")
+    if state == "both":
+        first.write_text("five\n")
+    if state == "renamed":
+        _git(tmp_repo, "mv", "a.txt", "a2.txt")
+    if state == "deleted":
+        first.unlink()
+    if state == "deletion staged":
+        _git(tmp_repo, "rm", "a.txt")
+    if beside:
+        (Path(tmp_repo) / "z.txt").write_text("new\n")
+
+    result = await agent.execute("git_status", {})
+
+    others = ["z.txt"] if beside else []
+    assert (result["staged"], result["unstaged"], result["untracked"]) == (staged, unstaged, untracked + others)
+    if not beside:
+        action = Action(action_type=ActionType.GIT_STATUS, target=tmp_repo, parameters=GitParams(repo_path=tmp_repo))
+        said = step_said(ActionResult(action=action, success=True, output=json.dumps(result)))
+        assert said.spoken.endswith(f"; {sentence}.")
+
+
 # git_branch
 
 
