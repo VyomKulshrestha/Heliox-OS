@@ -41,6 +41,45 @@ def test_an_unreadable_config_file_is_kept_and_never_overwritten(config_dir):
     assert tomllib.loads((config_dir / "config.toml").read_text(encoding="utf-8"))
 
 
+@pytest.mark.parametrize("name", ["config.toml", "restrictions.toml"])
+def test_a_file_that_stays_broken_is_copied_once(config_dir, name):
+    PilotConfig().save()
+    path = config_dir / name
+    config = PilotConfig.load()
+    path.write_text("[[[ first", encoding="utf-8")
+    for _ in range(4):  # each attempted change reads the files again
+        assert config.reload_if_edited() is False
+        with pytest.raises(ConfigWriteBlocked):
+            config.save()
+        PilotConfig.load()
+    [copy] = config_dir.glob("*.unreadable-*")
+    assert copy.read_text(encoding="utf-8") == "[[[ first"
+    assert str(copy) in config.load_errors[0]
+    path.write_text("[[[ second", encoding="utf-8")
+    config.reload_if_edited()
+    path.write_text("[[[ first", encoding="utf-8")  # broken the first way again
+    config.reload_if_edited()
+    assert len(list(config_dir.glob("*.unreadable-*"))) == 2 and str(copy) in config.load_errors[0]
+
+
+def test_at_most_five_copies_are_kept_the_first_and_the_newest(config_dir, monkeypatch):
+    clock = iter(range(100))
+    stamps = SimpleNamespace(strftime=lambda _form: f"20261224-0000{next(clock) // 2:02d}")
+    monkeypatch.setattr(config_module, "time", stamps)
+    path = config_dir / "config.toml"
+    (config_dir / "restrictions.toml.unreadable-20250101-000000").write_text("another file's", encoding="utf-8")
+    for stamp in ("20250101-000000", "20250102-000000"):  # an earlier version made one for each attempt
+        (config_dir / f"config.toml.unreadable-{stamp}").write_text("[[[ old", encoding="utf-8")
+    for number in range(8):  # two of them in each second
+        path.write_text(f"[[[ {number}", encoding="utf-8")
+        PilotConfig.load()
+    copies = sorted(config_dir.glob("config.toml.unreadable-*"))
+    assert [copy.read_text(encoding="utf-8") for copy in copies] == ["[[[ old", "[[[ 4", "[[[ 5", "[[[ 6", "[[[ 7"]
+    assert copies[0].name.endswith("20250101-000000")
+    assert len(copies) == config_module.MAX_UNREADABLE_COPIES
+    assert len(list(config_dir.glob("restrictions.toml.unreadable-*"))) == 1
+
+
 def test_hand_edits_made_while_running_are_picked_up_and_overrides_survive(config_dir):
     config = PilotConfig()
     config.save()

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import glob
 import logging
 import math
 import os
@@ -1193,12 +1194,34 @@ def _disk_signature() -> tuple[tuple[int, int] | None, tuple[int, int] | None]:
     return (_file_signature(CONFIG_FILE), _file_signature(RESTRICTIONS_FILE))
 
 
+MAX_UNREADABLE_COPIES = 5
+
+
 def _keep_unreadable_copy(path: Path) -> Path:
-    """Copy an unreadable config file aside before anything can replace it."""
+    """Copy an unreadable config file aside before anything can replace it.
+
+    One copy of each content, the first: its name says when the file first broke that way, and the path a message
+    named stays right. Of more than MAX_UNREADABLE_COPIES the first is kept, since it is nearest to the file as it
+    was before it broke, and the newest ones."""
     stamp = time.strftime("%Y%m%d-%H%M%S")
     backup = path.with_name(f"{path.name}.unreadable-{stamp}")
     try:
+        content = path.read_bytes()
+        kept: dict[bytes, Path] = {}
+        for copy in sorted(path.parent.glob(f"{glob.escape(path.name)}.unreadable-*")):
+            with contextlib.suppress(OSError):  # one that cannot be read or removed is left alone
+                if kept.setdefault(copy.read_bytes(), copy) is not copy:
+                    copy.unlink()  # the same content again
+        if content in kept:
+            return kept[content]
+        number = 2
+        while backup.exists():  # another content broke in the same second
+            backup = path.with_name(f"{path.name}.unreadable-{stamp}-{number}")
+            number += 1
         shutil.copy2(path, backup)
+        for copy in list(kept.values())[1 : max(1, len(kept) + 2 - MAX_UNREADABLE_COPIES)]:
+            with contextlib.suppress(OSError):
+                copy.unlink()
     except OSError:
         logger.warning("Could not keep a copy of %s", path, exc_info=True)
     return backup
