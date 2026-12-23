@@ -1,16 +1,8 @@
 # Community & Support
 
-## 💬 Discussions
+## 💬 Questions and Ideas
 
-We use [GitHub Discussions](https://github.com/VyomKulshrestha/Heliox-OS/discussions) for community conversations.
-
-### Discussion Categories
-
-- **💡 Ideas** — Share feature ideas and plugin concepts
-- **❓ Q&A** — Ask questions about setup, usage, or development
-- **🎉 Show & Tell** — Share your custom plugins, gesture workflows, or configurations
-- **🐛 Bug Reports** — For complex OS-specific bugs that need community input
-- **📢 Announcements** — Release notes and important updates
+Questions and ideas go to [GitHub Issues](https://github.com/VyomKulshrestha/Heliox-OS/issues).
 
 ## 🔌 Sharing Plugins
 
@@ -18,7 +10,7 @@ Created a cool plugin? Share it with the community:
 
 1. Create a local plugin from **Plugin Marketplace → Create Local Plugin**
 2. Declare the smallest required capability set and test every tool
-3. Share it in the **Show & Tell** discussion category
+3. Share it in an [issue](https://github.com/VyomKulshrestha/Heliox-OS/issues)
 4. To publish for everyone, submit `plugins/<plugin-name>` plus its
    `plugins/registry.json` entry in a reviewed pull request
 

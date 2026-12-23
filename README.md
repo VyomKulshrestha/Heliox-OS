@@ -577,7 +577,7 @@ Sponsorship never purchases security exceptions, private user data, approval byp
 1. Read [CONTRIBUTING.md](CONTRIBUTING.md).
 2. Choose a [good first issue](https://github.com/VyomKulshrestha/Heliox-OS/issues?q=is%3Aissue+is%3Aopen+label%3A%22good%20first%20issue%22).
 3. Review the [Code of Conduct](CODE_OF_CONDUCT.md).
-4. Join [GitHub Discussions](https://github.com/VyomKulshrestha/Heliox-OS/discussions).
+4. Have a question? Ask it in an [issue](https://github.com/VyomKulshrestha/Heliox-OS/issues).
 
 ## License
 
