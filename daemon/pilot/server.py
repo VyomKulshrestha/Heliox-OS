@@ -844,6 +844,11 @@ def _is_terminal_execution_failure(results: list[Any], request: str = "") -> boo
     failed = [result for result in results if not result.success]
     if not failed:
         return False
+    from pilot.agents.left_out import LEFT_OUT
+
+    if any(result.skip_reason == LEFT_OUT for result in failed):
+        # The person approved the plan without this step, named on the card: another round would ask for it again.
+        return True
     from pilot.security.gateway import denied_by_policy
 
     if denied_by_policy(failed):
@@ -1072,11 +1077,14 @@ def _says_field(said: Any) -> dict[str, str]:
     return {"says": said.shown} if said is not None else {}
 
 
-def card_indices(plan: Any, force_all_actions: bool = False) -> list[int]:
-    """The plan steps an approval card shows: every step when a reviewer paused the plan, else those that ask."""
-    if force_all_actions:
-        return list(range(len(plan.actions)))
-    return [i for i, a in enumerate(plan.actions) if a.requires_confirmation or a.asks_every_time]
+def card_indices(plan: Any, force_all_actions: bool = False, left_out: Any = ()) -> list[int]:
+    """The plan steps an approval card shows: every step when a reviewer paused the plan, else those that ask.
+    ``left_out``: the steps that cannot be done (pilot.agents.left_out), named on the card and never a row of it."""
+    return [
+        i
+        for i, a in enumerate(plan.actions)
+        if i not in left_out and (force_all_actions or a.requires_confirmation or a.asks_every_time)
+    ]
 
 
 def _skill_waiting_for_approval(actions: Sequence[Any]) -> str:
@@ -5867,13 +5875,19 @@ class PilotServer:
                 gnomon_interrupt, gnomon_reasons, gnomon_review = review_results["gnomon"]
                 if gnomon_review:
                     await ws.send(_notification("gnomon_review", {"plan_id": plan_id, **gnomon_review}))
+            left_out = await self._steps_left_out(plan) if not dry_run else {}
+            can_run = plan.model_copy(update={"actions": [a for i, a in enumerate(plan.actions) if i not in left_out]})
             needs_confirm = (
-                self._permission_checker.plan_requires_confirmation(plan)
-                or world_model_interrupt
-                or gnomon_interrupt
-                or mcp_requires_visible_approval
-                or review_unanswered
-            ) and not dry_run
+                bool(can_run.actions)
+                and (
+                    self._permission_checker.plan_requires_confirmation(can_run)
+                    or world_model_interrupt
+                    or gnomon_interrupt
+                    or mcp_requires_visible_approval
+                    or review_unanswered
+                )
+                and not dry_run
+            )
             if quick_attempt and (needs_confirm or run_critic):
                 logger.info("Quick road declined by the permission check or the world model; planning normally")
                 if (request_cost := current_request.get()) is not None:
@@ -5889,13 +5903,13 @@ class PilotServer:
                 )
                 # Measured once for the card's sentences, before the card: the spoken request's approval line says
                 # the same first step the card shows.
-                card_steps = card_indices(plan, card_force)
+                card_steps = card_indices(plan, card_force, left_out)
                 card_measured = await card_facts(plan.actions, card_steps)
                 await self._interaction_runtime.transition(
                     InteractionPhase.AWAITING_APPROVAL,
                     message="Waiting for your approval",
                     interaction_id=self._active_interaction_id,
-                    approval_line=self._approval_line(plan, card_steps, card_measured),
+                    approval_line=self._approval_line(plan, card_steps, card_measured, left_out=len(left_out)),
                 )
                 if self._durable_tasks is not None and self._active_task_id:
                     await self._durable_tasks.transition(
@@ -5937,6 +5951,10 @@ class PilotServer:
                     world_model_reason = f"{world_model_reason} {gnomon_reason}".strip()
                 if review_unanswered:
                     world_model_reason = f"{world_model_reason} {UNANSWERED_REASON}".strip()
+                if left_out:
+                    from pilot.agents.left_out import card_line
+
+                    world_model_reason = f"{card_line(plan.actions, left_out)} {world_model_reason}".strip()
                 card_review = None
                 if model_review_due and not beside_review_started and "companion" not in review_results:
                     # Reviewed while the card is open: the person's time on the card is the review's time.
@@ -5953,6 +5971,7 @@ class PilotServer:
                         force_all_actions=card_force,
                         request=request_text,
                         facts=card_measured,
+                        **({"left_out": frozenset(left_out)} if left_out else {}),
                     )
                     if card_review is not None and confirmed:
                         # Its own time limit bounds this wait; usually it answered while the card was open.
@@ -6039,7 +6058,8 @@ class PilotServer:
                 # correctness. Actions that don't require confirmation at all
                 # are untouched.
                 denied_indices = required_indices - approved_indices
-                partially_approved = bool(denied_indices)
+                whole_plan = list(plan.actions)
+                partially_approved = bool(denied_indices or left_out)
                 self._learn_outcomes("approved", [a for i, a in enumerate(plan.actions) if i in approved_indices])
                 if partially_approved:
                     logger.info(
@@ -6048,7 +6068,8 @@ class PilotServer:
                         len(denied_indices),
                         sorted(denied_indices),
                     )
-                    plan.actions = [a for i, a in enumerate(plan.actions) if i not in denied_indices]
+                    ran_indices = [i for i in range(len(whole_plan)) if i not in denied_indices and i not in left_out]
+                    plan.actions = [whole_plan[i] for i in ran_indices]
                     # A resume must never run an unchecked action. A durable approval records the approved
                     # indices against the checkpoint's full plan, and resume_task drops the others. Without one,
                     # the checkpoint itself must hold only the approved plan; nothing has run yet, so it restarts
@@ -6252,6 +6273,14 @@ class PilotServer:
                     "results": [r.model_dump() for r in results],
                 }
 
+            if needs_confirm and left_out:
+                # The steps named on the card come back into the plan's record as not done, so neither the reply nor
+                # the receipt says the whole request was carried out.
+                from pilot.agents.left_out import with_left_out
+
+                plan.actions, results = with_left_out(whole_plan, left_out, ran_indices, results)
+                self._record_left_out(plan_id, results)
+                all_results = results
             if emit:
                 successes = sum(1 for r in results if r.success)
                 await emit.phase_complete(
@@ -7755,6 +7784,22 @@ class PilotServer:
                 ],
             }
 
+        left_out = await self._steps_left_out(remaining_plan)
+        if left_out:
+            # What is left would not start (pilot.agents.left_out): said now, before a card asks to approve it.
+            from pilot.agents.left_out import not_started
+            from pilot.response_contract import failure_reply as left_out_reply
+
+            stopped = not_started(remaining_plan.actions, left_out)
+            said = left_out_reply(stopped, None)
+            return {
+                "status": "error",
+                "message": said.shown,
+                "spoken": said.spoken,
+                "plan_id": plan_id,
+                "results": [result.model_dump() for result in stopped],
+            }
+
         if needs_approval:
             confirmed, approved_now, required_now = await self._wait_for_confirmation(
                 plan_id,
@@ -7989,10 +8034,36 @@ class PilotServer:
     def _action_signature(action: Any) -> str:
         return json.dumps(action.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
 
+    async def _steps_left_out(self, plan: Any) -> dict[int, Any]:
+        """The steps of a plan that cannot be done, and the later ones that need them (pilot.agents.left_out)."""
+        from pilot.agents.left_out import self_checked_types, steps_left_out, validator_of
+
+        unjudged = self_checked_types(getattr(self, "_orchestrator", None))
+        return await asyncio.to_thread(steps_left_out, validator_of(self._executor), plan.actions, unjudged=unjudged)
+
+    def _record_left_out(self, plan_id: str, results: Sequence[Any]) -> None:
+        """The receipt lists the steps the card left out, as not run, with the reason."""
+        from pilot.agents.left_out import LEFT_OUT
+
+        if self._task_receipts is None:
+            return
+        task_key = get_experience_context().task_id or plan_id
+        for result in results:
+            if result.skip_reason == LEFT_OUT:
+                try:
+                    self._task_receipts.record_action(task_key, plan_id, result.action, result)
+                except Exception:  # noqa: BLE001 - the reply still says it
+                    logger.warning("Task receipt update failed", exc_info=True)
+
     @staticmethod
-    def _approval_line(plan: Any, indices: Sequence[int], facts: Sequence[Any]) -> str:
-        """What is said aloud when this card opens for a spoken request (pilot.conversation.handover)."""
-        from pilot.conversation.handover import approval_sentence
+    def _approval_line(plan: Any, indices: Sequence[int], facts: Sequence[Any], *, left_out: int = 0) -> str:
+        """What is said aloud when this card opens for a spoken request (pilot.conversation.handover). ``left_out``:
+        how many steps the card names as left out."""
+        from pilot.conversation.handover import APPROVAL_TAIL, approval_sentence
+
+        if left_out:
+            missing = "one step" if left_out == 1 else f"{left_out} steps"
+            return f"This one needs your approval, without {missing} I can't do. {APPROVAL_TAIL}"
 
         spoken = []
         for index in indices:
@@ -8018,6 +8089,7 @@ class PilotServer:
         shown: list[dict[str, Any]] | None = None,
         request: str = "",
         facts: list[Any] | None = None,
+        left_out: frozenset[int] = frozenset(),
     ) -> tuple[bool, set[int], set[int]]:
         """Send a confirmation request and block until the user responds or timeout.
 
@@ -8027,6 +8099,7 @@ class PilotServer:
             ws: The WebSocket connection for sending/receiving messages.
             facts: What pilot.effect_facts measured about each of ``plan.actions`` (``card_facts``); measured here
                 when not given.
+            left_out: Steps that cannot be done: named in ``reason``, never a row, never approved.
 
         Returns:
             A (confirmed, approved_indices, required_indices) tuple.
@@ -8044,7 +8117,7 @@ class PilotServer:
             # say yes to hearing it back: no dialog opens, and nothing here can approve it.
             return False, set(), set(range(len(plan.actions)))
 
-        confirm_indices = card_indices(plan, force_all_actions)
+        confirm_indices = card_indices(plan, force_all_actions, left_out)
         if shown is None and facts is None:
             facts = await card_facts(plan.actions, confirm_indices)
 
@@ -14028,7 +14101,13 @@ class PilotServer:
                     ),
                     TRIGGER_FIRE_SECONDS,
                 )
-                failed = [result for result in results if not result.success]
+                from pilot.agents.left_out import NOT_STARTED
+
+                # The step that failed, before the ones that did not start because of it.
+                failed = sorted(
+                    (result for result in results if not result.success),
+                    key=lambda result: result.skip_reason == NOT_STARTED,
+                )
                 if failed:
                     from pilot.failure_sentences import failure_sentence
 

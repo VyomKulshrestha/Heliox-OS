@@ -683,7 +683,7 @@ async def test_a_mismatch_names_both_schedules(system, monkeypatch):
     assert "runs every day at 10:00, not on the requested schedule (every day at 9:00)" in verification.details[0]
 
 
-async def test_a_refused_schedule_in_a_longer_plan_is_reported_not_dropped(system, tmp_path):
+async def test_a_refused_schedule_in_a_longer_plan_is_reported_and_nothing_starts(system, tmp_path):
     from types import SimpleNamespace
 
     from pilot.actions import EmptyParams
@@ -703,6 +703,6 @@ async def test_a_refused_schedule_in_a_longer_plan_is_reported_not_dropped(syste
     listing = Action(action_type=ActionType.SCHEDULE_LIST, target="", parameters=EmptyParams())
     plan = ActionPlan(actions=[listing, _action({"every": "hours", "count": 5})], explanation="x")
     results = await executor.execute(plan, user_confirmed=True)
-    assert [result.success for result in results] == [True, False]
+    assert [result.executed for result in results] == [False, False]
     assert "I can do every 4 hours or every 6 hours." in results[1].error
     assert _changes(fake) == []

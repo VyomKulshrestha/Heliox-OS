@@ -1121,6 +1121,15 @@ class AutonomousExecutor:
 
         return await window_read_text(title=target)
 
+    def _impossible_step(self, plan: ActionPlan) -> str:
+        """Which step of the plan cannot be done and why (pilot.agents.left_out), or ""."""
+        from pilot.agents.left_out import not_started, self_checked_types, steps_left_out, validator_of
+        from pilot.response_contract import failure_parts
+
+        unjudged = self_checked_types(self._orchestrator)
+        left = steps_left_out(validator_of(self._executor), plan.actions, unjudged=unjudged)
+        return " ".join(failure_parts(not_started(plan.actions, left), None)[0].split()) if left else ""
+
     @staticmethod
     def _plan_fingerprint(plan: ActionPlan) -> str:
         payload = [action.model_dump(mode="json") for action in plan.actions]
@@ -1294,6 +1303,7 @@ class AutonomousExecutor:
         interactive_task = False
         desktop_task = False
         target_window: str | None = None
+        impossible = ""  # why the last plan could not start, for the job's report
 
         try:
             for round_index in range(MAX_AUTONOMOUS_ROUNDS_PER_STEP):
@@ -1457,6 +1467,12 @@ class AutonomousExecutor:
                     step.error = job.refusal
                     progress.append(f"Round {round_index + 1}: {job.refusal}")
                     break
+                impossible = self._impossible_step(plan)
+                if impossible:
+                    # No card for a plan that would not start: the next round plans without the step.
+                    progress.append(f"Round {round_index + 1}: nothing ran. {impossible}")
+                    step.error = impossible
+                    continue
                 review = None
                 if self._reviewer is not None:
                     try:
@@ -1591,7 +1607,9 @@ class AutonomousExecutor:
                     # The person settles it; another round could add a second event or type into another window.
                     break
             else:
-                step.error = f"Goal was not verified complete after {MAX_AUTONOMOUS_ROUNDS_PER_STEP} adaptive rounds."
+                step.error = impossible or (
+                    f"Goal was not verified complete after {MAX_AUTONOMOUS_ROUNDS_PER_STEP} adaptive rounds."
+                )
         except asyncio.CancelledError:
             raise
         except Exception as exc:

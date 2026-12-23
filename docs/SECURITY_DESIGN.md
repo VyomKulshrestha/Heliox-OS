@@ -40,6 +40,11 @@ contract tests walk the action catalog against them.
   script host file, a `.desktop` entry) anywhere, setting a variable such as `PATH` or a persistent one, and
   writing a registry key Windows starts programs from (Run and RunOnce, Winlogon, the command processor's AutoRun,
   a file type's open command, the environment).
+- **A step that cannot be done.** A step that fails validation (a protected folder, a command that is not allowed, a
+  schedule the system cannot run) is never dropped quietly. The approval card names it and why, with the later steps
+  that need it; they are no rows of the card, only the approved rest runs, and the result and the receipt count the
+  steps left out. A plan that shows no card, a background job's plan and a trigger's stored steps do not start at all
+  when they hold such a step (`pilot.agents.left_out`).
 - **Background jobs.** The autonomous and self-healing sources may not run any of the above, may not write those
   places, and may not read the screen, the clipboard, environment variables or a process's command line. A trigger's
   stored steps, approved when the person made the trigger, run as stored. The live companion reads the focused field
