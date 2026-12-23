@@ -4,7 +4,7 @@
   import { companion } from "../stores/companion";
   import { ChevronDown } from "@lucide/svelte";
 
-  let { onconfigure } = $props<{ onconfigure: () => void }>();
+  let { onconfigure }: { onconfigure: () => void } = $props();
 
   type NarrationStatus = {
     enabled?: boolean;
