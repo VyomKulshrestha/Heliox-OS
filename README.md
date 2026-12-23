@@ -25,8 +25,8 @@ before you send a mistake.
   recognition and Heliox's voices run on your computer. ([Model providers](docs/EXTENDING.md#model-provider))
 
 Heliox can take 162 kinds of action ([capabilities.json](capabilities.json)). From your last word to the first sound of
-its answer took 1.48 to 2.10 s (median, depending on the voice; p90 not recorded) and 2.00 to 4.33 s on the slowest
-turn, measured on one laptop with synthetic questions and Claude Haiku 5.5 as the talk model on 24 November 2026
+its answer took 1.48 to 2.10 s (median, depending on the voice) and 2.00 to 4.33 s on the slowest turn, measured on one
+laptop with synthetic questions and Claude Haiku 5.5 as the talk model on 24 November 2026
 ([how it was measured](docs/INTERACTION_MODEL.md#3-measured)).
 
 ## Install
@@ -251,7 +251,7 @@ Core guarantees:
 - OS credential stores for API keys; credentials are never written to `.env` or included in plans.
 - Air Handoff is off by default; a paired phone can receive only content explicitly held and dropped to it, never daemon RPC or desktop-control authority. Phone requests are a separate opt-in: they wait for Run on the computer, and only a fixed list of status checks may start without you.
 - Every task that ran actions leaves a signed, hash-chained receipt; the activity timeline is off by default and never stores pixels or screen text.
-- Live reads nothing until you choose which apps it may read: every app except your list, or only the apps on your list. The choice is checked on every read and also holds for the activity timeline, clipboard history, screen awareness, supervision and what the model is told about the app in front. In "only these apps", an app Heliox cannot name is not read. Password fields, password managers and Heliox itself are never read in either mode. Each change is written to `live_consent.jsonl` in the data folder, shown in **Settings > Your data**, and can be exported or cleared there. A step you ask for in an app is not governed by this choice.
+- Live reads nothing until you choose which apps it may read: every app except your list, or only the apps on your list. The choice is checked on every read and also holds for the activity timeline, clipboard history, screen awareness, supervision and what the model is told about the app in front. An app Heliox cannot name is not read. The screen reader reads the window in front and never the windows beside it; on Linux it reads the screen only while every window on it is one it may read, and nothing on Wayland. Password fields, password managers and Heliox itself are never read in either mode. Each change is written to `live_consent.jsonl` in the data folder, shown in **Settings > Your data**, and can be exported or cleared there. A step you ask for in an app is not governed by this choice.
 - Gesture cursor control is off by default and exits on an open palm, stop control, or disabled setting.
 - Assistance co-adaptation is off by default and stores nothing without a per-purpose consent record. Its data is encrypted with a per-participant key in the OS keyring, and revoking, expiry or erasing deletes the data and the key. It never commits an ambiguous selection by guessing.
 
@@ -413,8 +413,8 @@ retention_days = 90
 [timeline]
 enabled = false              # app and window-title history for "what was I working on?"
 retention_days = 7
-# Apps Heliox never reads: never recorded here, never read by Live (while [live] app_mode is "except"). Edit the list in Settings (Live companion or
-# Activity timeline); a name matches any window whose app name or title contains it, in any case, ".exe" optional.
+# Apps Heliox never reads: never recorded here, never read by Live (while [live] app_mode is "except"). Edit the list
+# in Settings (Live companion or Activity timeline); a name matches any window whose app name or title contains it, in any case, ".exe" optional.
 excluded_apps = ["1password", "bitwarden", "keepass", "lastpass", "dashlane", "keychain access"]
 
 [brief]
@@ -437,7 +437,7 @@ app_mode = ""                # "except": every app except [timeline] excluded_ap
                              # "": not chosen yet, and Live reads nothing. Any other value reads nothing
 only_apps = []               # up to 50 names; the window title does not count, only the app's name
 listen_to_speech = true      # check what you say to Heliox, too
-ocr_fallback = false         # read the screen for errors when no field is readable
+ocr_fallback = false         # read the window in front for errors when no field is readable
 personal_timing = true       # learn how long you pause mid-sentence, so it waits for a real break
 grounded_checks = false      # check what you write against your own calendar, to-dos and reminders
 grounded_model = "qwen3.5:4b"  # the local Ollama model that links paraphrases; code does the rest

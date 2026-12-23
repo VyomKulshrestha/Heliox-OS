@@ -632,6 +632,9 @@ class Harness:
             # The person's provider and voice settings, copied by name onto the bench root's own config.
             self.copied_settings = copy_owner_settings(config)
         config.live.enabled = True
+        config.live.app_mode = (
+            config.live.app_mode or "except"
+        )  # as a person who answered Live's question; "" reads nothing
         config.live.grounded_checks = False  # the local model takes minutes on a CPU
         # The voice's device is left to the product's rules (tts_device as configured, then the GPU arbiter and
         # cuda_hidden in the voice manager). Until 20 November the bench set tts_device = "cpu" here, because the

@@ -32,7 +32,7 @@ from pilot.live.focused_text_policy import ONLY_THESE
 from pilot.security.risk_patterns import match_risk_pattern
 from pilot.system.screen_pace import ScreenPace, WordChange
 from pilot.system.vision import screen_ocr
-from pilot.system.window_picture import front_window_picture
+from pilot.system.window_picture import read_by_itself
 from pilot.timeouts import bounded
 from pilot.workflows.manual_workflow_hook import _is_heliox_window_title
 
@@ -73,7 +73,7 @@ class UserSupervisionEngine:
         broadcast_fn: Callable[[str, Any], Coroutine[Any, Any, None]] | None = None,
         access: Callable[[], AppAccess] | None = None,
         front: Callable[[], tuple[str, str]] | None = None,
-        picture: Callable[..., bytes | None] = front_window_picture,
+        picture: Callable[..., bytes | None] | None = None,
         pace: ScreenPace | None = None,
     ) -> None:
         self._config = config
@@ -84,7 +84,7 @@ class UserSupervisionEngine:
         # Which apps Heliox may read by itself (the person's choice, read on every check); None reads as before.
         self._access = access
         self._front = front or _front_window
-        self._picture = picture
+        self._picture = picture  # in place of window_picture.front_window_picture
 
         # When the screen is read (pilot.system.screen_pace). None: every interval, whatever happens on the screen.
         self._pace = pace.loop() if pace is not None else None
@@ -186,14 +186,17 @@ class UserSupervisionEngine:
 
     async def _ocr_signals(self, cfg: SupervisionConfig, *, only_these: bool = False) -> list[dict[str, Any]]:
         signals: list[dict[str, Any]] = []
-        picture = None
-        if only_these and self._access is not None:
-            # A picture of the screen holds every window on it: only the front window's own picture is read here.
+        if self._access is None:
+            ocr_text = await self._read_screen()
+        else:
+            # Only the window in front is read, never the ones beside it.
             access = self._access
-            picture = await asyncio.to_thread(self._picture, lambda app, title: access().refuses(app, title))
-            if not picture:
-                return signals
-        ocr_text = await self._read_screen(picture)
+            ocr_text = await read_by_itself(
+                lambda app, title: access().refuses(app, title),
+                self._read_screen,
+                whole_screen=not only_these,
+                picture=self._picture,
+            )
         if self._pace is not None:
             self._pace.looked(bool(ocr_text) and self._words.moved(ocr_text or ""))
         if ocr_text is None:

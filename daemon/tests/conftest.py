@@ -289,6 +289,21 @@ def _no_real_system_changes(monkeypatch, request):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_windows(monkeypatch):
+    """No test lists or pictures the windows of the computer it runs on: one made-up window is on every screen. Nor
+    does a daemon started by one test decide which apps the readers may touch in the next."""
+    from pilot.live import focused_text_policy
+    from pilot.system import window_picture
+
+    monkeypatch.setattr(focused_text_policy, "_excluded_source", focused_text_policy._excluded_none)
+
+    monkeypatch.setattr(window_picture, "visible_windows", lambda: [("Editor", "Notes")])
+    monkeypatch.setattr(
+        window_picture, "front_window_picture", lambda refuses: None if refuses("Editor", "Notes") else b"one window"
+    )
+
+
+@pytest.fixture(autouse=True)
 def _no_real_output_line(monkeypatch):
     """Warming Heliox's voice opens the real output device in the daemon; never in tests."""
     monkeypatch.setattr("pilot.system.voice.warm_output_line", lambda *_args, **_kwargs: None)

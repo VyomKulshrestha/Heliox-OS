@@ -82,10 +82,13 @@ class Live:
         self.config = PilotConfig()
         self.config.live.enabled = True
         self.config.live.ocr_fallback = False
+        self.config.live.app_mode = "except"  # as a person who answered "Every app except these"
         self.events: list[tuple[str, dict[str, Any]]] = []
         reader = focused_text.create_reader()
         self.reader = reader
-        server = SimpleNamespace(config=self.config, _live_reader=reader, _live_last_ocr=0.0)
+        server = SimpleNamespace(
+            config=self.config, _live_reader=reader, _live_last_ocr=0.0, _live_ocr_pace=None, _live_ocr_words=None
+        )
         self.server = server
 
         async def observe():

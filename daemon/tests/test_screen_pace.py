@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import sys
 from collections import namedtuple
 from pathlib import Path
 from types import SimpleNamespace
@@ -16,6 +17,7 @@ from pilot.agents import screen_vision, user_supervision
 from pilot.agents.screen_vision import ScreenVisionAgent
 from pilot.config import PilotConfig
 from pilot.live.engine import PERCEIVE_EVERY_SECONDS, TICK_SECONDS, LiveCompanion, Observation
+from pilot.live.focused_text_policy import AppAccess
 from pilot.system import screen_pace
 from pilot.system.screen_pace import DISPLAY_OFF, LOCKED, LinuxSigns, MacSigns, ScreenPace, Signs, WordChange
 
@@ -318,7 +320,7 @@ async def run_vision(monkeypatch, shared, clock, seconds, *, window=lambda: ("Ed
 @pytest.mark.asyncio
 async def test_the_vision_loop_takes_no_picture_of_an_app_heliox_never_reads(monkeypatch):
     clock, signs, shared = rig()
-    shared._excluded = lambda: ["Ledger"]
+    shared._access = lambda: AppAccess(excluded=("Ledger",))
     front = ["Ledger", "Accounts"]
     _agent, grabbed = await run_vision(monkeypatch, shared, clock, 60, window=lambda: tuple(front))
     assert grabbed == []
@@ -461,6 +463,19 @@ async def test_recording_samples_stay_fresh_enough_for_a_click(monkeypatch, tmp_
     with pytest.raises(asyncio.CancelledError):
         await store._sample_manual_visual("one")
     assert len(taken) == count
+
+
+@pytest.mark.parametrize(
+    ("system", "wayland", "kind"),
+    [("win32", False, "WindowsSigns"), ("darwin", False, "MacSigns"), ("linux", False, "LinuxSigns"),
+     ("linux", True, "LinuxSigns"), ("darwin without pyobjc", False, "Signs")],
+)  # fmt: skip
+def test_each_system_is_asked_its_own_way(monkeypatch, system, wayland, kind):
+    monkeypatch.setattr(screen_pace, "sys", SimpleNamespace(platform=system.split()[0]))
+    monkeypatch.setitem(sys.modules, "Quartz", None if "without" in system else SimpleNamespace())
+    monkeypatch.setattr("pilot.system.portal.wayland_session", lambda *_: wayland)
+    signs = screen_pace.signs_for_this_system()
+    assert type(signs).__name__ == kind and getattr(signs, "_wayland", wayland) is wayland
 
 
 def test_a_clock_moving_on_is_not_a_changed_screen_and_an_error_is():
@@ -643,13 +658,16 @@ async def test_the_documented_idle_hour_is_what_the_rule_computes(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_the_daemon_reads_the_screen_for_live_by_the_same_rule(tmp_path, monkeypatch):
+@pytest.mark.parametrize("pictures_one_window", [True, False])  # Windows and macOS, or Linux with X11
+async def test_the_daemon_reads_the_screen_for_live_by_the_same_rule(monkeypatch, pictures_one_window):
     from pilot.server import PilotServer
-    from pilot.system import vision
+    from pilot.system import vision, window_picture
 
+    monkeypatch.setattr(window_picture, "available", lambda: pictures_one_window)
     clock, signs, shared = rig()
     config = PilotConfig()
     config.live.enabled = config.live.ocr_fallback = True
+    config.live.app_mode = "except"
     config.live.read_focused_text = False
     server = PilotServer(config)
     server._screen_pace, server._live_ocr_pace, server._live_ocr_words = shared, shared.loop(), WordChange()

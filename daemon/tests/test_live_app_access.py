@@ -230,7 +230,7 @@ async def test_text_read_while_the_person_moved_to_another_app_is_dropped(server
 
 
 @pytest.mark.asyncio
-async def test_the_ocr_reader_reads_only_the_front_window_in_only_mode(server, monkeypatch):
+async def test_the_ocr_reader_reads_only_the_front_window_in_both_modes(server, monkeypatch):
     from pilot.system import vision, window_picture
 
     seen = []
@@ -247,6 +247,7 @@ async def test_the_ocr_reader_reads_only_the_front_window_in_only_mode(server, m
         return b"png"
 
     monkeypatch.setattr(window_picture, "front_window_picture", picture)
+    monkeypatch.setattr(window_picture, "available", lambda: True)
     server.config.live.read_focused_text = False
     server.config.live.ocr_fallback = True
 
@@ -255,7 +256,7 @@ async def test_the_ocr_reader_reads_only_the_front_window_in_only_mode(server, m
     assert seen == [b"png"] and asked == [(False, True)]
 
     server._live_last_ocr = float("-inf")
-    monkeypatch.setattr(window_picture, "front_window_picture", lambda refuses: None)  # Linux, or a refused window
+    monkeypatch.setattr(window_picture, "front_window_picture", lambda refuses: None)  # a refused window
     assert await server._live_observe() is None and seen == [b"png"]
 
     server.front.update(app="Slack", title="general")
@@ -263,11 +264,10 @@ async def test_the_ocr_reader_reads_only_the_front_window_in_only_mode(server, m
     assert await server._live_observe() is None and seen == [b"png"]
 
     server.config.live.app_mode = "except"
+    monkeypatch.setattr(window_picture, "front_window_picture", picture)
     server.front.update(app="Notepad", title="notes")
-    assert (await server._live_observe()).source == "screen_ocr" and seen == [
-        b"png",
-        None,
-    ]  # the whole screen, as before
+    assert (await server._live_observe()).source == "screen_ocr"
+    assert seen == [b"png", b"png"] and asked[-1] == (False, True)  # never the whole screen
 
 
 def test_a_shell_line_counts_only_from_the_terminal_in_front(server):
@@ -322,14 +322,15 @@ async def test_screen_awareness_keeps_nothing_of_a_refused_window_but_an_asked_l
     pictures = AsyncMock(return_value="hash")
     monkeypatch.setattr(agent, "_capture_screenshot_hash", pictures)
     only(server, "Notepad")
-    gate = lambda app, title: server._app_access().refuses(app, title)  # noqa: E731
+    gate = server._app_access().refuses
     server.front.update(app="Slack", title="general")
     state = await agent._capture_state(gate=gate)
     assert (state.active_app, state.active_window_title, state.screen_hash) == ("", "", "")
     pictures.assert_not_awaited()
     agent.get_context().add(state)
     assert "Slack" not in agent.get_context().summary()
-    assert (await agent.observe_now()).active_app == "Slack"  # a step the person asked for
+    asked = await agent.observe_now()  # a step the person asked for
+    assert (asked.active_app, asked.active_window_title) == ("Slack", "general")
 
 
 @pytest.mark.asyncio
@@ -349,7 +350,7 @@ async def test_supervision_reads_no_screen_and_no_keys_outside_the_choice(server
     config = server.config
     config.supervision.enabled = config.supervision.keyboard_mouse_hook_enabled = True
     config.supervision.cognitive_coaching_enabled = False
-    pictures = [b"png", None]
+    pictures = [b"png", None, b"png"]
     engine = UserSupervisionEngine(
         config, MagicMock(), MagicMock(), hook,
         access=server._app_access, front=lambda: (server.front["app"], server.front["title"]),
@@ -373,7 +374,7 @@ async def test_supervision_reads_no_screen_and_no_keys_outside_the_choice(server
     server.front.update(app="Slack", title="general")
     assert not (await engine.tick())["signals"] and read == [b"png"]  # the "never" list holds here too
     server.front.update(app="Notepad", title="notes")
-    assert {"keystroke"} <= {signal["source"] for signal in (await engine.tick())["signals"]} and read == [b"png", None]
+    assert {"keystroke"} <= {signal["source"] for signal in (await engine.tick())["signals"]} and read == [b"png"] * 2
 
 
 def test_the_hook_throws_keys_away_unread():
@@ -660,10 +661,12 @@ async def test_the_window_learns_the_choice_the_problem_and_whether_apps_can_be_
 
     monkeypatch.setattr(window_picture, "app_behind_heliox", lambda: "Code")
     monkeypatch.setattr(window_picture, "available", lambda: False)
+    monkeypatch.setattr(window_picture, "knows_windows", lambda: True)
     server.config.live.app_mode = "??"
     status = await server._handle_live_status({}, MagicMock())
     assert status["app_access"] == {
         "mode": "??", "problem": "unknown_mode", "reads_nothing": True, "reads_front_window_picture": False,
+        "knows_windows": True,
     }  # fmt: skip
     assert (await server._handle_live_status({"check_names": True}, MagicMock()))["app_access"]["names_front_app"]
     server.front.update(app="Unknown", title="Unknown")

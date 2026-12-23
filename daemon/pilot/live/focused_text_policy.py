@@ -151,14 +151,21 @@ class AppAccess:
     problem: str = ""
 
     def refuses(self, app: str, title: str = "", *, is_heliox: bool = False, live: bool = False) -> bool:
-        """Whether this window is off limits. The rules of ``never_read`` hold in every mode, whatever the lists say.
-        ``live`` is for Live's own readers, which read nothing before the person has chosen a mode."""
-        if self.problem or never_read(app, title, (), is_heliox=is_heliox):
+        """Whether this window is off limits to what Heliox reads by itself: the one answer every reader asks for. The
+        rules of ``never_read`` hold in every mode, whatever the lists say, and an app that cannot be named is refused in
+        every mode, since no list could match it. ``live`` is for Live's own readers, which read nothing before the
+        person has chosen a mode."""
+        if self.problem or not identified(app) or never_read(app, title, (), is_heliox=is_heliox):
             return True
         if self.mode == ONLY_THESE:
             return is_heliox_name(app) or not on_list(app, self.only)
         if live and self.mode == NOT_CHOSEN:
             return True
+        return never_read(app, title, self.excluded)
+
+    def never(self, app: str, title: str = "") -> bool:
+        """Whether this window is off limits even to a step the person asked for: the fixed rules and the "never" list,
+        in every mode."""
         return never_read(app, title, self.excluded)
 
     @property

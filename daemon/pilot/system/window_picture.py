@@ -1,21 +1,25 @@
-"""A picture of the window in front and nothing else on the screen, and the app behind Heliox's own window.
+"""A picture of the window in front and nothing else on the screen, which windows are on it, and the app behind
+Heliox's own window.
 
-With "only these apps" chosen, reading a picture of the whole screen would read every other window on it. So the
-passive screen readers (Live's, supervision's) ask here for the front window's own picture: the system draws that one
-window, so a window beside it or floating over it is not in it. The window is named and checked against the person's
-choice from the same handle the picture is then taken of, so switching apps in between cannot change what is read.
+Reading a picture of the whole screen would read every other window on it, one the person keeps Heliox out of among
+them. So the readers that read the screen by themselves (Live's, supervision's) go through ``read_by_itself``: the
+front window's own picture, which the system draws of that one window, so a window beside it or floating over it is not
+in it. The window is named and checked against the person's choice from the same handle the picture is then taken of,
+so switching apps in between cannot change what is read.
 
 Windows draws it with ``PrintWindow``, macOS with ``screencapture -l``. Linux has no way to picture one window that
-holds on X11 and Wayland alike, so there is no picture there and nothing is read. Every failure gives None.
+holds on X11 and Wayland alike. There the screen is read only while every window on it is known and may be read, which
+X11 can tell and Wayland cannot. Every failure reads nothing.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import shutil
 import sys
 import tempfile
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
@@ -46,6 +50,59 @@ def front_window_picture(refuses: Refuses) -> bytes | None:
     except Exception:
         logger.debug("The front window could not be pictured", exc_info=True)
     return None
+
+
+def knows_windows() -> bool:
+    """Whether this system says which windows are on the screen."""
+    if sys.platform.startswith("linux"):
+        from pilot.system.portal import wayland_session
+
+        return not wayland_session()  # XWayland knows only the X windows in it
+    return available()
+
+
+def visible_windows() -> list[tuple[str, str]] | None:
+    """(app, title) of the windows on the screen, minimised ones left out, or None when that cannot be told. A window
+    that another one covers is in the list. On X11 a window has one row for each name it goes by."""
+    try:
+        if sys.platform == "win32":
+            return _windows_front_to_back(untitled=True) or None
+        if sys.platform == "darwin":
+            from pilot.live.focused_text_macos import window_list
+
+            return _macos_on_screen(window_list()) or None
+        if sys.platform.startswith("linux") and knows_windows():
+            return _x11_windows()
+    except Exception:
+        logger.debug("The windows on the screen could not be listed", exc_info=True)
+    return None
+
+
+def nothing_refused_in_sight(refuses: Refuses) -> bool:
+    """Whether every window on the screen is known and none is refused. False when it cannot be told."""
+    rows = visible_windows()
+    return rows is not None and not any(refuses(app, title) for app, title in rows)
+
+
+async def read_by_itself(
+    refuses: Refuses,
+    read: Callable[[bytes | None], Awaitable[str | None]],
+    *,
+    whole_screen: bool,
+    picture: Callable[[Refuses], bytes | None] | None = None,
+) -> str | None:
+    """What ``read`` finds in a picture that holds no window ``refuses`` refuses, "" when there is no such picture.
+
+    ``read`` gets the front window's own picture, or None for the whole screen. The whole screen is read only where one
+    window cannot be pictured, ``whole_screen`` allows it, and nothing refused is on it before and after the read."""
+    take = picture or (front_window_picture if available() else None)
+    if take is not None:
+        found = await asyncio.to_thread(take, refuses)
+        return await read(found) if found else ""
+    if not whole_screen or not await asyncio.to_thread(nothing_refused_in_sight, refuses):
+        return ""
+    text = await read(None)
+    return text if await asyncio.to_thread(nothing_refused_in_sight, refuses) else ""
 
 
 def app_behind_heliox() -> str:
@@ -85,6 +142,21 @@ def _macos_windows(windows: list[dict]) -> list[dict]:
         if int(info.get("kCGWindowLayer", 1) or 0) == 0
         and float(info.get("kCGWindowAlpha", 1.0) or 0.0) > 0.0
         and info.get("kCGWindowOwnerName")
+    ]
+
+
+# Quartz layers below this are app windows, panels and dialogs; at and above it are the icons in the menu bar, where a
+# password manager that is running always has one.
+_MACOS_STATUS_LAYER = 25
+
+
+def _macos_on_screen(windows: list[dict]) -> list[tuple[str, str]]:
+    """Every window on the screen below the menu bar's icons, floating panels too. Pure."""
+    return [
+        (str(info.get("kCGWindowOwnerName") or ""), str(info.get("kCGWindowName") or ""))
+        for info in windows
+        if 0 <= int(info.get("kCGWindowLayer", 0) or 0) < _MACOS_STATUS_LAYER
+        and float(info.get("kCGWindowAlpha", 1.0) or 0.0) > 0.0
     ]
 
 
@@ -151,7 +223,8 @@ def _windows_name(user32: Any, handle: Any) -> tuple[str, str]:
     return (name[:-4] if name.lower().endswith(".exe") else name), buffer.value
 
 
-def _windows_front_to_back() -> list[tuple[str, str]]:
+def _windows_front_to_back(*, untitled: bool = False) -> list[tuple[str, str]]:
+    """The windows on the screen. ``untitled``: those with a size but no title too."""
     import ctypes
     from ctypes import wintypes
 
@@ -160,8 +233,14 @@ def _windows_front_to_back() -> list[tuple[str, str]]:
     rows: list[tuple[str, str]] = []
 
     def visit(handle: Any, _param: Any) -> bool:
-        if not user32.IsWindowVisible(handle) or user32.IsIconic(handle) or not user32.GetWindowTextLengthW(handle):
+        if not user32.IsWindowVisible(handle) or user32.IsIconic(handle):
             return True
+        if not user32.GetWindowTextLengthW(handle):
+            rect = wintypes.RECT()
+            if not untitled or not user32.GetWindowRect(handle, ctypes.byref(rect)):
+                return True
+            if rect.right <= rect.left or rect.bottom <= rect.top:
+                return True
         cloaked = wintypes.DWORD()  # a Store app that was suspended, or a window on another desktop: not on screen
         dwmapi.DwmGetWindowAttribute(wintypes.HWND(handle), 14, ctypes.byref(cloaked), ctypes.sizeof(cloaked))
         if not cloaked.value:
@@ -254,4 +333,76 @@ def _bitmap_header_type() -> Any:
 
 _BitmapInfoHeader = _bitmap_header_type()
 
-__all__ = ["app_behind_heliox", "available", "first_other_app", "front_window_picture", "macos_rows"]
+# ── Linux, X11 ──
+
+
+_X_ANY_TYPE, _X_VIEWABLE = 0, 2  # Xlib.X.AnyPropertyType and IsViewable
+
+
+def _x11_windows() -> list[tuple[str, str]] | None:
+    from Xlib import display
+
+    screen = display.Display()
+    try:
+        return x11_rows(screen)
+    finally:
+        screen.close()
+
+
+def x11_rows(screen: Any, comm: Callable[[int], str] | None = None) -> list[tuple[str, str]] | None:
+    """The rows of ``visible_windows`` from an X connection: the window manager's list of windows, or, with no window
+    manager running, the windows on the root itself. None when a window manager keeps no list."""
+    root = screen.screen().root
+
+    def prop(window: Any, name: str) -> Any:
+        found = window.get_full_property(screen.intern_atom(name), _X_ANY_TYPE)
+        return found.value if found is not None and len(found.value) else None
+
+    def text(value: Any) -> str:
+        return value.decode("utf-8", "replace") if isinstance(value, bytes) else str(value or "")
+
+    listed = root.get_full_property(screen.intern_atom("_NET_CLIENT_LIST"), _X_ANY_TYPE)
+    if listed is not None:
+        windows = [screen.create_resource_object("window", int(number)) for number in listed.value]
+    elif prop(root, "_NET_SUPPORTING_WM_CHECK") is None:
+        children = root.query_tree().children
+        windows = [child for child in children if child.get_attributes().map_state == _X_VIEWABLE]
+    else:
+        return None
+    desktop = prop(root, "_NET_CURRENT_DESKTOP")
+    hidden = screen.intern_atom("_NET_WM_STATE_HIDDEN")
+    rows: list[tuple[str, str]] = []
+    for window in windows:
+        on = prop(window, "_NET_WM_DESKTOP")
+        if on is not None and desktop is not None and int(on[0]) not in (int(desktop[0]), 0xFFFFFFFF):
+            continue
+        if hidden in (prop(window, "_NET_WM_STATE") or ()):
+            continue
+        title = text(prop(window, "_NET_WM_NAME") or prop(window, "WM_NAME"))
+        names = [name for name in text(prop(window, "WM_CLASS")).split("\0") if name]
+        pid = prop(window, "_NET_WM_PID")
+        if pid is not None:
+            names.append((comm or _comm)(int(pid[0])))
+        rows += [(name, title) for name in names if name] or [("", title)]
+    return rows
+
+
+def _comm(pid: int) -> str:
+    try:
+        return Path(f"/proc/{pid}/comm").read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return ""
+
+
+__all__ = [
+    "app_behind_heliox",
+    "available",
+    "first_other_app",
+    "front_window_picture",
+    "knows_windows",
+    "macos_rows",
+    "nothing_refused_in_sight",
+    "read_by_itself",
+    "visible_windows",
+    "x11_rows",
+]

@@ -567,7 +567,22 @@ entry. No launcher reports success merely because a shell command was issued.
 While you are active, Heliox takes a picture of the screen every 3 seconds (the Capture Interval in Settings).
 After a minute with no input and nothing new, the interval doubles with each unchanged look, up to 30 seconds, and
 the first key, pointer movement, change of window or request it is told of brings it back within about a second. While the computer is
-locked, the display is off, or an app Heliox never reads is in front, it takes no picture at all.
+locked, the display is off, or an app Heliox may not read is in front, it takes no picture at all.
+
+What each reader does with what it captures:
+
+- Screen awareness shrinks the picture of the screen to 64 by 64 in memory, compares it with the one before and keeps
+  only whether something changed, and the shrunk picture until the next comparison. A 16 by 16 reduction goes to the
+  world model on this computer only when every window on the screen is known and may be read. On Wayland, and on macOS
+  without the `macos` extra, that cannot be known and it is not passed on. No picture stays on disk: a system tool that
+  needs a file writes it to a folder of its own, which is removed after each look.
+- Live's screen reader and supervision's read the window in front alone (on Linux as
+  [Platform support](PLATFORM_SUPPORT.md) says). Supervision keeps the name of the rule that matched and the scores,
+  never the text.
+- A task you asked for learns which app is in front. For an app on the "never" list it learns the name and nothing
+  else: no title and no picture. Its text of the screen comes from the window in front alone while such an app has a
+  window on the screen, and is left out where one window cannot be pictured. Wayland does not say which windows are
+  there, so a task reads the whole screen there.
 
 Every loop that looks at the screen by itself follows this one rule (`pilot.system.screen_pace`): screen awareness,
 Live, the periodic screen read of supervision, and the samples of a recording you started. The activity timeline has

@@ -38,10 +38,12 @@ import os
 import sys
 import time
 from collections import Counter
-from collections.abc import Callable, Hashable, Iterable
+from collections.abc import Callable, Hashable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+from pilot.live.focused_text_policy import AppAccess
 
 logger = logging.getLogger("pilot.system.screen_pace")
 
@@ -108,12 +110,12 @@ class ScreenPace:
         self,
         signs: Signs | None = None,
         *,
-        excluded: Callable[[], Iterable[str]] = tuple,
+        access: Callable[[], AppAccess] = AppAccess,
         front_window: Callable[[], tuple[str, str]] = _front_window,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._signs = signs if signs is not None else signs_for_this_system()
-        self._excluded = excluded
+        self._access = access  # the person's choice of apps, read on every check
         self._front_window = front_window
         self.clock = clock
         self.reading = Reading()
@@ -138,11 +140,13 @@ class ScreenPace:
         self.last_activity = self.clock()
 
     def refuses(self, app: str, title: str) -> bool:
-        """Whether the window in front is one Heliox never reads, so no picture is taken while it is there. Heliox's own
-        window does not count here: its loops may see the screen around it, as they always could."""
-        from pilot.live.focused_text_policy import never_read
+        """Whether the window in front is one Heliox may not read by itself (``AppAccess.refuses``), so no picture is taken
+        while it is there. Heliox's own window counts only in "only these apps"."""
+        return self._access().refuses(app, title)
 
-        return never_read(app, title, self._excluded())
+    def never(self, app: str, title: str) -> bool:
+        """Whether the window is off limits to a step the person asked for too (``AppAccess.never``)."""
+        return self._access().never(app, title)
 
     async def front_refused(self) -> bool:
         """``refuses`` for the window in front now. The answer is kept for up to a second while the system says the

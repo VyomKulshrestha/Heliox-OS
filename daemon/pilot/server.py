@@ -2042,7 +2042,7 @@ class PilotServer:
         from pilot.system.screen_pace import ScreenPace, WordChange
         from pilot.workflows.recorded_workflows import RecordedWorkflowStore
 
-        self._screen_pace = ScreenPace(excluded=lambda: self.config.timeline.excluded_apps)
+        self._screen_pace = ScreenPace(access=self._app_access)
         self._live_ocr_pace = self._screen_pace.loop()
         self._live_ocr_words = WordChange()
         self._recorded_workflows = RecordedWorkflowStore(
@@ -2505,7 +2505,7 @@ class PilotServer:
                 auto_resume_after_seconds=sv_config.auto_resume_after_seconds,
                 pace=self._screen_pace,
             )
-            self._screen_vision.set_app_gate(lambda app, title: self._app_access().refuses(app, title))
+            await asyncio.to_thread(self._screen_vision.remove_leftover_picture)
             screen_vision = self._screen_vision
 
             async def start_screen_vision() -> None:
@@ -9866,10 +9866,13 @@ class PilotServer:
             # Only the name, for Settings' "Add the app in front": the last app in front before Heliox's window.
             self._live_last_app = app
         access = access_of(self.config)
-        if access.refuses(app, title, is_heliox=is_heliox, live=True):
-            return None  # Heliox's own window, password managers, and every app outside the person's choice
         only_these = access.mode == ONLY_THESE
-        from pilot.personal.wiring import shell_observation
+        from pilot.personal.wiring import named_terminal_line, shell_observation
+
+        if access.refuses(app, title, is_heliox=is_heliox, live=True):
+            # Heliox's own window, password managers, an app that cannot be named, and every app outside the person's
+            # choice. A terminal whose own shell names it is still that terminal where the system cannot say so.
+            return None if is_heliox else named_terminal_line(self, app, access)
 
         # The line being typed, from the opt-in zsh integration.
         shell = shell_observation(self, app, title, only_these=only_these)
@@ -9901,21 +9904,15 @@ class PilotServer:
             and (self._live_ocr_pace is None or await self._live_ocr_pace.due(LIVE_OCR_SECONDS))
         ):
             self._live_last_ocr = time.monotonic()
-            from pilot.system.vision import screen_ocr
+            from pilot.system import vision, window_picture
 
             try:
-                if only_these:
-                    # A picture of the screen holds every window on it: in this mode only the front window's own
-                    # picture is read, and nothing where the system cannot give one.
-                    from pilot.system.window_picture import front_window_picture
-
-                    picture = await asyncio.to_thread(
-                        front_window_picture,
-                        lambda name, its_title: access_of(self.config).refuses(name, its_title, live=True),
-                    )
-                    text = await screen_ocr(picture=picture) if picture else ""
-                else:
-                    text = await screen_ocr()
+                # Only the window in front is read, never the ones beside it (window_picture.read_by_itself).
+                text = await window_picture.read_by_itself(
+                    lambda name, its_title: access_of(self.config).refuses(name, its_title, live=True),
+                    lambda picture: vision.screen_ocr(picture=picture),
+                    whole_screen=not only_these,
+                )
             except Exception:
                 text = ""
             if self._live_ocr_pace is not None:
@@ -10088,6 +10085,7 @@ class PilotServer:
         from pilot.system import window_picture
 
         status["app_access"]["reads_front_window_picture"] = window_picture.available()
+        status["app_access"]["knows_windows"] = window_picture.knows_windows()
         if params.get("check_names") is True:
             # Whether this system can say which app is in front: "only these apps" depends on it.
             from pilot.agents.screen_vision import _get_active_window
@@ -12109,6 +12107,9 @@ class PilotServer:
         """
         from dataclasses import asdict
 
+        if self.config.load_errors:
+            async with self._config_lock:
+                self._adopt_edited_config()  # the file may have been repaired: Settings then shows what it holds
         data = asdict(self.config)
         data.pop("server", None)
         # Settings shows a banner: Heliox is running on defaults and will not overwrite the file.

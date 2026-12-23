@@ -169,6 +169,7 @@ OWN_FIXED_COMMANDS = {
     "pilot/agents/screen_vision.py::_get_active_window_applescript": "reads the front window's name",
     "pilot/agents/screen_vision.py::_get_active_window_xdotool": "reads the front window's name",
     "pilot/agents/screen_vision.py::_sync_fallback_screenshot_hash": "Heliox's own screen picture",
+    "pilot/system/window_picture.py::_macos_picture": "macOS's own picture of the window in front",
     "pilot/live/focused_text.py::_ensure": "Heliox's own focused-field reader",
     "pilot/live/focused_text_macos.py::launch_services_front_app.default_run": "reads the front app",
     "pilot/live/focused_text_macos.py::launch_services_front_pid.default_run": "reads the front app",

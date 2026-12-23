@@ -12,7 +12,7 @@ The Heliox OS UI and daemon communicate over a local WebSocket using the [JSON-R
 | Request timeout | 5 minutes |
 | Reconnect interval | 3 seconds (auto-reconnect on close) |
 
-The daemon currently registers **347 WebSocket RPC methods**. That is the API
+The daemon currently registers **348 WebSocket RPC methods**. That is the API
 surface count, not the action catalog: Heliox exposes **162 action
 types** through the guarded planner/executor system. This document names every
 registered RPC method; grouped tables are used where several methods share one
@@ -716,11 +716,14 @@ Every 200 ms it decides, per correction it has noticed, whether to wait, show a 
   for "Add the app in front" to `[timeline] excluded_apps`, the apps Heliox never reads. Taking an app off that list,
   or emptying it, waits for the person's approval in the daemon's setting dialog, from any caller (`update_config`
   returns `cancelled` when it is not approved); adding an app applies at once. `app_access` is
-  `{mode, problem, reads_nothing, reads_front_window_picture}`: `mode` is `[live] app_mode`, `except` (every app
+  `{mode, problem, reads_nothing, reads_front_window_picture, knows_windows}`: `mode` is `[live] app_mode`, `except` (every app
   except `excluded_apps`), `only` (only `[live] only_apps`) or `""` (not chosen yet, when Live reads nothing);
   `problem` is why the choice cannot be used (`settings_unreadable`, `unknown_mode`, `list_unreadable`,
   `list_too_long`, and then nothing is read) or `""`; `reads_front_window_picture` says whether this system can
-  picture one window, which the OCR reader needs in `only`. `live_status {check_names: true}` adds
+  picture one window, which is then all the OCR reader reads, in either mode. Where it cannot (Linux), the OCR reader
+  reads nothing in `only`, and in `except` reads the screen only while every window on it may be read; `knows_windows`
+  says whether this system tells which windows those are (X11 does, Wayland does not, and nothing is read there). An
+  app that cannot be named is refused in either mode. `live_status {check_names: true}` adds
   `app_access.names_front_app`, whether the system can say which app is in front. `live_status {front: true}` fills
   `last_app` also while Live is off, with the app behind Heliox's window (`""` on Linux).
 - `live_set` takes any of `enabled`, `paused` (this session only), `level` (`quiet`, `balanced`, `proactive`),

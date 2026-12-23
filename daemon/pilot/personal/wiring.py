@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import re
 import time
 import uuid
 from datetime import datetime, timedelta
@@ -795,6 +796,24 @@ def shell_observation(server: Any, app: str, title: str, *, only_these: bool = F
     return Observation(
         text=seen.line, app=app, title=f"{title} ({terminal} terminal)", source="focused_field", field=seen.pane
     )
+
+
+# A TERM value that many terminals share: it says how the terminal behaves and not which one it is.
+_GENERIC_TERM = re.compile(r"(?:xterm(?:-(?:\d+)?color)?|(?:screen|tmux|linux|vt\d|ansi|dumb|terminal).*)?$", re.I)
+
+
+def named_terminal_line(server: Any, app: str, access: Any) -> Any:
+    """The line being typed when the system cannot name the app in front (kitty on Wayland) but the shell integration
+    named the terminal it runs in, and the person's choice covers that terminal. None for an app that has a name."""
+    from pilot.live.focused_text_policy import ONLY_THESE, identified
+
+    if identified(app) or access.mode == ONLY_THESE:
+        return None
+    found = getattr(server, "_shell_lines_server", None)
+    latest = found.lines.latest() if found is not None and found.listening else None
+    if latest is None or _GENERIC_TERM.match(latest[1].term) or access.refuses(latest[1].term, live=True):
+        return None
+    return shell_observation(server, latest[1].term, "")
 
 
 async def live_shell_rpc(server: Any, params: dict[str, Any]) -> dict[str, Any]:
