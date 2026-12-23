@@ -63,7 +63,7 @@ full = [
     "faiss-cpu>=1.7.0",
     "sentence-transformers>=2.2.0",
     "pyperclip>=1.8",
-    "SecretStorage>=3.3; sys_platform == 'linux'",
+    "SecretStorage>=3.5.0; sys_platform == 'linux'",
     "zeroconf>=0.131",
 ]
 llamacpp = ["llama-cpp-python>=0.3", "pynvml>=11.5"]
