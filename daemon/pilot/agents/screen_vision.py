@@ -1,4 +1,4 @@
-"""Screen Vision Agent — continuous computer-vision loop for screen awareness.
+"""Screen Vision Agent — a paced computer-vision loop for screen awareness.
 
 Takes periodic screenshots, detects the active application, and
 maintains a context buffer so the planner knows what the user is
@@ -6,7 +6,8 @@ currently looking at.  When the user says "summarize this" or
 "close that", the agent already knows the target.
 
 Architecture:
-  1. CaptureLoop:   Takes a screenshot every N seconds (default: 2)
+  1. CaptureLoop:   Takes a screenshot every N seconds (default: 3) while the person is active, less often once
+                    nothing changes, and none while the screen is locked or off (pilot.system.screen_pace)
   2. AppDetector:    Identifies the active window/app via OS APIs
   3. DiffEngine:     Compares consecutive screenshots to detect changes
   4. ContextBuffer:  Maintains a rolling buffer of recent screen states
@@ -38,6 +39,7 @@ from pilot.timeouts import bounded
 
 if TYPE_CHECKING:
     from pilot.models.router import ModelRouter
+    from pilot.system.screen_pace import LoopPace, ScreenPace
 
 logger = logging.getLogger("pilot.agents.screen_vision")
 
@@ -45,6 +47,7 @@ MIN_CAPTURE_INTERVAL_SECONDS = 0.5
 MAX_CAPTURE_INTERVAL_SECONDS = 60.0
 ACTIVE_TASK_OCR_TIMEOUT_SECONDS = 12.0
 ACTIVE_TASK_OCR_MAX_CHARS = 1600
+REQUEST_LOOK_TIMEOUT_SECONDS = 1.0
 
 
 def _world_embedding_from_frame(frame: Any) -> list[float]:
@@ -160,6 +163,7 @@ class ScreenVisionAgent:
         capture_timeout_seconds: float = DISPLAY_OFF_TIMEOUT_DEFAULT,
         max_consecutive_timeouts: int = MAX_CONSECUTIVE_TIMEOUTS_DEFAULT,
         auto_resume_after_seconds: float = AUTO_RESUME_AFTER_SECONDS_DEFAULT,
+        pace: ScreenPace | None = None,
     ) -> None:
         self._model = model_router
         self._context = ScreenContext()
@@ -168,7 +172,12 @@ class ScreenVisionAgent:
         self._running = False
         self._interval_seconds: float = 3.0
         self._state_observer: Any = None
-        self._app_gate: Any = None
+        # Which windows the loop must not look at: the pace's rule, or one given with set_app_gate. None: none.
+        self._app_gate: Any = pace.refuses if pace is not None else None
+        # When the loop looks (pilot.system.screen_pace). None: every interval, whatever happens on the screen.
+        self._pace: LoopPace | None = pace.loop() if pace is not None else None
+        self._last_window: tuple[str, str] | None = None
+        self._told_stopped = False
         self._last_hash: str = ""
         self._screenshot_dir = SCREENSHOTS_DIR
         self._enable_llm_describe = False
@@ -211,6 +220,8 @@ class ScreenVisionAgent:
         self._consecutive_timeouts = 0
         self._paused = False
         self._last_active_timestamp = time.time()
+        if self._pace is not None:
+            self._pace.reset()
         self._screenshot_dir.mkdir(parents=True, exist_ok=True)
         self._task = asyncio.create_task(self._capture_loop())
         logger.info("Screen vision started (every %.1fs, describe=%s)", self._interval_seconds, enable_describe)
@@ -232,8 +243,8 @@ class ScreenVisionAgent:
         return self._running
 
     def is_paused(self) -> bool:
-        """Whether the agent has paused due to repeated capture timeouts."""
-        return self._paused
+        """Whether the agent is not looking: capture timed out repeatedly, or the screen is locked or off."""
+        return self._paused or bool(self._not_looking())
 
     def pause(self) -> None:
         """Gracefully pause the capture loop."""
@@ -249,15 +260,45 @@ class ScreenVisionAgent:
             self._paused = False
             logger.info("Screen vision resumed")
 
+    def _not_looking(self) -> str:
+        """Why the loop takes no pictures now ("locked", "display_off"), or ""."""
+        return self._pace.stopped if self._pace is not None else ""
+
+    async def _until_due(self, pace: LoopPace) -> None:
+        while True:
+            # Paused after timeouts: the poll keeps its own interval and does not grow.
+            base = max(self._interval_seconds, PAUSED_POLL_INTERVAL) if self._paused else self._interval_seconds
+            most = base if self._paused else None
+            if await pace.due(base, most):
+                self._told_stopped = False
+                return
+            if pace.stopped and not self._told_stopped:
+                self._told_stopped = True
+                if self._state_observer is not None:
+                    try:
+                        await asyncio.to_thread(self._state_observer, "", "")  # nothing is in front: the span ends
+                    except Exception:
+                        logger.debug("Screen state observer failed", exc_info=True)
+            await asyncio.sleep(pace.nap(base, most))
+
+    def _changed_since_last_look(self, state: ScreenState) -> bool:
+        window = (state.active_app, state.active_window_title)
+        before, self._last_window = self._last_window, window
+        return state.changed_from_last or window != before
+
     async def _capture_loop(self) -> None:
         """Main capture loop with timeout and display-off handling."""
         while self._running:
+            changed = False
+            if self._pace is not None:
+                await self._until_due(self._pace)
             try:
                 state = await bounded(
                     self._capture_state() if self._app_gate is None else self._capture_state(self._app_gate),
                     timeout=self._capture_timeout,
                 )
                 self._context.add(state)
+                changed = self._changed_since_last_look(state)
                 if self._state_observer is not None:
                     try:
                         await asyncio.to_thread(self._state_observer, state.active_app, state.active_window_title)
@@ -287,6 +328,9 @@ class ScreenVisionAgent:
             except Exception:
                 logger.debug("Screen capture error", exc_info=True)
 
+            if self._pace is not None:
+                self._pace.looked(changed, wait_from_now=True)
+                continue
             if self._paused:
                 cap_sleep = max(self._interval_seconds, PAUSED_POLL_INTERVAL)
             else:
@@ -471,6 +515,7 @@ class ScreenVisionAgent:
 
     def get_world_observation(self, *, max_age_seconds: float = 5.0) -> dict[str, Any] | None:
         """Return only a fresh in-memory visual feature for shadow prediction."""
+        self._note_activity()  # asked for just before an action: the loop follows what Heliox does at its fast interval
         current = self._context.current()
         if not self._running or self._paused or current is None or not current.world_embedding:
             return None
@@ -518,6 +563,24 @@ class ScreenVisionAgent:
                 "height": monitor["height"],
             }
 
+    def _note_activity(self) -> None:
+        if self._pace is not None:
+            self._pace.shared.note_activity()
+
+    async def ready_for_request(self) -> None:
+        """The person asked for something: the loop goes back to its fast interval, and when it had slowed down one
+        look is taken now, so what the planner reads is no older than it would have been."""
+        if self._pace is None or not self._running or self._paused:
+            return
+        slowed = self._pace.slowed
+        self._note_activity()
+        if not slowed or self._pace.stopped:
+            return
+        try:
+            self._context.add(await bounded(self._capture_state(self._app_gate), timeout=REQUEST_LOOK_TIMEOUT_SECONDS))
+        except Exception:
+            logger.debug("No fresh look for the request", exc_info=True)
+
     async def observe_now(self) -> ScreenState:
         """Capture fresh foreground state for an active reasoning loop.
 
@@ -525,6 +588,7 @@ class ScreenVisionAgent:
         control cannot wait for that cadence after opening a window or clicking
         a control, so task loops request one bounded observation explicitly.
         """
+        self._note_activity()
         state = await bounded(self._capture_state(), timeout=self._capture_timeout)
         self._context.add(state)
         self._consecutive_timeouts = 0
@@ -556,6 +620,11 @@ class ScreenVisionAgent:
             "running": self._running,
             "paused": self._paused,
             "interval_seconds": self._interval_seconds,
+            # The interval now, longer than the setting while nothing changes, and why no picture is taken, if so.
+            "current_interval_seconds": (
+                self._pace.interval(self._interval_seconds) if self._pace is not None else self._interval_seconds
+            ),
+            "not_looking": self._not_looking(),
             "buffer_size": len(self._context.states),
             "llm_describe_enabled": self._enable_llm_describe,
             "current": self._context.current().to_dict() if self._context.current() else None,

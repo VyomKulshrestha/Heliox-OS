@@ -755,6 +755,7 @@ REACH_LIMITED: contextvars.ContextVar[bool] = contextvars.ContextVar("heliox_rea
 VOICE_PREPARE_REASONS = frozenset({"focus", "typing"})
 # The dedupe key the voice test in Settings sends with its sentence (SettingsPanel.testConfiguredVoice).
 VOICE_TEST_KEY = "voice-test:"
+LIVE_OCR_SECONDS = 5.0  # Live reads the screen (the OCR option) at most this often
 VOICE_PREPARE_SECONDS = 2.0  # voice_prepare from the window: repeats within this are ignored
 QUIET_FOR_MAKING_SECONDS = 30.0  # making fixed sentences ahead waits for this long with nothing heard
 WARM_FOR = frozenset({"wake", "button", "follow_up", "continuation", "live_reply"})
@@ -1709,6 +1710,9 @@ class PilotServer:
         self._suggestions: Any = None
         self._live: Any = None
         self._live_reader: Any = None
+        self._screen_pace: Any = None  # when the loops that look at the screen look (pilot.system.screen_pace)
+        self._live_ocr_pace: Any = None
+        self._live_ocr_words: Any = None
         self._live_last_ocr = float("-inf")  # never read: 0.0 read as just now in the first seconds after boot
         self._live_last_app = ""  # the last app in front other than Heliox, by name only (live_status "last_app")
         self._live_events: list[dict[str, Any]] = []
@@ -2035,12 +2039,17 @@ class PilotServer:
         gate.set_online_learner(self._online_learning)
         gate.set_ui_observation_provider(None)
         self._executor.set_world_model_outcome_recorder(gate.record_step)
+        from pilot.system.screen_pace import ScreenPace, WordChange
         from pilot.workflows.recorded_workflows import RecordedWorkflowStore
 
+        self._screen_pace = ScreenPace(excluded=lambda: self.config.timeline.excluded_apps)
+        self._live_ocr_pace = self._screen_pace.loop()
+        self._live_ocr_words = WordChange()
         self._recorded_workflows = RecordedWorkflowStore(
             DATA_DIR / "recorded_workflows.enc",
             capture_feature=self._capture_recording_feature,
             allow_manual_event=lambda: not self._pending_confirms,
+            pace=self._screen_pace,
         )
         runtime_world_weights = DATA_DIR / "ui_jepa_weights.enc"
         if runtime_world_weights.is_file():
@@ -2210,6 +2219,7 @@ class PilotServer:
             reminders=lambda: self._reminders.list() if getattr(self, "_reminders", None) is not None else [],
             floor=floor_for(self),
             in_call=call_watch_for(self),
+            pace=self._screen_pace.loop(needs_sign=True),
         )
         await self._live.start()
         from pilot.workflows.workspaces import WorkspaceStore
@@ -2493,6 +2503,7 @@ class PilotServer:
                 capture_timeout_seconds=sv_config.capture_timeout_seconds,
                 max_consecutive_timeouts=sv_config.max_consecutive_timeouts,
                 auto_resume_after_seconds=sv_config.auto_resume_after_seconds,
+                pace=self._screen_pace,
             )
             self._screen_vision.set_app_gate(lambda app, title: self._app_access().refuses(app, title))
             screen_vision = self._screen_vision
@@ -2683,6 +2694,7 @@ class PilotServer:
                 hook=self._supervision_hook,
                 broadcast_fn=self._supervision_broadcast,
                 access=self._app_access,
+                pace=self._screen_pace,
             )
             self._background.register(
                 BackgroundTask(
@@ -5145,6 +5157,7 @@ class PilotServer:
         # What every plan reads from parts that start after ready: a request in the first seconds starts them out
         # of turn and waits for them together, at most PLAN_PART_WAIT_SECONDS (pilot.system.late_start).
         await self._ensure_plan_parts("screen_vision", "subconscious", "strategy_evolution")
+        await self._screen_ready_for_request()
         improvement_ctx = await self._reflector.get_improvement_context(request_text)
         if self._strategy_evolution is not None and self._late_parts().ready("strategy_evolution"):
             promoted_strategy = await self._strategy_evolution.get_active_text("planner.primary")
@@ -9882,7 +9895,11 @@ class PilotServer:
                 if not focused.editable:
                     # Page text, a label or a button has focus: the person is reading, so no text is passed on.
                     reading = Observation(text="", app=app, title=title, source="focused_field", editable=False)
-        if cfg.ocr_fallback and time.monotonic() - self._live_last_ocr >= 5.0:
+        if (
+            cfg.ocr_fallback
+            and time.monotonic() - self._live_last_ocr >= LIVE_OCR_SECONDS
+            and (self._live_ocr_pace is None or await self._live_ocr_pace.due(LIVE_OCR_SECONDS))
+        ):
             self._live_last_ocr = time.monotonic()
             from pilot.system.vision import screen_ocr
 
@@ -9901,6 +9918,8 @@ class PilotServer:
                     text = await screen_ocr()
             except Exception:
                 text = ""
+            if self._live_ocr_pace is not None:
+                self._live_ocr_pace.looked(self._live_ocr_words.moved(text))
             if text.strip():
                 return Observation(text=text[-6000:], app=app, title=title, source="screen_ocr")
         return reading
@@ -11975,6 +11994,7 @@ class PilotServer:
                 message = "I could not read the current screen right now."
         elif self._model_router is not None:
             await self._ensure_plan_parts("screen_vision", "subconscious")
+            await self._screen_ready_for_request()
             screen_context = ""
             if self._screen_vision is not None:
                 screen_context = self._screen_vision.get_context_for_planner()[:500]
@@ -14573,6 +14593,15 @@ class PilotServer:
             # The parts few people need early (neural input, the mesh, the harness) wait while a request runs.
             late.busy = lambda: bool(self._interactive_request_active or self._active_task_id)
         return late
+
+    async def _screen_ready_for_request(self) -> None:
+        """A request came: every loop that looks at the screen is back at its fast interval."""
+        from pilot.agents.screen_vision import ScreenVisionAgent
+
+        if self._screen_pace is not None:
+            self._screen_pace.note_activity()
+        if isinstance(self._screen_vision, ScreenVisionAgent):
+            await self._screen_vision.ready_for_request()
 
     async def _ensure_plan_parts(self, *names: str) -> None:
         """Start these after-ready parts now if they have not started, and wait for all of them together, at most

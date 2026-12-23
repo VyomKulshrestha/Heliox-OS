@@ -30,6 +30,7 @@ from typing import TYPE_CHECKING, Any, Callable, Coroutine
 
 from pilot.live.focused_text_policy import ONLY_THESE
 from pilot.security.risk_patterns import match_risk_pattern
+from pilot.system.screen_pace import ScreenPace, WordChange
 from pilot.system.vision import screen_ocr
 from pilot.system.window_picture import front_window_picture
 from pilot.timeouts import bounded
@@ -73,6 +74,7 @@ class UserSupervisionEngine:
         access: Callable[[], AppAccess] | None = None,
         front: Callable[[], tuple[str, str]] | None = None,
         picture: Callable[..., bytes | None] = front_window_picture,
+        pace: ScreenPace | None = None,
     ) -> None:
         self._config = config
         self._engine = cognitive_engine
@@ -83,6 +85,10 @@ class UserSupervisionEngine:
         self._access = access
         self._front = front or _front_window
         self._picture = picture
+
+        # When the screen is read (pilot.system.screen_pace). None: every interval, whatever happens on the screen.
+        self._pace = pace.loop() if pace is not None else None
+        self._words = WordChange()
 
         self._last_ocr_check = 0.0
         # cooldown key ("risk:<pattern>" or "coaching") -> last-fired time.
@@ -119,6 +125,18 @@ class UserSupervisionEngine:
             return False
         self._last_ocr_check = now
         return True
+
+    async def _time_to_read(self) -> bool:
+        if self._pace is None:
+            return self._due_for_ocr()
+        if self._ocr_running or time.time() < self._ocr_retry_at:
+            return False
+        if not await self._pace.due(max(self._cfg().ocr_interval_seconds, 0.1)):
+            return False
+        if await self._pace.shared.front_refused():
+            self._pace.looked(False)  # an app Heliox never reads is in front: no picture is taken
+            return False
+        return self._due_for_ocr()
 
     def _crosses_coaching_threshold(self, snapshot: CognitiveSnapshot) -> bool:
         cfg = self._cfg()
@@ -161,7 +179,7 @@ class UserSupervisionEngine:
             if hook_snap.matched_pattern and not self._in_cooldown("risk", hook_snap.matched_pattern):
                 signals.append({"kind": "risk", "pattern": hook_snap.matched_pattern, "source": "keystroke"})
 
-        if self._due_for_ocr():
+        if await self._time_to_read():
             signals.extend(await self._ocr_signals(cfg, only_these=only_these))
 
         return {"triggered": bool(signals), "signals": signals}
@@ -176,6 +194,8 @@ class UserSupervisionEngine:
             if not picture:
                 return signals
         ocr_text = await self._read_screen(picture)
+        if self._pace is not None:
+            self._pace.looked(bool(ocr_text) and self._words.moved(ocr_text or ""))
         if ocr_text is None:
             # No fast engine worked: skip this tick's OCR-based checks.
             return signals
