@@ -42,7 +42,7 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Setup Python
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
@@ -62,7 +62,7 @@ jobs:
 
       - name: Restore the Pocket model
         id: pocket-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: ~/.cache/huggingface
           key: pocket-${{ runner.os }}-${{ hashFiles('daemon/pyproject.toml') }}
@@ -74,7 +74,7 @@ jobs:
 
       - name: Save the Pocket model
         if: steps.pocket-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: ~/.cache/huggingface
           key: ${{ steps.pocket-cache.outputs.cache-primary-key }}

@@ -44,7 +44,7 @@ jobs:
           ref: ${{ github.event_name == 'push' && github.ref || inputs.release_tag }}
 
       - name: Setup Python
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
@@ -106,7 +106,7 @@ jobs:
           python ../scripts/check_daemon_artifact.py dist/*.whl
 
       - name: Upload validated daemon distributions
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: pilot-daemon-${{ steps.version.outputs.version }}
           path: daemon/dist/*
@@ -121,12 +121,12 @@ jobs:
     environment: pypi
     steps:
       - name: Set up Python
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
       - name: Download validated daemon distributions
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@v8
         with:
           name: pilot-daemon-${{ needs.release-gate.outputs.version }}
           path: dist
@@ -205,7 +205,7 @@ jobs:
           workspaces: "tauri-app/src-tauri -> target"
 
       - name: Setup Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
           node-version: "20"
           cache: "npm"
@@ -368,7 +368,7 @@ jobs:
           Write-Host "Signing the Windows installers of $env:RELEASE_TAG with SignPath's release-signing policy."
 
       - name: Fetch the unsigned pair from the Windows build
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@v8
         with:
           name: heliox-windows-unsigned-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/signpath-unsigned
@@ -384,7 +384,7 @@ jobs:
 
       - name: Sign with the SignPath Foundation release certificate
         id: signpath
-        uses: signpath/github-action-submit-signing-request@v2
+        uses: signpath/github-action-submit-signing-request@v3
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
           organization-id: 15be8529-09d1-4159-a99c-00e90c0d6c65
@@ -639,13 +639,13 @@ jobs:
           persist-credentials: false
 
       - name: Fetch SHA256SUMS.txt from the publish job
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@v8
         with:
           name: release-sha256sums-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/sums
 
       - name: Setup Python
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
