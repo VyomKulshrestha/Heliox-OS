@@ -278,18 +278,31 @@ class TaskReceipts:
         source: str,
         undo: dict[str, Any] | None = None,
         checks: list[dict[str, Any]] | None = None,
+        model_cost: dict[str, Any] | None = None,
     ) -> dict[str, Any] | None:
         """Write the signed receipt for ``task_key``. Returns its short form, or None if nothing ran.
 
         ``checks``: each step that was not plainly verified, with its kind and the verifier's reason, window titles and
-        file names already masked (pilot.agents.unconfirmed.Step.for_receipt)."""
+        file names already masked (pilot.agents.unconfirmed.Step.for_receipt). ``model_cost``: what its model calls
+        used, the limit set for it, and each time it paused at that limit with the person's answer."""
         pending = self._pending.pop(task_key, None) if task_key else None
         if not pending or not pending["actions"] or not self.enabled:
             return None
         async with self._lock:
             key = await self._signing_key()
             return await asyncio.to_thread(
-                self._write_receipt, key, task_key, pending, request, status, summary, source, undo, checks
+                self._write_receipt,
+                key,
+                task_key,
+                pending,
+                request,
+                status,
+                summary,
+                source,
+                undo,
+                checks,
+                None,
+                model_cost,
             )
 
     async def record_late_checks(
@@ -336,6 +349,7 @@ class TaskReceipts:
         undo: dict[str, Any] | None,
         checks: list[dict[str, Any]] | None = None,
         follows: str | None = None,
+        model_cost: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         from pilot import __version__
 
@@ -368,6 +382,8 @@ class TaskReceipts:
             receipt["checks"] = [
                 {**check, "reason": (redact_text(str(check.get("reason") or "")) or "")[:500]} for check in checks
             ]
+        if model_cost:
+            receipt["model_cost"] = model_cost
         if follows:
             receipt["follows_receipt_id"] = follows
         envelope: dict[str, Any] = {"receipt": receipt, "algorithm": "ed25519"}

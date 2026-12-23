@@ -62,6 +62,26 @@ from pilot.intelligence.experience import (
     stable_action_idempotency_key,
 )
 from pilot.logger import ColorFormatter
+from pilot.models.budget_tracker import TaskCapStoppedError
+from pilot.models.task_cost import (
+    CAP_QUESTION_PREFIX,
+    RequestCost,
+    can_cap,
+    cost_answer,
+    cost_question,
+    cost_view,
+    current_request,
+    finished_line,
+    limit_text,
+    model_steps,
+    models_key,
+    pause_sentence,
+    refused_at_cap,
+    request_cost_scope,
+    stopped_sentence,
+    suggested_cap,
+    usd_text,
+)
 from pilot.personal import spoken_settings as spoken_table
 from pilot.personal.spoken_settings import PATTERNS as SPOKEN_SETTINGS
 from pilot.personal.spoken_settings import spoken_setting
@@ -383,6 +403,7 @@ OUT_OF_BAND_RPC_METHODS = frozenset(
         "confirm",
         "abort",
         "interject",
+        "task_cost_cap",
         "queue_execute",
         "cancel_queued_execute",
         "speak_text",
@@ -1191,6 +1212,10 @@ class PendingConfirmation:
     closed: asyncio.Event = field(default_factory=asyncio.Event, repr=False)
     # The task that will consume this confirmation; a denial made from inside it must not wait on itself.
     waiter_task: asyncio.Task[Any] | None = field(default=None, repr=False)
+    # The request whose model charges this answer may cap (pilot.models.task_cost.RequestCost), and the limit offered
+    # when this confirmation is the question a reached cap asks (0: a plan's approval).
+    cost: Any = field(default=None, repr=False)
+    offered_cap_usd: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -1576,6 +1601,10 @@ class PilotServer:
         self._self_healing_started_monitors: set[str] = set()
         self._proactive: Any = None
         self._budget_tracker: Any = None
+        self._latest_cost: RequestCost | None = None  # the interactive request running now, or the last one
+        self._latest_cost_view: dict[str, Any] | None = None  # what its plan or approval card shows
+        self._planned_cost: RequestCost | None = None  # the last interactive request that had a plan
+        self._plan_came_before = False  # the interactive request before the latest one had a plan
         self._running = False
         self._pending_confirms: dict[str, PendingConfirmation] = {}
         # Tasks the daemon stopped under that the window is offering (Continue / Leave it); voice may only leave them.
@@ -1873,6 +1902,7 @@ class PilotServer:
         from pilot.models.budget_tracker import BudgetTracker
 
         self._budget_tracker = BudgetTracker(self.config.model, str(DB_FILE))
+        self._budget_tracker.set_cap_handler(self._cost_cap_reached)
         await self._budget_tracker.initialize()
         model_router.set_budget_tracker(self._budget_tracker)
         from pilot.agents.circuit_breaker import CircuitBreaker
@@ -2535,6 +2565,7 @@ class PilotServer:
             self._scheduled_runs.start()
             self._autonomous.set_broadcast(self._autonomous_broadcast)
             self._autonomous.set_speech(self._speak_companion_text)
+            self._autonomous.set_cost_scope(functools.partial(self._cost_scope, background=True))
             self._autonomous.set_approval_handler(self._wait_for_autonomous_confirmation)
             self._autonomous.set_unclear(self._job_is_unclear)
             # Neural input starts after ready and connects its staged tasks to this executor then.
@@ -2997,6 +3028,7 @@ class PilotServer:
             "budget_stats": self._handle_budget_stats,
             "model_catalog": self._handle_model_catalog,
             "budget_reset": self._handle_budget_reset,
+            "task_cost_cap": self._handle_task_cost_cap,
             # ── LAN Mesh Network ──
             "mesh_peers": self._handle_mesh_peers,
             "mesh_status": self._handle_mesh_status,
@@ -4336,10 +4368,13 @@ class PilotServer:
         )
         self._active_experience_context = context
         try:
-            with experience_scope(
-                session_id=context.session_id,
-                task_id=context.task_id,
-                user_id=context.user_id,
+            with (
+                experience_scope(
+                    session_id=context.session_id,
+                    task_id=context.task_id,
+                    user_id=context.user_id,
+                ),
+                self._cost_scope(context.task_id),
             ):
                 try:
                     if self._memory is not None:
@@ -4707,9 +4742,11 @@ class PilotServer:
                         source=str(params.get("source") or "text"),
                         undo=payload.get("undo"),
                         checks=checks,
+                        **self._receipt_cost(),
                     )
                     if receipt is not None:
                         payload["receipt_id"] = receipt["receipt_id"]
+                payload.update(await self._cost_finished(status, dry_run=dry_run))
                 await self._append_experience(
                     ExperienceEventType.OUTCOME_VERIFIED,
                     plan_id=last_plan_id,
@@ -4727,7 +4764,7 @@ class PilotServer:
                     note_request(self, request_text, planned=True)  # a routine, if it is one (memory.learn_routines)
                 # The execute reply carries these too, so the window that ran the task can show
                 # Undo and the receipt on the task's own message.
-                footer = {key: payload[key] for key in ("undo", "receipt_id") if key in payload}
+                footer = {key: payload[key] for key in ("undo", "receipt_id", "cost") if key in payload}
                 if footer and context.task_id:
                     self._task_footers[context.task_id] = footer
                     while len(self._task_footers) > 20:
@@ -4919,7 +4956,7 @@ class PilotServer:
                 revised = await _restart_with_live_correction(completed_results)
                 if revised is not None:
                     return revised
-            message = f"Execution stopped by user during {phase}."
+            message = self._cost_stop_said() or f"Execution stopped by user during {phase}."
             await ws.send(_notification("status", {"phase": "aborted"}))
             await _emit_task_complete("cancelled", message)
             return {
@@ -5090,7 +5127,7 @@ class PilotServer:
                     revised = await _restart_with_live_correction()
                     if revised is not None:
                         return revised
-                message = "Execution was stopped before planning."
+                message = self._cost_stop_said() or "Execution was stopped before planning."
                 await _emit_task_complete("cancelled", message)
                 return {"status": "cancelled", "message": message}
 
@@ -5217,6 +5254,8 @@ class PilotServer:
                 revised = await _restart_with_live_correction()
                 if revised is not None:
                     return revised
+            if self._cost_stop_said():
+                return await _phase_cancelled("planning")
             if plan.error:
                 if emit:
                     await emit.phase_error("planning", PLANNER_ERROR, plan.error, parent_id=plan_phase)
@@ -5363,6 +5402,7 @@ class PilotServer:
                     parent_id=plan_phase,
                 )
 
+            plan_cost = await self._plan_cost(plan, dry_run=dry_run)
             await ws.send(
                 _notification(
                     "plan_preview",
@@ -5372,6 +5412,7 @@ class PilotServer:
                         "explanation": plan.explanation,
                         "dry_run": dry_run,
                         "world_model_enabled": bool(self.config.gateway.risk_gate_enabled),
+                        **plan_cost,
                     },
                 )
             )
@@ -5530,7 +5571,15 @@ class PilotServer:
                 )
 
             try:
-                review_results = await self._await_execution_tracked(self._run_plan_reviews(ws, cancel_event, reviews))
+                if reviews and self._budget_tracker is not None:
+                    # A cap that planning reached is asked about here: a review has a time limit, the person has not.
+                    await self._await_execution_tracked(self._hold_at_cap())
+                    if cancel_event.is_set():
+                        return await _phase_cancelled("plan review")
+                with refused_at_cap():
+                    review_results = await self._await_execution_tracked(
+                        self._run_plan_reviews(ws, cancel_event, reviews)
+                    )
             except asyncio.CancelledError:
                 return await _phase_cancelled("plan review")
             for outcome in review_results.values():
@@ -5718,10 +5767,13 @@ class PilotServer:
             ) and not dry_run
             if quick_attempt and (needs_confirm or run_critic):
                 logger.info("Quick road declined by the permission check or the world model; planning normally")
+                if (request_cost := current_request.get()) is not None:
+                    request_cost.plans = 0  # the plan made next is this request's first
                 if self._checkpoint_store:
                     await self._checkpoint_store.mark_status(plan_id, "quick_declined")
                 continue
             partially_approved = False
+            await self._mark_plan_starts()
             if needs_confirm:
                 card_force = bool(
                     world_model_interrupt or gnomon_interrupt or mcp_requires_visible_approval or review_unanswered
@@ -6078,7 +6130,7 @@ class PilotServer:
                         start_time=_start_time,
                     )
                 )
-                message = (
+                message = self._cost_stop_said() or (
                     f"Execution stopped by user after {len(results)} of {len(plan.actions)} actions completed."
                     if plan.actions
                     else "Execution stopped by user."
@@ -6642,7 +6694,8 @@ class PilotServer:
         label: str,
     ) -> None:
         """Track a post-result job and consume any background exception."""
-        task = asyncio.create_task(coro)
+        with refused_at_cap():  # after the reply nobody is asked for a higher limit
+            task = asyncio.create_task(coro)
         tasks.add(task)
 
         def _finished(done: asyncio.Task[Any]) -> None:
@@ -7377,10 +7430,13 @@ class PilotServer:
         )
         self._active_experience_context = context
         try:
-            with experience_scope(
-                session_id=context.session_id,
-                task_id=context.task_id,
-                user_id=context.user_id,
+            with (
+                experience_scope(
+                    session_id=context.session_id,
+                    task_id=context.task_id,
+                    user_id=context.user_id,
+                ),
+                self._cost_scope(context.task_id),
             ):
                 try:
                     if task.plan_id:
@@ -7887,6 +7943,10 @@ class PilotServer:
         )
         self._pending_confirms[plan_id] = pending
         pending.required_indices = frozenset(confirm_indices)
+        card_cost: dict[str, Any] = {}
+        if shown is None:
+            card_cost = await self._approval_cost()
+            pending.cost = current_request.get() if card_cost.get("cost", {}).get("can_cap") else None
 
         def _dump_confirm_action(idx: int, a: Any) -> dict[str, Any]:
             if shown is not None:  # what the dialog shows instead of an action (a setting change)
@@ -7958,6 +8018,7 @@ class PilotServer:
                     "reason": reason,
                     "risk_assessment": risk_assessment,
                     **({"request": request_line} if request_line else {}),
+                    **card_cost,
                 },
             )
         )
@@ -8172,6 +8233,8 @@ class PilotServer:
         async with pending.decision_lock:
             if pending.resolved:
                 return {"status": "error", "message": f"Confirmation already resolved for plan_id: {plan_id}"}
+            if confirmed and (refused := self._cap_from_confirm(pending, params, input_channel)):
+                return {"status": "error", "message": refused}
 
             decision = confirmed
             if self._durable_tasks is not None:
@@ -8779,6 +8842,7 @@ class PilotServer:
                         summary=str(params.get("result_summary") or ""),
                         source=f"autonomous:{params.get('source') or 'text'}",
                         undo=params.get("undo"),
+                        **self._receipt_cost(),
                     )
                     if receipt is not None:
                         params["receipt_id"] = receipt["receipt_id"]
@@ -9340,6 +9404,7 @@ class PilotServer:
             self._getting_to_know_request,  # while its three questions are open, answers go to it first
             self._offer_reply,
             self._live_reply,
+            self._cost_request,
             self._help_request,
             self._say_again_request,
             self._profile_request,
@@ -11431,6 +11496,8 @@ class PilotServer:
             return {"status": "no_active_execution", "message": "There is no interactive task to revise."}
 
         requested_mode = str(params.get("mode", "")).strip().lower()
+        if requested_mode != "stop" and cost_question(text) is not None:
+            requested_mode = "ask"  # a question about the charge is never a correction to the task
         if requested_mode == "ask":
             return await self._answer_active_task_question(text)
         if requested_mode not in {"", "correct", "stop"}:
@@ -11661,7 +11728,9 @@ class PilotServer:
         phase = str(interaction.get("phase") or "working").replace("_", " ")
         progress = str(interaction.get("message") or "")[:160]
         normalized = " ".join(question.casefold().split()).rstrip("?!. ")
-        if normalized in {
+        if cost_question(question) is not None and (said := await self._cost_request(question)) is not None:
+            message = said
+        elif normalized in {
             "status",
             "what are you doing",
             "what are you working on",
@@ -12037,7 +12106,11 @@ class PilotServer:
                 if section == "model" and k == "rate_limit_burst":
                     if not isinstance(v, int) or isinstance(v, bool) or not 1 <= v <= 1000:
                         return {"status": "error", "message": "model.rate_limit_burst must be from 1 to 1000"}
-                if section == "model" and k in {"budget_monthly_limit_usd", "max_usd_per_task"}:
+                if section == "model" and k in {
+                    "budget_monthly_limit_usd",
+                    "max_usd_per_task",
+                    "default_task_cap_usd",
+                }:
                     if not isinstance(v, (int, float)) or isinstance(v, bool) or v < 0:
                         return {"status": "error", "message": f"model.{k} must be zero or greater"}
                 if section == "model" and k in {"max_tokens_per_action", "max_tokens_per_task"}:
@@ -13794,6 +13867,8 @@ class PilotServer:
         sentence = trigger_fire_sentence(
             trigger, "unclear" if unclear else "job_done" if done else "job_failed", error=unclear
         )
+        if not done and getattr(job, "cost_stop", ""):
+            sentence = f"{sentence} {job.cost_stop}"
         await self._trigger_told(trigger, sentence, key=f"job-{job_id}")
 
     async def _handle_background_tasks(self, params: dict, ws: ServerConnection) -> dict:
@@ -14060,7 +14135,8 @@ class PilotServer:
                     {**payload, "decision": "REMARK", "original_decision": review.decision},
                 )
 
-        task = asyncio.create_task(_review(), name=f"companion-review-beside-{plan_id}")
+        with refused_at_cap():
+            task = asyncio.create_task(_review(), name=f"companion-review-beside-{plan_id}")
         self._companion_follow_up_tasks.add(task)
         task.add_done_callback(self._companion_follow_up_tasks.discard)
         task.add_done_callback(_log_review_failure)
@@ -14087,7 +14163,8 @@ class PilotServer:
                 )
             return review
 
-        task = asyncio.create_task(_review(), name=f"companion-review-card-{plan_id}")
+        with refused_at_cap():
+            task = asyncio.create_task(_review(), name=f"companion-review-card-{plan_id}")
         self._companion_follow_up_tasks.add(task)
         task.add_done_callback(self._companion_follow_up_tasks.discard)
         return task
@@ -16824,6 +16901,258 @@ class PilotServer:
             return {}
         return await self._budget_tracker.get_stats()
 
+    # ── What one task costs, and its cap (pilot.models.task_cost) ──
+
+    def _cost_scope(self, task_id: str, *, background: bool = False) -> Any:
+        """The running total every model call of this request is added to, with the default cap from Settings."""
+        request = RequestCost(task_id, background=background)
+        if can_cap(self.config):
+            request.cap_usd = float(self.config.model.default_task_cap_usd or 0.0)
+        try:
+            request.models = models_key(self.config)
+        except Exception:
+            logger.debug("Could not name this request's models", exc_info=True)
+        if not background:
+            before = getattr(self, "_latest_cost", None)
+            self._plan_came_before = before is not None and before.plans > 0
+            self._latest_cost = request
+            self._latest_cost_view = None
+        return request_cost_scope(request)
+
+    async def _plan_cost(self, plan: Any, *, dry_run: bool) -> dict[str, Any]:
+        """The plan card's cost line. The first plan of a request is also the point its own record starts from."""
+        request, tracker = current_request.get(), self._budget_tracker
+        if request is None or tracker is None:
+            return {}
+        try:
+            request.plans += 1
+            if request.plans == 1:
+                self._planned_cost = request
+                request.model_steps = model_steps(plan.actions)
+                request.planned = not dry_run
+                if request.planned:
+                    await tracker.mark_task_cost(request)
+            earlier = await tracker.earlier_task_costs(request)
+            self._latest_cost_view = cost_view(self.config, request, earlier, dry_run=dry_run)
+        except Exception:
+            logger.warning("Could not work out what the plan may cost", exc_info=True)
+            return {}
+        return {"cost": self._latest_cost_view}
+
+    async def _mark_plan_starts(self) -> None:
+        request, tracker = current_request.get(), self._budget_tracker
+        if request is not None and tracker is not None and request.planned and request.plans == 1:
+            try:
+                await tracker.mark_task_cost(request, started=True)
+            except Exception:
+                logger.warning("Could not keep what the plan had cost when it started", exc_info=True)
+
+    async def _approval_cost(self) -> dict[str, Any]:
+        """The approval card's cost line: the same figures, from the moment of approval on."""
+        request, tracker = current_request.get(), self._budget_tracker
+        if request is None or tracker is None or not request.plans:
+            return {}
+        try:
+            earlier = await tracker.earlier_task_costs(request, started=True)
+            self._latest_cost_view = cost_view(self.config, request, earlier, starting=True)
+        except Exception:
+            logger.warning("Could not work out what the plan may cost", exc_info=True)
+            return {}
+        return {"cost": self._latest_cost_view}
+
+    async def _cost_finished(self, status: str, *, dry_run: bool) -> dict[str, Any]:
+        """The measured cost for the result, for a request that had a plan; a task that ran to its end also becomes
+        a record later estimates rest on."""
+        request, tracker = current_request.get(), self._budget_tracker
+        if request is None or tracker is None or not request.plans:
+            return {}
+        if status in {"success", "partial_failure"} and request.planned and not dry_run and not request.stopped:
+            try:
+                await tracker.finish_task_cost(request)
+            except Exception:
+                logger.warning("Could not keep what this task cost for later estimates", exc_info=True)
+        line = finished_line(self.config, request)
+        return {"cost": {"line": line, "spent_usd": round(request.usd, 6)}} if line else {}
+
+    def _receipt_cost(self) -> dict[str, Any]:
+        request = current_request.get()
+        if request is None or not (request.calls or request.pauses):
+            return {}
+        return {
+            "model_cost": {
+                "spent_usd": round(request.usd, 6),
+                "input_tokens": request.input_tokens,
+                "output_tokens": request.output_tokens,
+                "partly_estimated": request.estimated,
+                "models_without_a_known_price": sorted(request.unpriced),
+                "limit_usd": request.cap_usd or None,
+                "pauses": request.pauses,
+            }
+        }
+
+    def _cost_stop_said(self) -> str:
+        """The sentence for a request its cap ended, or "" when it was not."""
+        request = current_request.get()
+        return stopped_sentence(request) if request is not None and request.stopped else ""
+
+    async def _hold_at_cap(self) -> None:
+        with contextlib.suppress(TaskCapStoppedError):  # the stop is set on the request and the cancel event
+            await self._budget_tracker.hold_at_cap()
+
+    def _window_connected(self) -> bool:
+        return any(self._client_roles.get(client, RpcClientRole.UI) == RpcClientRole.UI for client in self._clients)
+
+    async def _cost_cap_reached(self, request: RequestCost) -> bool:
+        """A request reached its cap: ask the person at the window, with nothing going out meanwhile. True only when
+        they set a higher limit there. A background job, and a request with no window open, is not asked: it stops
+        and says so."""
+        pause = {"at": datetime.now(timezone.utc).isoformat(), "spent_usd": round(request.usd, 6)}
+        pause["limit_usd"] = request.cap_usd
+        request.pauses.append(pause)
+        if request.background:
+            pause["answer"] = "stopped"  # the job's own report says so (AutonomousExecutor._run_job)
+            return False
+        if not self._window_connected():
+            pause["answer"] = "stopped: no window was open to ask in"
+            if self._cancel_event is not None:
+                self._cancel_event.set()
+            return False
+        sentence = pause_sentence(request)
+        offered = suggested_cap(request)
+        plan_id = f"{CAP_QUESTION_PREFIX}{uuid.uuid4().hex[:8]}"
+        pending = PendingConfirmation(
+            plan_id=plan_id,
+            event=asyncio.Event(),
+            task_id=request.task_id,
+            announces_close=True,
+            waiter_task=asyncio.current_task(),
+            cost=request,
+            offered_cap_usd=offered,
+        )
+        pending.required_indices = frozenset({0})
+        self._pending_confirms[plan_id] = pending
+        before = self._interaction_runtime.status()
+        answered = False
+        try:
+            await self._interaction_runtime.transition(
+                InteractionPhase.AWAITING_APPROVAL,
+                message="Waiting for your answer about this task's limit",
+                interaction_id=self._active_interaction_id,
+                approval_line=sentence,
+            )
+            await self._broadcast_notification(
+                "confirm_required",
+                {
+                    "task_id": request.task_id,
+                    "plan_id": plan_id,
+                    "actions": [
+                        {
+                            "action_type": "cost_limit",
+                            "target": f"Go on, with a new limit of {limit_text(offered)}",
+                            "description": f"Spent so far: {usd_text(request.usd)}.",
+                            "index": 0,
+                            "requires_root": False,
+                            "destructive": False,
+                            "irreversible": False,
+                        }
+                    ],
+                    "reason": sentence,
+                    "risk_assessment": None,
+                    "cost_pause": {
+                        "spent_usd": round(request.usd, 6),
+                        "limit_usd": request.cap_usd,
+                        "offered_usd": offered,
+                    },
+                },
+            )
+            decision = await self._consume_confirmation(pending)
+            answered = True
+        finally:
+            if not answered:  # Stop or a correction ended the wait: the question closes with it
+                pause["answer"] = "the task was stopped or changed"
+                self._pending_confirms.pop(plan_id, None)
+                self._spawn_window_task(
+                    self._broadcast_notification("confirmation_closed", {"plan_id": plan_id, "resolution": "abort"})
+                )
+        if decision.confirmed and not request.at_cap:
+            pause["answer"] = "a higher limit" if request.cap_usd else "no limit"
+            pause["new_limit_usd"] = request.cap_usd or None
+            with contextlib.suppress(ValueError):
+                await self._interaction_runtime.transition(
+                    str(before.get("phase") or InteractionPhase.ACTING.value),
+                    message=str(before.get("message") or ""),
+                    interaction_id=self._active_interaction_id,
+                )
+            return True
+        pause["answer"] = "no answer in time" if decision.expired else "stopped"
+        if self._cancel_event is not None:
+            self._cancel_event.set()  # no further step starts
+        return False
+
+    def _cap_from_confirm(self, pending: PendingConfirmation, params: dict[str, Any], channel: str) -> str:
+        """Take the limit that comes with an approval, set in the window's dialog. Returns why it was refused, or "".
+        The question a reached cap asks is answered in that dialog only; without an amount it takes the offered one."""
+        request = pending.cost
+        given = "cost_cap_usd" in params
+        if request is None or not (given or pending.offered_cap_usd):
+            return ""
+        if channel != "dialog":
+            return "A task's limit is changed only in the window's dialog, with a click or the keyboard."
+        return request.set_cap(params["cost_cap_usd"] if given else pending.offered_cap_usd)
+
+    async def _handle_task_cost_cap(self, params: dict[str, Any], ws: ServerConnection) -> dict:
+        """The person set or cleared the limit on the plan card of the task that is running.
+
+        Args:
+            params: ``task_id`` of the running task and ``cap_usd``, dollars or null for no limit.
+            ws: The WebSocket connection.
+
+        Returns:
+            A dict with status and the limit now in force (``cap_usd``, null for none).
+        """
+        request = getattr(self, "_latest_cost", None)
+        if (
+            request is None
+            or not self._interactive_request_active
+            or request.stopped
+            or str(params.get("task_id") or "") != request.task_id
+        ):
+            return {"status": "error", "message": "That task has ended, so its limit cannot be changed."}
+        if "cap_usd" not in params:
+            return {"status": "error", "message": "cap_usd is required"}
+        if not can_cap(self.config):
+            return {"status": "error", "message": "This model has no charge per call for a limit to count."}
+        if any(pending.cost is request and pending.offered_cap_usd for pending in self._pending_confirms.values()):
+            return {"status": "error", "message": "Answer the question about this task's limit first."}
+        refused = request.set_cap(params["cap_usd"])
+        if refused:
+            return {"status": "error", "message": refused}
+        return {"status": "ok", "cap_usd": request.cap_usd or None}
+
+    async def _cost_request(self, text: str) -> str | None:
+        """ "What will that cost" about the plan on screen and "what did that cost" about the last task, from the
+        figures the cards show. "That" may be anything else the person was talking about, so without the word "task"
+        it is taken only while a plan is open or right after a task."""
+        found = cost_question(text)
+        if found is None:
+            return None
+        tense, named = found
+        request, latest = getattr(self, "_planned_cost", None), getattr(self, "_latest_cost", None)
+        if request is None:
+            return None
+        if self._interactive_request_active and request is latest:
+            view = getattr(self, "_latest_cost_view", None)
+            return cost_answer(self.config, request, view, ahead=tense == "will")
+        if tense == "will":
+            return None
+        asked_by_typing = current_request.get() is not None  # a typed question is a request of its own
+        just_done = (
+            getattr(self, "_plan_came_before", False)
+            if asked_by_typing
+            else request is latest and getattr(self, "_last_turn_kind", "") != "answer"
+        )
+        return cost_answer(self.config, request, None, ahead=False) if named or just_done else None
+
     async def _handle_model_catalog(self, params: dict, ws: ServerConnection) -> dict:
         """The cloud models Settings offers, per provider: the planner and talk defaults, the offered models and the
         withdrawn ones with what each provider suggests (pilot.models.catalog). Read-only; nothing leaves the machine."""
@@ -18374,7 +18703,9 @@ class PilotServer:
             denied = result.get("status") == "ok"
             message = (
                 (
-                    self._dropped_sentence()
+                    stopped_sentence(pending_approval.cost)
+                    if pending_approval.offered_cap_usd
+                    else self._dropped_sentence()
                     if ours
                     else "Okay, I won't run that."  # a background job's approval: not the request just said
                 )

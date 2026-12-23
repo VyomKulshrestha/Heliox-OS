@@ -129,6 +129,8 @@ class ModelRouter:
             self._budget_tracker.check_budget(self._config.model.provider)
             # Per-task cumulative cap (new)
             self._budget_tracker.check_task_budget()
+            # The person's cap for this request: at it, the request waits here for their answer.
+            await self._budget_tracker.hold_at_cap()
 
         capture, capture_token = begin_usage_capture()
         try:

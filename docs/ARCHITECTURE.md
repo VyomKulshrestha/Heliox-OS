@@ -297,6 +297,20 @@ system content, cap serialized context, and expose provider-reported cached and
 uncached token usage separately from the Heliox prompt estimate. Cache hits
 record zero provider usage. Calls are stored under a `subscription:*` provider
 key with zero estimated API-dollar cost, while per-task token caps still apply.
+
+`pilot/models/task_cost.py` keeps one running total per request. The budget tracker adds every model call made for the
+request to it: planning, reviews, steps, repairs, and what Heliox learns after the reply. The plan and the approval
+card show that total and, once 5 earlier tasks with the same models and the same number of steps that call a model have
+finished, the range those cost. With fewer, the card says there is no estimate yet.
+
+A person can limit one task in dollars on its plan or approval card, and set a default under Settings, Model
+(`model.default_task_cap_usd`, 0 for off). The model router checks the limit before each call. At the limit an
+interactive task pauses and asks; only an amount or a click in the window's dialog lets it go on, never a spoken yes, a
+gesture, a model's reply or a job. A review with a time limit, and work after the reply, is refused its call instead of
+asking. Schedules, triggers, phone requests and workflows use the default limit and stop there. A limit the person sets
+for a task replaces `max_usd_per_task` for that task; the monthly limit and the token limits still apply. The signed
+receipt records the total, the limit, and each pause with its answer.
+
 `benchmarks/subscription_planning_suite.py` runs
 fixed, side-effect-free plan evaluations and never validates, approves, or
 executes the proposed actions.

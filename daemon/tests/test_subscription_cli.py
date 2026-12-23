@@ -376,6 +376,7 @@ async def test_model_router_records_actual_subscription_usage_and_skips_cached_u
     router._rate_limiter.acquire = AsyncMock()
     tracker = MagicMock()
     tracker.record_usage = AsyncMock()
+    tracker.hold_at_cap = AsyncMock()
     router.set_budget_tracker(tracker)
 
     async def generated(*args, **kwargs):

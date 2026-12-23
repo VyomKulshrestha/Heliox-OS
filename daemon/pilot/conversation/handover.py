@@ -23,6 +23,7 @@ from typing import Any
 
 from pilot.conversation.action_talk import asked_sentence, said_again
 from pilot.conversation.router import Route
+from pilot.models.task_cost import PAUSE_OPENING
 
 PROGRESS_AFTER_SECONDS = 2.0
 # How long after the hand-over the approval sentence waits for the reason against a costly step (debate): the talk
@@ -333,6 +334,7 @@ async def _keep_company(
     # dialog, and the joined plan's dialog takes its place.
     approval_said = carried is not None and is_approval_sentence(carried[0])
     concern_said = concern is None
+    pause_said = ""
     while True:
         await asyncio.sleep(poll)
         state = status() or {}
@@ -352,10 +354,14 @@ async def _keep_company(
                 continue
         if phase == "awaiting_approval" and not approval_said and not concern_said and now - started < concern_wait:
             continue  # the reason comes before the approval sentence, if it comes soon
+        waiting_line = str(state.get("approval_line") or "") if phase == "awaiting_approval" else ""
+        if waiting_line.startswith(PAUSE_OPENING) and waiting_line != pause_said:
+            # A reached cost limit is a question of its own, said even when this task's approval was said before.
+            pause_said, approval_said = waiting_line, False
         if phase == "awaiting_approval" and not approval_said:
             approval_said = True
             # The card's own step, in words, when the daemon put it in the state (PilotServer: approval_line).
-            line = str(state.get("approval_line") or "") or APPROVAL_SENTENCE
+            line = waiting_line or APPROVAL_SENTENCE
             outcome = await speak(line, "approval_risk", f"conv-approval:{started}")
             if outcome in ("spoken", "interrupted"):
                 on_said(line)

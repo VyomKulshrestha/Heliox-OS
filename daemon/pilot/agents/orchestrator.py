@@ -40,6 +40,7 @@ from pilot.models.budget_tracker import (
     ActionBudgetExceededError,
     BudgetExceededError,
     TaskBudgetExceededError,
+    TaskCapStoppedError,
     current_agent_id,
     current_task_id,
 )
@@ -691,7 +692,8 @@ class AgentOrchestrator:
                     task_id,
                     exc,
                 )
-                if self._broadcast_fn:
+                # A request the person's own cap stopped was already told so.
+                if self._broadcast_fn and not isinstance(exc, TaskCapStoppedError):
                     await self._broadcast_fn(
                         "budget_exceeded",
                         {

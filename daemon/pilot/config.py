@@ -167,6 +167,9 @@ class ModelConfig:
     max_tokens_per_action: int = 12000  # cap on tokens for a single LLM call
     max_tokens_per_task: int = 100000  # cumulative token cap per orchestrator task
     max_usd_per_task: float = 0.10  # cumulative USD cap per task
+    # Asks (a background job stops) when one request's model calls reach this many dollars; 0: off. The person can
+    # change it for a single task on its plan (pilot.models.task_cost).
+    default_task_cap_usd: float = 0.0
     max_consecutive_failures: int = 3  # circuit breaker threshold (Phase 4)
 
 
@@ -1347,6 +1350,7 @@ def _validate_config_types(raw: dict) -> None:
             "max_tokens_per_action": int,
             "max_tokens_per_task": int,
             "max_usd_per_task": (int, float),
+            "default_task_cap_usd": (int, float),
             "max_consecutive_failures": int,
         },
         "security": {

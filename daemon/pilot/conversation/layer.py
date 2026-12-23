@@ -111,6 +111,7 @@ FALLBACK = {
     "add one in Settings, under Model.",
     "budget": "This month's model budget is used up, so I can only do what I handle myself until you raise it "
     "in Settings.",
+    "task_cap": "This task reached its limit for model calls, so I can only do what I handle myself for it.",
     "busy": "The language model is busy right now. Try me again in a moment.",
     "credit": "Your {provider} account is out of credit. Add credit there, or choose another model in Settings, "
     "under Model.",

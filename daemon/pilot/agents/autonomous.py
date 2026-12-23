@@ -279,6 +279,8 @@ class AutonomousJob:
     refusal: str = ""
     # The sentence for a goal that fits several things and does not say which, when that ended the job.
     unclear: str = ""
+    # The sentence for a job that ended at the limit for one task's model calls, when it did.
+    cost_stop: str = ""
     # A scheduled run or a recording's replay: beside its list, reads and steps with nothing at stake may run
     # (pilot.security.source_scope.harmless_beside_list), within the maker's ceiling.
     harmless_beside_list: bool = False
@@ -418,6 +420,14 @@ class AutonomousExecutor:
         self._jobs: dict[str, AutonomousJob] = {}
         self._active_tasks: dict[str, asyncio.Task[None]] = {}
         self._stopping = False
+        # Opens one job's running cost with the default cap (PilotServer._cost_scope); None counts nothing per job.
+        self._cost_scope: Callable[[str], contextlib.AbstractContextManager[Any]] | None = None
+
+    def set_cost_scope(self, scope: Callable[[str], contextlib.AbstractContextManager[Any]]) -> None:
+        self._cost_scope = scope
+
+    def _job_cost(self, key: str) -> contextlib.AbstractContextManager[Any]:
+        return self._cost_scope(key) if self._cost_scope is not None else contextlib.nullcontext()
 
     def set_broadcast(self, fn: Callable[[str, Any], Coroutine[Any, Any, None]]) -> None:
         """Set the WebSocket broadcast function."""
@@ -694,7 +704,11 @@ class AutonomousExecutor:
         return decomposition
 
     async def _run_job(self, job: AutonomousJob) -> None:
-        """Execute a job through the full autonomous pipeline."""
+        """Execute a job through the full autonomous pipeline, its model calls counted against the default cap."""
+        with self._job_cost(job.job_id) as cost:
+            await self._run_counted_job(job, cost)
+
+    async def _run_counted_job(self, job: AutonomousJob, cost: Any) -> None:
         resuming = bool(job.steps)
         if not job.started_at:
             job.started_at = time.time()
@@ -781,6 +795,10 @@ class AutonomousExecutor:
             job.result_summary = f"Job failed: {e}"
             logger.error("Autonomous job [%s] failed: %s", job.job_id, e)
 
+        if cost is not None and cost.stopped and job.status in {JobStatus.FAILED, JobStatus.PARTIAL}:
+            from pilot.models.task_cost import stopped_sentence
+
+            job.cost_stop = job.result_summary = stopped_sentence(cost)  # nobody is asked: its report says it
         job.completed_at = time.time()
         await self._persist(job)
         if not self._stopping:
@@ -908,7 +926,7 @@ class AutonomousExecutor:
         # Same takeover rule as background jobs: the person's physical input pauses the workflow.
         running = RUNNING_JOB.set(job)
         try:
-            with self._human_control_armed():
+            with self._job_cost(f"goal-{job.job_id}") as cost, self._human_control_armed():
                 await self._execute_goal_loop(
                     job,
                     step,
@@ -920,6 +938,10 @@ class AutonomousExecutor:
                 )
         finally:
             RUNNING_JOB.reset(running)
+        if cost is not None and cost.stopped and step.status != "success":
+            from pilot.models.task_cost import stopped_sentence
+
+            step.error = stopped_sentence(cost)
         return step
 
     async def _execute_multi_step(self, job: AutonomousJob, decomposition: Any) -> None:

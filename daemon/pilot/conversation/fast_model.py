@@ -217,6 +217,11 @@ class _StreamingBase:
                 self.budget.check_budget(self.provider)
             except Exception as error:  # BudgetExceededError
                 raise FastModelUnavailable("budget", str(error)) from None
+            from pilot.models.task_cost import current_request
+
+            request = current_request.get()
+            if request is not None and request.at_cap:
+                raise FastModelUnavailable("task_cap", "the task reached its limit for model calls")
 
     def _went_offline(self) -> None:
         self.hold(OFFLINE_HOLD_SECONDS, "local_down" if self.provider in LOCAL_PROVIDERS else "offline")

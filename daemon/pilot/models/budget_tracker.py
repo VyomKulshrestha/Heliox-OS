@@ -6,12 +6,21 @@ import asyncio
 import logging
 import math
 import re
+from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 from pilot.db.sqlite_pool import AsyncSqlitePool
+from pilot.models.task_cost import (
+    MAX_RECORDS,
+    RequestCost,
+    current_request,
+    price_known,
+    refuses_at_cap,
+    stopped_sentence,
+)
 
 if TYPE_CHECKING:
     from pilot.config import ModelConfig
@@ -157,6 +166,17 @@ CREATE TABLE IF NOT EXISTS token_usage (
 );
 CREATE INDEX IF NOT EXISTS idx_token_usage_month ON token_usage(month);
 CREATE INDEX IF NOT EXISTS idx_token_usage_task ON token_usage(task_id);
+CREATE TABLE IF NOT EXISTS task_costs (
+    task_id     TEXT PRIMARY KEY,
+    month       TEXT NOT NULL,
+    models      TEXT NOT NULL DEFAULT '',
+    model_steps INTEGER,
+    total_usd   REAL NOT NULL DEFAULT 0.0,
+    planned_usd REAL,
+    started_usd REAL,
+    measured    INTEGER NOT NULL DEFAULT 1,
+    finished    INTEGER NOT NULL DEFAULT 0
+);
 """
 
 # Existing installations won't have the task_id column. ALTER TABLE handles
@@ -194,6 +214,10 @@ def _estimate_cost(provider: str, input_tokens: int, output_tokens: int, model: 
 
 class TaskBudgetExceededError(BudgetExceededError):
     """Raised when a single task's cumulative budget is exceeded."""
+
+
+class TaskCapStoppedError(BudgetExceededError):
+    """Raised instead of a model call when the request reached its cap and the person did not raise it."""
 
 
 class ActionBudgetExceededError(BudgetExceededError):
@@ -273,6 +297,9 @@ class BudgetTracker:
         self._tasks: dict[str, TaskBudget] = {}
         self._agent_tasks: dict[tuple[str, str], AgentTokenBudget] = {}
         self._lock = asyncio.Lock()
+        # Asks the person whether to go on when a request reaches its cap (PilotServer._cost_cap_reached): True only
+        # once they set a higher one. None (scripts, tests): the request stops.
+        self._cap_handler: Callable[[RequestCost], Awaitable[bool]] | None = None
         # (provider, model) -> reported cost over table price of the last call that reported one, when above 1.
         self._reported_ratio: dict[tuple[str, str], float] = {}
 
@@ -422,7 +449,10 @@ class BudgetTracker:
                 "No more model calls will be made for this task. "
                 "Increase max_tokens_per_task or split the task."
             )
-        if task.usd_cap > 0 and task.usd_spent >= task.usd_cap:
+        request = current_request.get()
+        # The limit the person set for this very task at the window replaces the general one.
+        own_cap = request is not None and request.cap_by_person and request.cap_usd > 0
+        if not own_cap and task.usd_cap > 0 and task.usd_spent >= task.usd_cap:
             task.exceeded = True
             raise TaskBudgetExceededError(
                 f"Task {task_id} exceeded USD budget "
@@ -444,6 +474,74 @@ class BudgetTracker:
                     f"({agent_budget.tokens_used} >= {agent_budget.token_cap}). "
                     "Use a smaller handoff or a different specialist."
                 )
+
+    # ------------------------------------------------------------------
+    # One request's cost (pilot.models.task_cost)
+    # ------------------------------------------------------------------
+
+    def set_cap_handler(self, handler: Callable[[RequestCost], Awaitable[bool]] | None) -> None:
+        self._cap_handler = handler
+
+    async def hold_at_cap(self) -> None:
+        """Before every model call: at the running request's cap, wait for the person's answer. Returns when the call
+        may go out; raises TaskCapStoppedError when it may not. Calls that arrive while the question is open wait for
+        the same answer."""
+        request = current_request.get()
+        if request is None or not request.at_cap:
+            return
+        if request.stopped or refuses_at_cap():
+            raise TaskCapStoppedError(stopped_sentence(request))
+        async with request.lock:
+            if not request.at_cap:
+                return
+            if not request.stopped and self._cap_handler is not None and await self._cap_handler(request):
+                if not request.at_cap:
+                    return
+            request.stopped = True
+            raise TaskCapStoppedError(stopped_sentence(request))
+
+    async def mark_task_cost(self, request: RequestCost, *, started: bool = False) -> None:
+        """Keep what the request had spent when its first plan was ready, or when that plan went to its approval or
+        started: the points the estimate for later tasks is measured from."""
+        if not self._pool:
+            return
+        column = "started_usd" if started else "planned_usd"
+        async with self._lock, self._pool.write() as db:
+            await db.execute(
+                f"""INSERT INTO task_costs (task_id, month, models, model_steps, total_usd, {column})
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(task_id) DO UPDATE SET models = excluded.models, model_steps = excluded.model_steps,
+                        {column} = excluded.{column}""",
+                (request.task_id, _current_month(), request.models, request.model_steps, request.usd, request.usd),
+            )
+            await db.commit()
+
+    async def finish_task_cost(self, request: RequestCost) -> None:
+        """The task ran to its end: from now on it counts for the estimate of tasks like it."""
+        if not self._pool:
+            return
+        async with self._lock, self._pool.write() as db:
+            await db.execute("UPDATE task_costs SET finished = 1 WHERE task_id = ?", (request.task_id,))
+            await db.commit()
+
+    async def earlier_task_costs(self, request: RequestCost, *, started: bool = False) -> list[float]:
+        """What earlier finished tasks with the same models and the same number of steps that call a model spent from
+        the same point to their end, newest first. Tasks with a call that was not measured, or had no known price,
+        are left out."""
+        if not self._pool:
+            return []
+        column = "started_usd" if started else "planned_usd"
+        async with self._pool.read() as db:
+            cursor = await db.execute(
+                f"""SELECT total_usd - {column} FROM task_costs
+                    WHERE finished = 1 AND measured = 1 AND models = ? AND model_steps = ? AND task_id != ?
+                      AND {column} IS NOT NULL
+                    ORDER BY rowid DESC LIMIT ?""",
+                (request.models, request.model_steps, request.task_id, MAX_RECORDS),
+            )
+            rows = await cursor.fetchall()
+            await cursor.close()
+        return [max(0.0, float(row[0])) for row in rows]
 
     def get_task_budget(self, task_id: str | None = None) -> TaskBudget | None:
         """Return the live TaskBudget for a task, or None if not tracked."""
@@ -521,6 +619,10 @@ class BudgetTracker:
         month = _current_month()
         task_id = current_task_id.get()
         agent_id = current_agent_id.get()
+        request = current_request.get()
+        priced = _usable_cost(cost_usd) is not None or price_known(provider, model)
+        free = provider in ("ollama", "local") or provider.startswith("subscription:")
+        measured = free or (priced and usage_source not in ESTIMATED_SOURCES and at_least_tokens is None)
 
         async with self._lock:
             async with self._pool.write() as db:
@@ -545,6 +647,13 @@ class BudgetTracker:
                         usage_source,
                     ),
                 )
+                if request is not None:
+                    await db.execute(
+                        """INSERT INTO task_costs (task_id, month, models, total_usd, measured) VALUES (?, ?, ?, ?, ?)
+                           ON CONFLICT(task_id) DO UPDATE SET total_usd = total_usd + excluded.total_usd,
+                               measured = MIN(measured, excluded.measured)""",
+                        (request.task_id, month, request.models, cost, int(measured)),
+                    )
                 await db.commit()
 
             # Reset the cached monthly total when the calendar month rolls over,
@@ -553,6 +662,16 @@ class BudgetTracker:
                 self._cost_month = month
                 self._monthly_cost = 0.0
             self._monthly_cost += cost
+
+            if request is not None:
+                request.usd += cost
+                request.input_tokens += input_tokens + cache_read_tokens + cache_creation_tokens
+                request.output_tokens += output_tokens
+                request.calls += 1
+                if not free and not priced:
+                    request.unpriced.add(model)
+                elif not free and not measured:
+                    request.estimated = True
 
             # Update per-task running totals if a task is active and tracked
             if task_id and task_id in self._tasks:
@@ -649,6 +768,7 @@ class BudgetTracker:
         async with self._lock:
             async with self._pool.write() as db:
                 await db.execute("DELETE FROM token_usage WHERE month = ?", (_current_month(),))
+                await db.execute("DELETE FROM task_costs WHERE month = ?", (_current_month(),))
                 await db.commit()
             self._monthly_cost = 0.0
         logger.info("BudgetTracker: current month reset")
