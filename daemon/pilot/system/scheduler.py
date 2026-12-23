@@ -725,7 +725,7 @@ async def schedule_exists(target: str) -> bool:
         raise ValueError("Scheduled task target is required")
 
     if CURRENT_PLATFORM == Platform.WINDOWS:
-        code, out, err = await run_command(["schtasks", "/query", "/tn", target, "/fo", "LIST", "/nh"])
+        code, out, err = await run_command(["schtasks", "/query", "/tn", target, "/fo", "TABLE", "/nh"])
         if code == 0:
             return True
         error = f"{out}\n{err}".casefold()

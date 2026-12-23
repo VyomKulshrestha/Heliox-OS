@@ -193,7 +193,7 @@ async def test_schedule_observer_treats_missing_windows_task_as_absent(
     monkeypatch.setattr(scheduler, "run_command", run)
 
     assert await scheduler.schedule_exists("controlled-task") is False
-    run.assert_awaited_once_with(["schtasks", "/query", "/tn", "controlled-task", "/fo", "LIST", "/nh"])
+    run.assert_awaited_once_with(["schtasks", "/query", "/tn", "controlled-task", "/fo", "TABLE", "/nh"])
 
 
 @pytest.mark.asyncio

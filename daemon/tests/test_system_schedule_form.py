@@ -922,3 +922,40 @@ async def test_a_refused_schedule_in_a_longer_plan_is_reported_and_nothing_start
     assert [result.executed for result in results] == [False, False]
     assert "I can do every 4 hours or every 6 hours." in results[1].error
     assert _changes(fake) == []
+
+
+@pytest.mark.parametrize("platform", SYSTEMS)
+@pytest.mark.parametrize("form", [row[0] for row in FORMS])
+async def test_create_list_and_delete_through_the_executor(system, monkeypatch, tmp_path, platform, form):
+    """The steps tests/test_system_schedule_real.py takes on a CI runner, here on the fakes."""
+    from types import SimpleNamespace
+
+    from pilot.actions import EmptyParams
+    from pilot.security.audit import AuditLogger
+    from pilot.security.gateway import InvocationSource
+    from pilot.security.permissions import PermissionChecker
+
+    system(platform)
+    config = PilotConfig()
+    executor = Executor(
+        config, ActionValidator(config), PermissionChecker(config), AuditLogger(audit_file=tmp_path / "audit.jsonl")
+    )
+    executor._snapshot_mgr = SimpleNamespace(
+        create_file_snapshot=AsyncMock(return_value="s"), create_snapshot=AsyncMock(return_value="s")
+    )
+
+    async def run(kind, params):
+        action = Action(action_type=kind, target=getattr(params, "name", "") or "scheduled tasks", parameters=params)
+        plan = ActionPlan(actions=[action], explanation="x")
+        results = await executor.execute(plan, user_confirmed=True, invocation_source=InvocationSource.INTERACTIVE)
+        assert results[0].success, results[0].error
+        verification = await Verifier(MagicMock()).verify(plan, results)
+        assert verification.passed, verification.details
+        return results[0].output
+
+    await run(ActionType.SCHEDULE_CREATE, ScheduleParams(name="nightly", command="backup.cmd /c", schedule=form))
+    assert await scheduler.existing_task("nightly") == "heliox"
+    listed = await run(ActionType.SCHEDULE_LIST, EmptyParams())
+    assert f"- nightly: {schedule_form.words(form)}, run backup.cmd /c" in listed
+    await run(ActionType.SCHEDULE_DELETE, ScheduleParams(name="nightly"))
+    assert not await scheduler.schedule_exists("nightly")
