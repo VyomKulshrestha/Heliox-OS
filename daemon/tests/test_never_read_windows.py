@@ -278,6 +278,71 @@ async def test_a_password_managers_title_reaches_neither_the_task_loop_nor_the_t
     timeline.close()
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("window", [VAULT, ("Ledger", "Jordan 2026"), ("chrome", "Bitwarden - Jordan")])
+@pytest.mark.parametrize("mode", ["except", "only"])
+async def test_the_answer_without_image_analysis_names_the_app_and_not_its_title(window, mode, screen, monkeypatch):
+    from pilot.live import focused_text_policy
+
+    access = AppAccess(mode=mode, only=("Editor",), excluded=("Ledger",))
+    monkeypatch.setattr(focused_text_policy, "_excluded_source", lambda: access)
+
+    class NoKeys:
+        def __init__(self, *_args):
+            raise RuntimeError("no key store here")
+
+    monkeypatch.setattr("pilot.security.vault.KeyVault", NoKeys)
+    monkeypatch.setattr(vision.PilotConfig, "load", classmethod(lambda cls: PilotConfig()))
+    monkeypatch.setattr(vision, "_capture_screenshot_bytes", AsyncMock(return_value=b"png"))
+    monkeypatch.setattr(vision, "_bounded_local_vision", AsyncMock(return_value=None))
+    monkeypatch.setattr(vision, "screen_ocr", AsyncMock(return_value="[OCR unavailable: none]"))
+    screen[0] = window
+    answer = await vision.screen_analyze()
+    assert f"Verified foreground application: {window[0]}." in answer and SECRET not in answer
+    screen[0] = ("Browser", "Weather")
+    assert "Browser — Weather" in await vision.screen_analyze()
+
+    def gone():
+        raise RuntimeError("the choice cannot be had")
+
+    monkeypatch.setattr(focused_text_policy, "_excluded_source", gone)
+    assert "Weather" not in await vision.screen_analyze()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("system", ["windows", "macos", "macos without pyobjc", "linux"])
+async def test_the_list_of_windows_names_a_never_read_app_without_its_title(system, monkeypatch):
+    import json
+
+    from pilot.system import desktop_observe, macos_windows, window_mgr
+    from pilot.system.platform_detect import Platform
+
+    rows = [(11, "Editor", "Notes"), (12, *VAULT), (13, "", "Jordan - Bitwarden")]
+    kind = {"windows": Platform.WINDOWS, "linux": Platform.LINUX}.get(system, Platform.MACOS)
+    monkeypatch.setattr(window_mgr, "CURRENT_PLATFORM", kind)
+    quartz = SimpleNamespace(list=lambda: [(app, title) for _pid, app, title in rows])
+    monkeypatch.setattr(macos_windows, "available", lambda: None if "without" in system else quartz)
+    monkeypatch.setattr(desktop_observe, "process_name", {pid: app for pid, app, _ in rows}.get)
+
+    async def powershell(_script, **_kwargs):
+        shown = [{"Id": pid, "ProcessName": app, "MainWindowTitle": title} for pid, app, title in rows]
+        return 0, json.dumps(shown), ""
+
+    async def command(args, **_kwargs):
+        if args[0] == "osascript":
+            assert "every window" not in args[-1]  # titles without an app cannot be checked
+            return 0, "Editor, KeePassXC", ""
+        assert args == ["wmctrl", "-lp"]
+        return 0, "\n".join(f"0x0000000{pid - 10}  0 {pid} host {title}" for pid, _app, title in rows), ""
+
+    monkeypatch.setattr(window_mgr, "run_powershell", powershell)
+    monkeypatch.setattr(window_mgr, "run_command", command)
+    listed = await window_mgr.window_list()
+    assert "Editor" in listed and "KeePassXC" in listed and SECRET not in listed
+    if "without" not in system:
+        assert "Editor - Notes" in listed and len(listed.splitlines()) == 3
+
+
 # ── a terminal the system cannot name ──
 
 

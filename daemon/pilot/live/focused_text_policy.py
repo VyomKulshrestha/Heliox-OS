@@ -258,6 +258,16 @@ def may_touch(app: str, title: str = "") -> bool:
     return not access.refuses(app, title, is_heliox=is_heliox, live=True)
 
 
+def title_for_an_answer(app: str, title: str) -> str:
+    """``title``, or "" for an app Heliox never reads, for an answer to what the person asked about the screen or its
+    windows: a model may word that answer, and the app's name is all it needs of such a window."""
+    with contextlib.suppress(Exception):
+        found = _excluded_source()
+        access = found if isinstance(found, AppAccess) else AppAccess(excluded=tuple(str(name) for name in found))
+        return "" if access.never(app, title) else title
+    return ""
+
+
 def same_field(previous: FocusedText | None, current: FocusedText | None) -> bool:
     """Whether two reads are the same field (the person kept typing there), whatever happened to the title."""
     return bool(previous and current and previous.field and previous.field == current.field)

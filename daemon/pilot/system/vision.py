@@ -802,6 +802,9 @@ async def _foreground_screen_fallback(detail: str) -> str:
     except Exception:
         app, title = "", ""
 
+    from pilot.live.focused_text_policy import title_for_an_answer
+
+    title = title_for_an_answer(app, title)
     explanation = detail or "No configured vision provider returned a result"
     if app or title:
         return (
