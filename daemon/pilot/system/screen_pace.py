@@ -161,6 +161,10 @@ class ScreenPace:
         self._refused = (front, now, answer)
         return answer
 
+    async def refused_now(self) -> bool:
+        """``refuses`` for the window in front at this moment, for a loop that has just looked."""
+        return self.refuses(*await asyncio.to_thread(self._front_window))
+
     def _read(self, battery: bool) -> tuple[Reading, bool | None]:
         def ask(name: str) -> Any:
             try:

@@ -360,10 +360,23 @@ class ScreenVisionAgent:
         off_limits = gate or self._never
         clear = await asyncio.to_thread(window_picture.nothing_refused_in_sight, off_limits)
         async with self._capture_lock:
-            previous_hash = self._last_hash
+            previous_hash, previous_frame = self._last_hash, self._last_frame_array
             self._current_world_embedding = []
             self._current_screen_bounds = None
-            screen_hash = await self._capture_screenshot_hash()
+            now, kept = ("", ""), False
+            try:
+                screen_hash = await self._capture_screenshot_hash()
+                now = await asyncio.to_thread(_get_active_window)
+                kept = not off_limits(app, title) and not off_limits(*now)
+            finally:
+                if not kept:
+                    # An app Heliox may not read came to the front meanwhile (or the look failed): nothing of this
+                    # picture stays, not even for the next comparison.
+                    self._last_hash, self._last_frame_array = previous_hash, previous_frame
+                    self._current_world_embedding, self._current_screen_bounds = [], None
+            if not kept:
+                name = now[0] if gate is None else ""  # a step the person asked for learns the app in front now
+                return ScreenState(timestamp=datetime.now(UTC).isoformat(), active_app=name)
 
             # The screenshot helper updates _last_hash while computing frame deltas.
             # Compare against the fingerprint from before capture, not that new value.
@@ -661,12 +674,15 @@ class ScreenVisionAgent:
     async def _text_for_a_task(self) -> str:
         from pilot.system.vision import screen_ocr
 
-        if not window_picture.knows_windows() or await asyncio.to_thread(
+        picture = None
+        if window_picture.knows_windows() and not await asyncio.to_thread(
             window_picture.nothing_refused_in_sight, self._never
         ):
-            return await screen_ocr()
-        picture = await asyncio.to_thread(window_picture.front_window_picture, self._never)
-        return await screen_ocr(picture=picture) if picture else ""
+            picture = await asyncio.to_thread(window_picture.front_window_picture, self._never)
+            if not picture:
+                return ""
+        text = await (screen_ocr(picture=picture) if picture else screen_ocr())
+        return "" if self._never(*await asyncio.to_thread(_get_active_window)) else text
 
     def get_stats(self) -> dict[str, Any]:
         """Return vision agent statistics."""

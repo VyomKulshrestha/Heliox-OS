@@ -318,6 +318,8 @@ class RecordedWorkflowStore:
                 values = None
                 try:
                     feature = await self._capture_feature() if self._capture_feature else None
+                    if feature and pace is not None and await pace.shared.refused_now():
+                        feature = None  # an app Heliox may not read came to the front meanwhile
                     values = _feature_bytes(feature) if feature else None
                     bounds = tuple(feature.get(key) for key in ("left", "top", "width", "height")) if feature else ()
                     if (

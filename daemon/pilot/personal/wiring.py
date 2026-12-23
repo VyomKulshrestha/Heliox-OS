@@ -773,9 +773,12 @@ def shell_observation(server: Any, app: str, title: str, *, only_these: bool = F
     ``only_these`` (the "only these apps" mode) a line counts only when its terminal is the app in front, which is the
     one that was checked: a line typed a moment ago in another terminal is not read."""
     from pilot.live.engine import Observation
+    from pilot.live.focused_text_policy import access_of
 
     found = getattr(server, "_shell_lines_server", None)
     latest = found.lines.latest() if found is not None and found.listening else None
+    if latest is not None and access_of(getattr(server, "config", None)).never(latest[1].term):
+        latest = None  # typed in a terminal Heliox never reads, whatever is in front now
     if latest is not None and (not only_these or same_terminal(latest[1].term, app)):
         key, seen = latest
         # The shell's name in the title makes the detectors read it as a terminal line, which it is.

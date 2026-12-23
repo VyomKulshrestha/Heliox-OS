@@ -9854,8 +9854,14 @@ class PilotServer:
         """One look at what the person is typing, for the live layer. The text never leaves this process."""
         from pilot.agents.screen_vision import _get_active_window
         from pilot.live.engine import Observation
-        from pilot.live.focused_text_policy import ONLY_THESE, access_of
+        from pilot.live.focused_text_policy import ONLY_THESE, access_of, identified
+        from pilot.system.desktop_observe import process_name
+        from pilot.system.window_picture import still_allowed
         from pilot.workflows.manual_workflow_hook import _is_heliox_window_title
+
+        def refuses(name: str, its_title: str) -> bool:
+            found = access_of(self.config)  # the settings as they are at each check
+            return found.refuses(name, its_title, is_heliox=_is_heliox_window_title(its_title), live=True)
 
         cfg = self.config.live
         app, title = await asyncio.to_thread(_get_active_window)
@@ -9872,21 +9878,26 @@ class PilotServer:
         if access.refuses(app, title, is_heliox=is_heliox, live=True):
             # Heliox's own window, password managers, an app that cannot be named, and every app outside the person's
             # choice. A terminal whose own shell names it is still that terminal where the system cannot say so.
-            return None if is_heliox else named_terminal_line(self, app, access)
+            line = None if is_heliox else named_terminal_line(self, app, access)
+            if line is not None:
+                # In front there is still an app without a name, or by now one that may be read.
+                now = await asyncio.to_thread(_get_active_window)
+                if (identified(now[0]) or _is_heliox_window_title(now[1])) and refuses(*now):
+                    return None
+            return line
 
         # The line being typed, from the opt-in zsh integration.
         shell = shell_observation(self, app, title, only_these=only_these)
         if shell is not None:
-            return shell
+            return shell if await still_allowed(refuses, (app, title), _get_active_window) else None
         reading = None
         if cfg.read_focused_text and self._live_reader is not None:
             focused = await self._live_reader.read()
-            if only_these:
-                # The person may have moved to another app while the field was being read: then what came back can be
-                # that app's text, and it is dropped here.
-                app_now, title_now = await asyncio.to_thread(_get_active_window)
-                if app_now != app or access_of(self.config).refuses(app_now, title_now, live=True):
-                    return None
+            if not await still_allowed(refuses, (app, title), _get_active_window):
+                return None
+            # The field says which process it is in, so one read during a short visit to another app shows here too.
+            if focused is not None and access_of(self.config).never(process_name(focused.pid)):
+                return None
             from pilot.personal.wiring import live_blind_note
 
             live_blind_note(self, app, focused)  # nothing at all for this window: Live may be blind in this app
@@ -9909,12 +9920,16 @@ class PilotServer:
             try:
                 # Only the window in front is read, never the ones beside it (window_picture.read_by_itself).
                 text = await window_picture.read_by_itself(
-                    lambda name, its_title: access_of(self.config).refuses(name, its_title, live=True),
+                    refuses,
                     lambda picture: vision.screen_ocr(picture=picture),
                     whole_screen=not only_these,
                 )
             except Exception:
                 text = ""
+            if not await still_allowed(refuses, (app, title), _get_active_window):
+                if self._live_ocr_pace is not None:
+                    self._live_ocr_pace.looked(False)
+                return None
             if self._live_ocr_pace is not None:
                 self._live_ocr_pace.looked(self._live_ocr_words.moved(text))
             if text.strip():

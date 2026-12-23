@@ -84,6 +84,13 @@ def nothing_refused_in_sight(refuses: Refuses) -> bool:
     return rows is not None and not any(refuses(app, title) for app, title in rows)
 
 
+async def still_allowed(refuses: Refuses, read_from: tuple[str, str], front: Callable[[], tuple[str, str]]) -> bool:
+    """Asked after every read and before anything keeps, shows, says or passes on what it gave: whether the window it
+    came from and the window in front now may both be read. The person may have moved to another app meanwhile, and then
+    what came back can be that app's."""
+    return not refuses(*read_from) and not refuses(*await asyncio.to_thread(front))
+
+
 async def read_by_itself(
     refuses: Refuses,
     read: Callable[[bytes | None], Awaitable[str | None]],
@@ -403,6 +410,7 @@ __all__ = [
     "macos_rows",
     "nothing_refused_in_sight",
     "read_by_itself",
+    "still_allowed",
     "visible_windows",
     "x11_rows",
 ]

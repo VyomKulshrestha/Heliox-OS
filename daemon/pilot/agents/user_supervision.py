@@ -32,7 +32,7 @@ from pilot.live.focused_text_policy import ONLY_THESE
 from pilot.security.risk_patterns import match_risk_pattern
 from pilot.system.screen_pace import ScreenPace, WordChange
 from pilot.system.vision import screen_ocr
-from pilot.system.window_picture import read_by_itself
+from pilot.system.window_picture import read_by_itself, still_allowed
 from pilot.timeouts import bounded
 from pilot.workflows.manual_workflow_hook import _is_heliox_window_title
 
@@ -158,9 +158,10 @@ class UserSupervisionEngine:
             return {"triggered": False, "signals": signals}
 
         access = self._access() if self._access is not None else None
+        before = ("", "")
         if access is not None:
-            app, title = await asyncio.to_thread(self._front)
-            if access.refuses(app, title, is_heliox=_is_heliox_window_title(title)):
+            before = await asyncio.to_thread(self._front)
+            if self._refuses(*before):
                 # An app the person keeps Heliox out of: the screen is not read, and the keys typed are thrown away
                 # unread.
                 await asyncio.to_thread(self._hook.discard)
@@ -172,6 +173,8 @@ class UserSupervisionEngine:
             await asyncio.to_thread(self._hook.discard)
         elif cfg.keyboard_mouse_hook_enabled:
             hook_snap = await asyncio.to_thread(self._hook.snapshot)
+            if access is not None and not await still_allowed(self._refuses, before, self._front):
+                return {"triggered": False, "signals": signals}
             # Real keystroke/click cadence -- an independent, objective signal
             # for CognitiveEngine's cognitive-load estimate, distinct from the
             # risk-pattern matching below (which never touches CognitiveEngine).
@@ -180,23 +183,32 @@ class UserSupervisionEngine:
                 signals.append({"kind": "risk", "pattern": hook_snap.matched_pattern, "source": "keystroke"})
 
         if await self._time_to_read():
-            signals.extend(await self._ocr_signals(cfg, only_these=only_these))
+            signals.extend(await self._ocr_signals(cfg, before, only_these=only_these))
 
         return {"triggered": bool(signals), "signals": signals}
 
-    async def _ocr_signals(self, cfg: SupervisionConfig, *, only_these: bool = False) -> list[dict[str, Any]]:
+    def _refuses(self, app: str, title: str) -> bool:
+        """The person's choice of apps as it is now, for one window."""
+        return self._access is not None and self._access().refuses(app, title, is_heliox=_is_heliox_window_title(title))
+
+    async def _ocr_signals(
+        self, cfg: SupervisionConfig, before: tuple[str, str], *, only_these: bool = False
+    ) -> list[dict[str, Any]]:
         signals: list[dict[str, Any]] = []
         if self._access is None:
             ocr_text = await self._read_screen()
         else:
             # Only the window in front is read, never the ones beside it.
-            access = self._access
             ocr_text = await read_by_itself(
-                lambda app, title: access().refuses(app, title),
+                self._refuses,
                 self._read_screen,
                 whole_screen=not only_these,
                 picture=self._picture,
             )
+            if ocr_text and not await still_allowed(self._refuses, before, self._front):
+                if self._pace is not None:
+                    self._pace.looked(False)
+                return signals
         if self._pace is not None:
             self._pace.looked(bool(ocr_text) and self._words.moved(ocr_text or ""))
         if ocr_text is None:

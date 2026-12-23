@@ -3,6 +3,7 @@ title of an app Heliox never reads reach no reader and no model, on Windows, mac
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -433,3 +434,250 @@ def test_x11_windows_from_the_window_managers_list_or_the_root():
         "keepassxc",
         "KeePassXC",
     ]
+
+
+# ── the app in front changes between the check and the end of the read ──
+
+BEFORE, LISTED = ("Editor", "Notes"), ("Ledger", "Jordan 2026")
+MODES = [
+    AppAccess(excluded=("Ledger",)),
+    AppAccess(mode="only", only=("Editor", "Browser"), excluded=("Ledger",)),
+]
+MOVES = [(LISTED, False), (("Unknown", ""), False), (VAULT, False), (("Browser", "News"), True), (BEFORE, True)]
+
+
+def config_for(access: AppAccess) -> PilotConfig:
+    config = PilotConfig()
+    config.live.enabled = True
+    config.live.app_mode, config.live.only_apps = access.mode, list(access.only)
+    config.timeline.excluded_apps = list(access.excluded)
+    return config
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("access", MODES, ids=["except", "only"])
+@pytest.mark.parametrize(("after", "kept"), MOVES)
+@pytest.mark.parametrize("reader", ["field", "terminal line", "ocr"])
+async def test_what_live_read_is_dropped_when_a_refused_app_came_to_the_front(
+    reader, after, kept, access, screen, monkeypatch
+):
+    from pilot.live.focused_text_policy import FIELD, FocusedText
+    from pilot.personal import wiring
+    from pilot.server import PilotServer
+    from pilot.system import desktop_observe
+    from pilot.system.screen_pace import WordChange
+
+    monkeypatch.setattr(window_picture, "available", lambda: True)
+    monkeypatch.setattr(desktop_observe, "process_name", lambda _pid: "Editor")
+    server = PilotServer(config_for(access))
+    server._live_ocr_pace, server._live_ocr_words = ScreenPace(Signs()).loop(), WordChange()
+    server.config.live.read_focused_text = reader == "field"
+    server.config.live.ocr_fallback = reader == "ocr"
+
+    def moves():
+        screen[0] = after
+
+    async def field():
+        moves()
+        return FocusedText("typed", "Edit", 7, False, True, FIELD, "f1")
+
+    async def ocr(picture=None):
+        moves()
+        return "error: port in use"
+
+    line = SimpleNamespace(line="git push", term="Editor", shell="zsh")
+    if reader == "terminal line":
+
+        def latest():
+            moves()
+            return "zsh:1", line
+
+        server._shell_lines_server = SimpleNamespace(listening=True, lines=SimpleNamespace(latest=latest))
+    server._live_reader = SimpleNamespace(read=field)
+    noted = MagicMock()
+    monkeypatch.setattr(wiring, "live_blind_note", noted)
+    monkeypatch.setattr(vision, "screen_ocr", ocr)
+    found = await server._live_observe()
+    assert (found is not None) is kept
+    if reader == "field":
+        assert noted.called is kept
+    if reader == "ocr":
+        assert (server._live_ocr_words._words is not None) is kept  # not even its words' hashes stay
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("access", MODES, ids=["except", "only"])
+async def test_a_field_of_a_never_read_app_is_dropped_though_the_person_is_back_already(access, screen, monkeypatch):
+    from pilot.live.focused_text_policy import FIELD, FocusedText
+    from pilot.server import PilotServer
+    from pilot.system import desktop_observe
+
+    server = PilotServer(config_for(access))
+    names = {7: "Editor.exe", 8: "KeePassXC.exe", 9: "Ledger"}
+    monkeypatch.setattr(desktop_observe, "process_name", names.get)
+    for pid in names:
+        read = AsyncMock(return_value=FocusedText("typed", "Edit", pid, False, True, FIELD, "f1"))
+        server._live_reader = SimpleNamespace(read=read)
+        assert (await server._live_observe() is not None) is (pid == 7)
+
+
+@pytest.mark.asyncio
+async def test_a_line_from_a_listed_terminal_is_not_read_while_another_app_is_in_front(screen):
+    from pilot.server import PilotServer
+
+    server = PilotServer(config_for(AppAccess(excluded=("kitty",))))
+    server.config.live.read_focused_text = False
+    line = SimpleNamespace(line="git push", term="xterm-kitty", shell="zsh")
+    server._shell_lines_server = SimpleNamespace(listening=True, lines=SimpleNamespace(latest=lambda: ("zsh:1", line)))
+    assert await server._live_observe() is None
+    server.config.timeline.excluded_apps = []
+    assert (await server._live_observe()).text == "git push"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("after", "kept"), [(("Unknown", ""), True), (BEFORE, True), (VAULT, False), (LISTED, False)])
+async def test_a_line_from_a_terminal_without_a_name_is_dropped_when_a_refused_app_came_to_the_front(
+    after, kept, screen
+):
+    from pilot.server import PilotServer
+
+    screen[0] = ("Unknown", "Unknown")
+    server = PilotServer(config_for(MODES[0]))
+    line = SimpleNamespace(line="git push", term="xterm-kitty", shell="zsh")
+
+    def latest():
+        screen[0] = after
+        return "zsh:1", line
+
+    server._shell_lines_server = SimpleNamespace(listening=True, lines=SimpleNamespace(latest=latest))
+    assert (await server._live_observe() is not None) is kept
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("access", MODES, ids=["except", "only"])
+@pytest.mark.parametrize(("after", "kept"), MOVES)
+@pytest.mark.parametrize("reader", ["screen", "keys"])
+async def test_what_supervision_read_is_dropped_when_a_refused_app_came_to_the_front(
+    reader, after, kept, access, screen, monkeypatch
+):
+    from pilot.agents import user_supervision
+    from pilot.agents.user_supervision import UserSupervisionEngine
+    from pilot.system.input_hook import InputActivitySnapshot
+
+    config = config_for(access)
+    config.supervision.enabled = True
+    config.supervision.keyboard_mouse_hook_enabled = reader == "keys"
+
+    def moves(*_args):
+        screen[0] = after
+
+    async def ocr(**_kwargs):
+        moves()
+        return "rm -rf /"
+
+    monkeypatch.setattr(user_supervision, "screen_ocr", ocr)
+    hook, engine = MagicMock(), MagicMock()
+    hook.snapshot.side_effect = lambda: moves() or InputActivitySnapshot(1.0, 1.0, "rm_rf_root", True)
+    engine.predict_cognitive_state = AsyncMock(
+        return_value=SimpleNamespace(stress_level=0.0, cognitive_load=0.0, to_dict=dict)
+    )
+    vision_agent = MagicMock()
+    vision_agent.get_context.return_value.current.return_value = None
+    supervision = UserSupervisionEngine(
+        config, engine, vision_agent, hook,
+        access=lambda: access, front=lambda: screen[0], picture=lambda _refuses: b"one window",
+    )  # fmt: skip
+    if reader == "keys":
+        supervision._last_ocr_check = float("inf")  # the keys alone
+        kept = kept and access.mode != "only"  # in that mode no keys are read
+    found = (await supervision.tick())["signals"]
+    assert bool(found) is kept
+    if reader == "keys":
+        assert engine.record_input_dynamics.called is kept
+    elif not kept:
+        engine.predict_cognitive_state.assert_not_awaited()  # nothing reached the model
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("access", MODES, ids=["except", "only"])
+@pytest.mark.parametrize(("after", "kept"), MOVES)
+async def test_a_picture_taken_while_a_refused_app_came_to_the_front_leaves_nothing(after, kept, access, screen):
+    agent = agent_for(access)
+    agent._last_hash, agent._last_frame_array = "before", "the frame before"
+
+    async def capture():
+        screen[0] = after
+        agent._last_hash = agent._last_frame_array = "of this picture"
+        agent._current_world_embedding, agent._current_screen_bounds = [0.5] * 256, (0, 0, 8, 6)
+        return "of this picture"
+
+    agent._capture_screenshot_hash = capture
+    state = await agent._capture_state(agent._refuses)
+    assert (state.active_app, state.active_window_title) == (BEFORE if kept else ("", ""))
+    assert bool(state.screen_hash) is bool(state.world_embedding) is kept
+    assert agent._last_frame_array == ("of this picture" if kept else "the frame before")
+    assert agent._last_hash == ("of this picture" if kept else "before")
+    assert bool(agent._current_world_embedding) is kept
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("access", MODES, ids=["except", "only"])
+async def test_a_tasks_look_and_its_text_are_dropped_when_a_never_read_app_came_to_the_front(
+    access, screen, monkeypatch
+):
+    agent = agent_for(access)
+
+    async def capture():
+        screen[0] = VAULT
+        return "picture"
+
+    agent._capture_screenshot_hash = capture
+    state = await agent.observe_now()
+    assert (state.active_app, state.active_window_title, state.screen_hash) == ("KeePassXC", "", "")
+    screen[0] = BEFORE
+
+    async def ocr(picture=None):
+        screen[0] = VAULT
+        return "a password"
+
+    monkeypatch.setattr(vision, "screen_ocr", ocr)
+    assert await agent.read_visible_text_now() == ""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("access", MODES, ids=["except", "only"])
+@pytest.mark.parametrize(("after", "kept"), MOVES)
+async def test_a_recordings_sample_is_dropped_when_a_refused_app_came_to_the_front(
+    after, kept, access, screen, tmp_path
+):
+    from pilot.workflows.recorded_workflows import RecordedWorkflowStore
+
+    samples = []
+
+    async def feature():
+        samples.append(1)
+        screen[0] = after
+        return {"embedding": [0.5] * 256, "left": 0, "top": 0, "width": 8, "height": 6}
+
+    pace = ScreenPace(Signs(), access=lambda: access, front_window=lambda: screen[0])
+    store = RecordedWorkflowStore(tmp_path / "r.enc", capture_feature=feature, pace=pace)
+    store._active = {"id": "one"}
+    real, seen = pace.refused_now, []
+
+    async def refused_now():
+        answer = await real()
+        seen.append(answer)
+        return answer
+
+    pace.refused_now = refused_now
+    task = asyncio.ensure_future(store._sample_manual_visual("one"))
+    for _ in range(500):
+        if seen:
+            break
+        await asyncio.sleep(0.01)
+    await asyncio.sleep(0)
+    with store._session_lock:
+        found = store._manual_feature
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+    assert samples and seen[0] is not kept and (found is not None) is kept
