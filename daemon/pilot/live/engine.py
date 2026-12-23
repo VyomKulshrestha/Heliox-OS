@@ -367,8 +367,10 @@ class LiveCompanion:
         window_exists: Callable[[int], bool] = focused_text.window_exists,
         floor: Any = None,
         in_call: Callable[[], str] = lambda: "",
+        reading_note: Callable[[], str] = lambda: "",
     ) -> None:
         self._settings = settings
+        self._reading_note = reading_note  # why no app at all may be read as things are set, or ""
         self._observe = observe
         self._emit = emit
         self._speak = speak
@@ -1469,7 +1471,7 @@ class LiveCompanion:
             "answers": self.answers(),
             "answers_of_last": RECENT_LIMIT,
             "blind_spots": self.blind.notices(),
-            "blind_note": self.blind.current,
+            "blind_note": self._reading_note() or self.blind.current,
             "grounded": {"enabled": self._grounding(), **(self.grounded.stats() if self.grounded else {})},
             "timing": self.timing.snapshot(LEVELS.get(getattr(cfg, "level", ""), LEVELS[DEFAULT_LEVEL]).pause_seconds),
         }
@@ -1491,7 +1493,9 @@ class LiveCompanion:
             "watching": app_label(self._last_obs.app) if self._last_obs and getattr(cfg, "enabled", False) else "",
             "user_state": self._user_state(now) if getattr(cfg, "enabled", False) else "off",
             # The first time Live finds it cannot see into the app in front, one sentence for the pill's tooltip.
-            "blind_note": self.blind.current if getattr(cfg, "enabled", False) and not self._paused else "",
+            "blind_note": (self._reading_note() or self.blind.current)
+            if getattr(cfg, "enabled", False) and not self._paused
+            else "",
         }
         if state != self._state:
             self._state = state

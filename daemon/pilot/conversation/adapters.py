@@ -28,10 +28,13 @@ import logging
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from pilot.conversation.context import SCREEN_CHARS, ContextSources, Screen
 from pilot.conversation.planner_context import screen_text_ok_for_planner
+
+if TYPE_CHECKING:
+    from pilot.live.focused_text_policy import AppAccess
 
 logger = logging.getLogger("pilot.conversation.adapters")
 
@@ -58,21 +61,17 @@ def share_setting(value: Any) -> str:
     return text if text in SHARE_VALUES else "auto"
 
 
-def _never_read(app: str, title: str, excluded: list[str]) -> bool:
-    from pilot.live.detectors import _PASSWORD_MANAGERS
+def _never_read(app: str, title: str, excluded: list[str] | AppAccess) -> bool:
+    from pilot.live.focused_text_policy import AppAccess
 
-    where = f"{app} {title}".casefold()
+    access = excluded if isinstance(excluded, AppAccess) else AppAccess(excluded=tuple(str(n) for n in excluded))
     try:
         from pilot.workflows.manual_workflow_hook import _is_heliox_window_title
 
         heliox = _is_heliox_window_title(title)
     except Exception:
-        heliox = "heliox" in where
-    return (
-        heliox
-        or any(name in where for name in _PASSWORD_MANAGERS)
-        or any(name.casefold() in where for name in excluded if name.strip())
-    )
+        heliox = "heliox" in f"{app} {title}".casefold()
+    return access.refuses(app, title, is_heliox=heliox)
 
 
 def _holds_secret(text: str) -> bool:
@@ -86,7 +85,7 @@ def screen_for_model(
     *,
     setting: str,
     model_local: bool,
-    excluded_apps: list[str],
+    excluded_apps: list[str] | AppAccess,
     label: Callable[[str], str],
 ) -> Screen | None:
     """What may be said about the screen to this model. Pure: tested on every OS."""
@@ -521,12 +520,14 @@ def layer_for(server: Any) -> Any:
     focus = FocusSource(server)
 
     async def screen(model_local: bool) -> Screen | None:
+        from pilot.live.focused_text_policy import access_of
+
         conv = settings()
         return screen_for_model(
             await focus.focus(),
             setting=share_setting(getattr(conv, "share_screen_text", "auto")),
             model_local=model_local,
-            excluded_apps=list(getattr(getattr(server.config, "timeline", None), "excluded_apps", []) or []),
+            excluded_apps=access_of(server.config),
             label=_app_label,
         )
 

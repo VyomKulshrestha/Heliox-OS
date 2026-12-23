@@ -216,6 +216,7 @@ async def test_only_windows_past_the_never_read_rules_are_counted(monkeypatch, a
     monkeypatch.setattr(screen_vision, "_get_active_window", lambda: (app, title))
     seen = []
     config = PilotConfig()
+    config.live.app_mode = "except"
     config.timeline.excluded_apps = ["Notepad"]
 
     async def read():

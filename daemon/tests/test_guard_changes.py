@@ -204,7 +204,7 @@ async def test_turning_live_on_with_its_captures_asks_in_words_about_what_is_cap
 
     assert reply["status"] == "cancelled" and server.config.live.enabled is False
     described = [line["description"] for line in person.asked[0]["shown"]]
-    assert "Heliox will read the text in the field you are typing in." in described
+    assert any(line.startswith("Heliox will read the text in the field you are typing in.") for line in described)
 
 
 @pytest.mark.asyncio

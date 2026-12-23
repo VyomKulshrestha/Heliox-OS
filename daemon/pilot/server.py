@@ -223,6 +223,18 @@ def _resolve_dry_run(configured: bool, requested: object = False) -> bool:
     return bool(configured or requested)
 
 
+def _app_names_ok(names: Any, saved: Any) -> bool:
+    """Whether a list of app names may be saved: up to 50 names of 1 to 80 characters, or the saved list with some taken
+    off, so a list the settings file made too long (nothing is read then) can be shortened one app at a time."""
+    from pilot.live.focused_text_policy import list_problem
+
+    if not isinstance(names, list):
+        return False
+    if isinstance(saved, list) and len(names) < len(saved) and all(name in saved for name in names):
+        return True
+    return not list_problem(names) and all(name.strip() for name in names)
+
+
 def _validated_bool(params: dict[str, Any], key: str, default: bool) -> bool:
     """Return a JSON boolean without accepting truthy strings or numbers."""
     value = params.get(key, default)
@@ -377,6 +389,8 @@ RESTART_REQUIRED_SECTIONS = {"memory", "proxy", "redis"}
 # ``abort`` interrupts execution, ``interject`` revises it, and speech
 # replacement/stop must interrupt an in-flight utterance. All other RPCs
 # remain sequential per connection.
+# How the setting change now being made was asked for (pilot.live.consent_record), "" for a click in the window.
+_LIVE_CHANGE_BY: contextvars.ContextVar[str] = contextvars.ContextVar("heliox_live_change_by", default="")
 # Answered while the daemon is still starting; every other request waits for readiness (pilot.system.startup).
 # The widenings the person approved for the request being handled (set by _dispatch before it takes the config
 # lock). None: nothing was asked yet, so a handler called by the daemon itself asks on its own.
@@ -2058,7 +2072,9 @@ class PilotServer:
         from pilot.workflows.activity_timeline import ActivityTimeline
 
         self._activity_timeline = ActivityTimeline(
-            DATA_DIR / "timeline" / "timeline.db", config=lambda: self.config.timeline
+            DATA_DIR / "timeline" / "timeline.db",
+            config=lambda: self.config.timeline,
+            access=self._app_access,
         )
         try:
             await asyncio.to_thread(self._activity_timeline.prune)
@@ -2168,8 +2184,9 @@ class PilotServer:
 
         set_field_reader(self._live_reader)
         # The readers ask an app to share its page (Electron on macOS, Chromium on Linux) only where Live may read;
-        # they read the person's excluded apps from the live settings each time.
-        set_excluded_apps(lambda: self.config.timeline.excluded_apps)
+        # they read the person's choice of apps from the live settings each time.
+        set_excluded_apps(self._app_access)
+        await asyncio.to_thread(self._begin_live_record)
         from pilot.live.catches import BUILT_IN_DIR, CatchBook, install
 
         install(CatchBook([BUILT_IN_DIR, DATA_DIR / "live_catches"]))
@@ -2182,6 +2199,7 @@ class PilotServer:
             speak=self._live_speak,
             user_speaking=lambda: bool(self._voice_listener is not None and self._voice_listener.user_is_speaking),
             heliox_speaking=lambda: bool(self._speech_coordinator.status().get("active")),
+            reading_note=self._live_reading_note,
             focus_active=lambda: held_for_quiet(self),  # focus, "stay quiet unless I ask", after work
             people=lambda: self._user_profile.people_by_relation() if self._user_profile is not None else {},
             mute_kind=self._live_mute_kind,
@@ -2476,6 +2494,7 @@ class PilotServer:
                 max_consecutive_timeouts=sv_config.max_consecutive_timeouts,
                 auto_resume_after_seconds=sv_config.auto_resume_after_seconds,
             )
+            self._screen_vision.set_app_gate(lambda app, title: self._app_access().refuses(app, title))
             screen_vision = self._screen_vision
 
             async def start_screen_vision() -> None:
@@ -2663,6 +2682,7 @@ class PilotServer:
                 screen_vision=self._screen_vision,
                 hook=self._supervision_hook,
                 broadcast_fn=self._supervision_broadcast,
+                access=self._app_access,
             )
             self._background.register(
                 BackgroundTask(
@@ -2821,6 +2841,7 @@ class PilotServer:
             "live_shell": self._handle_live_shell,
             "getting_to_know": self._handle_getting_to_know,
             "live_explain": self._handle_live_explain,
+            "live_consent_record": self._handle_live_consent_record,
             "workspace_save": self._handle_workspace_save,
             "workspace_delete": self._handle_workspace_delete,
             "receipts_search": self._handle_receipts_search,
@@ -3450,8 +3471,15 @@ class PilotServer:
         the file brings its voice as one chosen in Settings does. True when something was reloaded."""
         reload_if_edited = getattr(self.config, "reload_if_edited", None)
         face_before = getattr(getattr(self.config, "face", None), "pack", None)
+        from pilot.live.consent_record import BY_FILE, Reading
+
+        read_before = Reading.of(self.config)
         if reload_if_edited is None or not reload_if_edited():
             return False
+        try:
+            self._live_record().add(read_before, Reading.of(self.config), BY_FILE)
+        except OSError as error:
+            self._live_record_failed(error)
         if getattr(getattr(self.config, "face", None), "pack", None) != face_before:
             try:
                 self._face_brings_its_voice()
@@ -8564,7 +8592,11 @@ class PilotServer:
         """Put a widening asked for by voice in the window, without waiting for the answer. With no window open,
         keep it for the next window (SPOKEN_WIDENING_KEPT_SECONDS), asked once when that window connects."""
         if not self._clients:
-            self._spoken_widening = (dict(params), time.monotonic() + SPOKEN_WIDENING_KEPT_SECONDS)
+            self._spoken_widening = (
+                dict(params),
+                time.monotonic() + SPOKEN_WIDENING_KEPT_SECONDS,
+                _LIVE_CHANGE_BY.get(),
+            )
             return spoken_table.OPEN_TO_APPROVE
         self._spoken_widening = None
         self._spawn_spoken_widening(params)
@@ -8595,7 +8627,11 @@ class PilotServer:
         kept = self.__dict__.get("_spoken_widening")
         self._spoken_widening = None
         if kept is not None and time.monotonic() < kept[1]:
-            self._spawn_spoken_widening(kept[0])
+            asked_by = _LIVE_CHANGE_BY.set(kept[2])
+            try:
+                self._spawn_spoken_widening(kept[0])
+            finally:
+                _LIVE_CHANGE_BY.reset(asked_by)
 
     async def _widening_refusal(self, method: str, params: dict[str, Any], ws: ServerConnection) -> dict | None:
         """The guard check every setting handler runs first, under the config lock. A request that came through
@@ -8636,6 +8672,7 @@ class PilotServer:
                     values,
                     destination=destination,
                     sharing=self.config.conversation,
+                    excluded_apps=self.config.timeline.excluded_apps,
                 )
         elif method == "risk_gate_config_update":
             enabled = params.get("enabled", self.config.gateway.risk_gate_enabled)
@@ -9804,7 +9841,7 @@ class PilotServer:
         """One look at what the person is typing, for the live layer. The text never leaves this process."""
         from pilot.agents.screen_vision import _get_active_window
         from pilot.live.engine import Observation
-        from pilot.live.focused_text_policy import never_read
+        from pilot.live.focused_text_policy import ONLY_THESE, access_of
         from pilot.workflows.manual_workflow_hook import _is_heliox_window_title
 
         cfg = self.config.live
@@ -9815,16 +9852,25 @@ class PilotServer:
         if app and app != "Unknown" and not is_heliox:
             # Only the name, for Settings' "Add the app in front": the last app in front before Heliox's window.
             self._live_last_app = app
-        if never_read(app, title, self.config.timeline.excluded_apps, is_heliox=is_heliox):
-            return None  # Heliox's own window, password managers, and apps the person excluded are never read
+        access = access_of(self.config)
+        if access.refuses(app, title, is_heliox=is_heliox, live=True):
+            return None  # Heliox's own window, password managers, and every app outside the person's choice
+        only_these = access.mode == ONLY_THESE
         from pilot.personal.wiring import shell_observation
 
-        shell = shell_observation(self, app, title)  # the line being typed, from the opt-in zsh integration
+        # The line being typed, from the opt-in zsh integration.
+        shell = shell_observation(self, app, title, only_these=only_these)
         if shell is not None:
             return shell
         reading = None
         if cfg.read_focused_text and self._live_reader is not None:
             focused = await self._live_reader.read()
+            if only_these:
+                # The person may have moved to another app while the field was being read: then what came back can be
+                # that app's text, and it is dropped here.
+                app_now, title_now = await asyncio.to_thread(_get_active_window)
+                if app_now != app or access_of(self.config).refuses(app_now, title_now, live=True):
+                    return None
             from pilot.personal.wiring import live_blind_note
 
             live_blind_note(self, app, focused)  # nothing at all for this window: Live may be blind in this app
@@ -9841,12 +9887,80 @@ class PilotServer:
             from pilot.system.vision import screen_ocr
 
             try:
-                text = await screen_ocr()
+                if only_these:
+                    # A picture of the screen holds every window on it: in this mode only the front window's own
+                    # picture is read, and nothing where the system cannot give one.
+                    from pilot.system.window_picture import front_window_picture
+
+                    picture = await asyncio.to_thread(
+                        front_window_picture,
+                        lambda name, its_title: access_of(self.config).refuses(name, its_title, live=True),
+                    )
+                    text = await screen_ocr(picture=picture) if picture else ""
+                else:
+                    text = await screen_ocr()
             except Exception:
                 text = ""
             if text.strip():
                 return Observation(text=text[-6000:], app=app, title=title, source="screen_ocr")
         return reading
+
+    def _app_access(self) -> Any:
+        """Which apps Heliox may read by itself, from the settings as they are now (focused_text_policy.AppAccess)."""
+        from pilot.live.focused_text_policy import access_of
+
+        return access_of(self.config)
+
+    def _live_reading_note(self) -> str:
+        """Why Live reads no app at all as things are set, in one sentence for its pill; "" when it may read some."""
+        return spoken_table.reads_nothing_because(self.config)
+
+    def _live_record(self) -> Any:
+        from pilot.live.consent_record import FILE_NAME, ConsentRecord
+
+        return ConsentRecord(DATA_DIR / FILE_NAME)
+
+    def _begin_live_record(self) -> None:
+        """At start: Live already on is written down the first time; an edit made while Heliox was off, after that."""
+        from pilot.live.consent_record import Reading
+
+        if self._app_access().problem == "settings_unreadable":
+            return  # Heliox runs on defaults the person did not set: there is nothing of theirs to write down
+        try:
+            carried = bool(getattr(self.config, "_live_carried_over", False))
+            self._live_record().start(Reading.of(self.config), carried_over=carried)
+        except OSError as error:
+            self._live_record_failed(error)
+
+    @staticmethod
+    def _live_record_failed(error: OSError) -> None:
+        from pilot.system.storage_health import storage
+
+        logger.warning("The record of what Live may read could not be written", exc_info=True)
+        storage().report("live_consent", error, "the record of what Live may read")
+
+    async def _note_live_reading(self, before: Any, how: str = "") -> str:
+        """Write down what changed in what Live may read since ``before``. Returns "" when it is written, when nothing
+        changed, or when the change only narrows; otherwise why it could not be written, and the caller undoes it."""
+        from pilot.live.consent_record import BY_CLICK, Reading, only_narrows
+
+        after = Reading.of(self.config)
+        try:
+            await asyncio.to_thread(self._live_record().add, before, after, how or _LIVE_CHANGE_BY.get() or BY_CLICK)
+        except OSError as error:
+            self._live_record_failed(error)
+            if not only_narrows(before, after):
+                return (
+                    f"Heliox could not write down what you agreed to ({error.strerror or 'the file cannot be saved'}), "
+                    "so nothing was changed."
+                )
+        return ""
+
+    async def _handle_live_consent_record(self, params: dict[str, Any], ws: ServerConnection) -> dict:
+        """What the person agreed Live may read, newest first (pilot.live.consent_record)."""
+        record = self._live_record()
+        entries = await asyncio.to_thread(record.list)
+        return {"status": "ok", "entries": entries, "total": await asyncio.to_thread(record.count)}
 
     async def _live_speak(self, text: str, urgent: bool) -> str:
         from pilot.personal.wiring import live_speak
@@ -9950,6 +10064,24 @@ class PilotServer:
         status["catches"] = await asyncio.to_thread(book().summary)
         # The app in front just before Heliox's window, for "Add the app in front" (only while Live is on).
         status["last_app"] = getattr(self, "_live_last_app", "") if self.config.live.enabled else ""
+        access = self._app_access()
+        status["app_access"] = {"mode": access.mode, "problem": access.problem, "reads_nothing": access.reads_nothing}
+        from pilot.system import window_picture
+
+        status["app_access"]["reads_front_window_picture"] = window_picture.available()
+        if params.get("check_names") is True:
+            # Whether this system can say which app is in front: "only these apps" depends on it.
+            from pilot.agents.screen_vision import _get_active_window
+            from pilot.live.focused_text_policy import identified
+
+            try:
+                app, _title = await bounded(asyncio.to_thread(_get_active_window), timeout=3.0)
+                status["app_access"]["names_front_app"] = bool(status["last_app"]) or identified(app)
+            except TimeoutError:
+                status["app_access"]["names_front_app"] = bool(status["last_app"])
+        if params.get("front") is True and not status["last_app"]:
+            # "Add the app in front" before Live is on: the app behind Heliox's window, by name, looked up now.
+            status["last_app"] = await asyncio.to_thread(window_picture.app_behind_heliox)
         return status
 
     async def _handle_live_set(self, params: dict[str, Any], ws: ServerConnection) -> dict:
@@ -9970,6 +10102,8 @@ class PilotServer:
             "personal_timing",
             "grounded_checks",
             "grounded_model",
+            "app_mode",
+            "only_apps",
         )
         values = {key: params[key] for key in (*keys, "muted_kinds") if key in params}
         request = getattr(self._live_reader, "request_permission", None)
@@ -10477,13 +10611,25 @@ class PilotServer:
             return reply  # already so: the person's file is not written again
         params = {"section": section, "values": values}
         found = self._widenings_for("update_config", params)
+        from pilot.live import consent_record
+        from pilot.turn_changes import turn_changes
+
+        spoken_turn = turn_changes.get() is not None  # a voice turn keeps a list of its changes; a typed one has none
         if found and not await self._approved_before(found):
             # Voice cannot widen a guard (someone else's voice, or a video, could say it): the window asks.
-            return self._ask_for_spoken_widening(params)
+            asked_by = _LIVE_CHANGE_BY.set(
+                consent_record.BY_VOICE_APPROVED if spoken_turn else consent_record.BY_TYPING_APPROVED
+            )
+            try:
+                return self._ask_for_spoken_widening(params)
+            finally:
+                _LIVE_CHANGE_BY.reset(asked_by)
         token = _APPROVED_WIDENINGS.set(frozenset(found)) if found else None
+        asked_by = _LIVE_CHANGE_BY.set(consent_record.BY_VOICE if spoken_turn else consent_record.BY_TYPING)
         try:
             result = await self._handle_update_config(params, None)
         finally:
+            _LIVE_CHANGE_BY.reset(asked_by)
             if token is not None:
                 _APPROVED_WIDENINGS.reset(token)
         if result.get("status") != "ok":
@@ -10610,6 +10756,7 @@ class PilotServer:
             counts["undo"] = len(await self._undo_journal.list_tasks(200))
         if self._clipboard_history is not None:
             counts["clipboard"] = len(self._clipboard_history.list())
+        counts["live_consent"] = await asyncio.to_thread(self._live_record().count)
         if self._memory is not None:
             try:
                 kept = await self._memory.counts()
@@ -12247,6 +12394,14 @@ class PilotServer:
                         return {"status": "error", "message": "live.grounded_model must be an Ollama model name"}
                 if section == "live" and k == "level" and v not in ("quiet", "balanced", "proactive"):
                     return {"status": "error", "message": "live.level must be quiet, balanced or proactive"}
+                if section == "live" and k == "app_mode" and v not in ("except", "only"):
+                    return {"status": "error", "message": "live.app_mode must be except or only"}
+                if section == "live" and k == "only_apps":
+                    if not _app_names_ok(v, target.only_apps):
+                        return {
+                            "status": "error",
+                            "message": "live.only_apps must be up to 50 names of 1 to 80 characters",
+                        }
                 if section == "live" and k == "muted_kinds":
                     from pilot.live.detectors import KINDS
 
@@ -12263,11 +12418,7 @@ class PilotServer:
                     if not isinstance(v, int) or isinstance(v, bool) or not 1 <= v <= 90:
                         return {"status": "error", "message": "timeline.retention_days must be from 1 to 90"}
                 if section == "timeline" and k == "excluded_apps":
-                    if (
-                        not isinstance(v, list)
-                        or len(v) > 50
-                        or not all(isinstance(item, str) and 0 < len(item.strip()) <= 80 for item in v)
-                    ):
+                    if not _app_names_ok(v, target.excluded_apps):
                         return {
                             "status": "error",
                             "message": "timeline.excluded_apps must be up to 50 names of 1 to 80 characters",
@@ -12489,6 +12640,11 @@ class PilotServer:
             # The person picked a voice: from now on a face offers its voice instead of switching to it.
             previous_values["tts_voice_chosen"] = target.tts_voice_chosen
             normalized_values["tts_voice_chosen"] = True
+        read_before = None
+        if section in ("live", "timeline"):
+            from pilot.live.consent_record import Reading
+
+            read_before = Reading.of(self.config)
         for key, value in normalized_values.items():
             setattr(target, key, value)
         try:
@@ -12498,6 +12654,14 @@ class PilotServer:
                 setattr(target, key, value)
             logger.warning("Config update was not persisted; restored live values", exc_info=True)
             return {"status": "error", "message": f"Config update was not saved: {exc}"}
+        if read_before is not None and (problem := await self._note_live_reading(read_before)):
+            for key, value in previous_values.items():
+                setattr(target, key, value)
+            try:
+                self.config.save()
+            except Exception:
+                logger.exception("Could not persist the previous settings after the Live record failed")
+            return {"status": "error", "message": problem}
 
         if section == "typed_decision" and self._typed_decision_engine is not None:
             current_key = (
@@ -12809,6 +12973,9 @@ class PilotServer:
             return {"status": "error", "message": "Stop the running tasks before resetting settings."}
         previous = copy.deepcopy({name: getattr(self.config, name) for name in self.config.__dataclass_fields__})
         previous_first_run = self.config.first_run_complete
+        from pilot.live.consent_record import BY_RESET, Reading
+
+        read_before = Reading.of(self.config)
 
         if self._air_handoff_server and self._air_handoff_server.running:
             await self._air_handoff_server.stop()
@@ -12865,6 +13032,7 @@ class PilotServer:
                 setattr(self.config, name, value)
             logger.warning("Settings reset was not saved; the previous settings are back", exc_info=True)
             return {"status": "error", "message": f"Settings were not reset: {exc}"}
+        await self._note_live_reading(read_before, BY_RESET)  # the defaults have Live off, so this only narrows
 
         # Bring the running subsystems in line with the defaults, as update_config does per section.
         model_router = self._model_router or (self._planner._model if self._planner is not None else None)

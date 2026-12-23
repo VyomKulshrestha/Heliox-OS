@@ -755,14 +755,27 @@ def terminal_text_for(server: Any) -> Any:
     return found
 
 
-def shell_observation(server: Any, app: str, title: str) -> Any:
+def _bare_terminal(name: str) -> str:
+    return "".join(ch for ch in name.casefold().removesuffix(".app") if ch.isalnum())
+
+
+def same_terminal(term: str, app: str) -> bool:
+    """Whether the terminal a shell line came from (its TERM_PROGRAM: "iTerm.app", "Apple_Terminal", "vscode") is the
+    app in front ("iTerm2", "Terminal", "Code"). A terminal that does not name itself is not."""
+    one, other = _bare_terminal(term), _bare_terminal(app)
+    return bool(one and other) and (one in other or other in one)
+
+
+def shell_observation(server: Any, app: str, title: str, *, only_these: bool = False) -> Any:
     """Live's look at a terminal that shows accessibility nothing: the line being typed, while it is fresh, from
-    the zsh or fish integration, or else from kitty or WezTerm themselves (pilot.live.terminal_text)."""
+    the zsh or fish integration, or else from kitty or WezTerm themselves (pilot.live.terminal_text). With
+    ``only_these`` (the "only these apps" mode) a line counts only when its terminal is the app in front, which is the
+    one that was checked: a line typed a moment ago in another terminal is not read."""
     from pilot.live.engine import Observation
 
     found = getattr(server, "_shell_lines_server", None)
     latest = found.lines.latest() if found is not None and found.listening else None
-    if latest is not None:
+    if latest is not None and (not only_these or same_terminal(latest[1].term, app)):
         key, seen = latest
         # The shell's name in the title makes the detectors read it as a terminal line, which it is.
         return Observation(

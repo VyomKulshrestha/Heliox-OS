@@ -42,6 +42,7 @@ def server(monkeypatch):
     server = PilotServer(PilotConfig())
     server.config.timeline.excluded_apps = []
     server.config.live.enabled = True
+    server.config.live.app_mode = "except"
     server.config.live.read_focused_text = True
     server.config.live.ocr_fallback = False
     monkeypatch.setattr(server.config, "save", lambda *args, **kwargs: None)  # nothing reaches a real file

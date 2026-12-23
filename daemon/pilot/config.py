@@ -597,7 +597,8 @@ class TimelineConfig:
     Heliox records which app and window title were in front, and when, so you can ask
     "what was I working on yesterday afternoon?". Never pixels or screen text. Windows
     whose app or title contains an ``excluded_apps`` entry, and private browsing
-    windows, are never recorded."""
+    windows, are never recorded. With ``live.app_mode`` "only", only the apps in
+    ``live.only_apps`` are."""
 
     enabled: bool = False
     retention_days: int = 7
@@ -629,6 +630,11 @@ class LiveConfig:
     grounded_checks: bool = False
     grounded_model: str = "qwen3.5:4b"
     muted_kinds: list[str] = field(default_factory=list)
+    # Which apps Heliox may read by itself (pilot.live.focused_text_policy.AppAccess): "except" is every app except
+    # ``timeline.excluded_apps``, "only" is only ``only_apps``, and "" is not chosen yet, when Live reads nothing.
+    # Any other value reads nothing. Each mode keeps its own list.
+    app_mode: str = ""
+    only_apps: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -1505,6 +1511,8 @@ def _validate_config_types(raw: dict) -> None:
             "grounded_checks": bool,
             "grounded_model": str,
             "muted_kinds": list,
+            "app_mode": str,
+            "only_apps": list,
         },
         "conversation": {
             "enabled": bool,
@@ -1889,7 +1897,9 @@ def _merge_config(config: PilotConfig, raw: dict[str, Any]) -> PilotConfig:
         if "retention_days" in t_raw:
             config.timeline.retention_days = min(max(int(t_raw["retention_days"]), 1), 90)
         if isinstance(t_raw.get("excluded_apps"), list):
-            config.timeline.excluded_apps = [str(name)[:80] for name in t_raw["excluded_apps"][:50]]
+            # Kept as written: a list past the limits is refused where it is used (access_of), never cut short, since a
+            # cut list would let Heliox read the apps that fell off its end.
+            config.timeline.excluded_apps = list(t_raw["excluded_apps"])
 
     if "brief" in raw and isinstance(raw["brief"], dict):
         b_raw = raw["brief"]
@@ -1927,6 +1937,14 @@ def _merge_config(config: PilotConfig, raw: dict[str, Any]) -> PilotConfig:
             from pilot.live.detectors import KINDS
 
             config.live.muted_kinds = [str(k) for k in l_raw["muted_kinds"] if str(k) in KINDS]
+        if isinstance(l_raw.get("only_apps"), list):
+            config.live.only_apps = list(l_raw["only_apps"])
+        if "app_mode" in l_raw:
+            config.live.app_mode = str(l_raw["app_mode"])  # an unknown value is kept and reads nothing (access_of)
+        elif config.live.enabled:
+            # Live was on in a file from before this setting existed: it goes on reading as it did.
+            config.live.app_mode = "except"
+            config._live_carried_over = True  # type: ignore[attr-defined]
 
     if "conversation" in raw and isinstance(raw["conversation"], dict):
         c_raw = raw["conversation"]

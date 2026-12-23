@@ -693,7 +693,7 @@ released, before there is anything to say; the daemon reads nothing about other 
 are ignored, and a load is refused when memory is short, so a second or stale window can do no harm. An unknown
 reason returns `{"status": "error"}`.
 
-#### `live_status` / `live_set` / `live_feedback` / `live_explain` (Heliox Live, `[live]`)
+#### `live_status` / `live_set` / `live_feedback` / `live_explain` / `live_consent_record` (Heliox Live, `[live]`)
 The always-on companion (`pilot.live`). Off by default; `[live] enabled` or "be my live companion" turns it on.
 Every 200 ms it decides, per correction it has noticed, whether to wait, show a card, speak, or let it go.
 
@@ -715,10 +715,19 @@ Every 200 ms it decides, per correction it has noticed, whether to wait, show a 
   Heliox's own window, as the platform reports it (`""` while Live is off or before it has looked); Settings uses it
   for "Add the app in front" to `[timeline] excluded_apps`, the apps Heliox never reads. Taking an app off that list,
   or emptying it, waits for the person's approval in the daemon's setting dialog, from any caller (`update_config`
-  returns `cancelled` when it is not approved); adding an app applies at once.
+  returns `cancelled` when it is not approved); adding an app applies at once. `app_access` is
+  `{mode, problem, reads_nothing, reads_front_window_picture}`: `mode` is `[live] app_mode`, `except` (every app
+  except `excluded_apps`), `only` (only `[live] only_apps`) or `""` (not chosen yet, when Live reads nothing);
+  `problem` is why the choice cannot be used (`settings_unreadable`, `unknown_mode`, `list_unreadable`,
+  `list_too_long`, and then nothing is read) or `""`; `reads_front_window_picture` says whether this system can
+  picture one window, which the OCR reader needs in `only`. `live_status {check_names: true}` adds
+  `app_access.names_front_app`, whether the system can say which app is in front. `live_status {front: true}` fills
+  `last_app` also while Live is off, with the app behind Heliox's window (`""` on Linux).
 - `live_set` takes any of `enabled`, `paused` (this session only), `level` (`quiet`, `balanced`, `proactive`),
   `read_focused_text`, `ocr_fallback`, `listen_to_speech`, `personal_timing`, `grounded_checks`, `grounded_model`
-  (an Ollama model name), `muted_kinds`, `reset_timing: true` (forget the learned pauses) and `unsnooze: <kind>`
+  (an Ollama model name), `muted_kinds`, `app_mode` (`except`, `only`), `only_apps` (up to 50 names of 1 to 80
+  characters; a change that lets Heliox read an app it could not read before waits for the person's approval, as
+  taking an app off `excluded_apps` does), `reset_timing: true` (forget the learned pauses) and `unsnooze: <kind>`
   (lift a "not now"), and returns `live_status`, whose `held_back` lists `[{kind, label, sentence, seconds_left}]`
   for the kinds "not now" holds back. Corrections from grounded checks arrive as ordinary `live_interjection` cards with kind
   `personal_fact`.
@@ -727,6 +736,10 @@ Every 200 ms it decides, per correction it has noticed, whether to wait, show a 
   shown or held back. `dismissed` on a card that is not urgent ("Not now") also holds that kind back for half an
   hour and returns `held: {kind, sentence, seconds}`, shown in the card's place with an Undo.
 - `live_explain {id?}` -> `{status, text}`: the correction, its detail and its fix, for "why?".
+- `live_consent_record` -> `{status, entries, total}`: what the person agreed Live may read, and when, newest first
+  (at most 200 of `total`). An entry is a line of `live_consent.jsonl` in the data folder: `{at, changed: [{what,
+  to?, list?, app?}], live, "screen reading", "may read", "only these apps": [...], "every app except these": [...],
+  how}`. It never holds text read from an app.
 
 Notifications: `live_interjection {id, kind, title, message, detail, evidence, fix, fix_kind, urgency, spoken,
 source, app}`, where `fix_kind` is `replace` (corrected text), `command` (a safer command) or `ask` (a request to

@@ -109,9 +109,8 @@ class ScreenContext:
             return "No screen context available."
 
         current = self.states[-1]
-        lines = [
-            f'Currently viewing: {current.active_app} — "{current.active_window_title}"',
-        ]
+        viewing = f'{current.active_app} — "{current.active_window_title}"' if current.active_app else "not known"
+        lines = [f"Currently viewing: {viewing}"]
         if current.description:
             lines.append(f"Content: {current.description}")
 
@@ -169,6 +168,7 @@ class ScreenVisionAgent:
         self._running = False
         self._interval_seconds: float = 3.0
         self._state_observer: Any = None
+        self._app_gate: Any = None
         self._last_hash: str = ""
         self._screenshot_dir = SCREENSHOTS_DIR
         self._enable_llm_describe = False
@@ -188,6 +188,11 @@ class ScreenVisionAgent:
     def set_state_observer(self, observer: Any) -> None:
         """Hand each observed (app, window title) to ``observer``, e.g. the activity timeline."""
         self._state_observer = observer
+
+    def set_app_gate(self, refuses: Any) -> None:
+        """``refuses(app, title)`` says which windows the periodic loop must not look at (the person's choice of apps).
+        A look an active task asks for (``observe_now``) is not the loop's and is not asked."""
+        self._app_gate = refuses
 
     def set_interval(self, interval_seconds: float) -> None:
         """Update the capture cadence while keeping it inside safe bounds."""
@@ -249,7 +254,7 @@ class ScreenVisionAgent:
         while self._running:
             try:
                 state = await bounded(
-                    self._capture_state(),
+                    self._capture_state() if self._app_gate is None else self._capture_state(self._app_gate),
                     timeout=self._capture_timeout,
                 )
                 self._context.add(state)
@@ -288,10 +293,12 @@ class ScreenVisionAgent:
                 cap_sleep = self._interval_seconds
             await asyncio.sleep(cap_sleep)
 
-    async def _capture_state(self) -> ScreenState:
-        """Capture current screen state."""
+    async def _capture_state(self, gate: Any = None) -> ScreenState:
+        """Capture current screen state. For a window ``gate`` refuses, an empty state: no name, title or picture."""
         # Run blocking OS calls in a thread to avoid starving the event loop
         app, title = await asyncio.to_thread(_get_active_window)
+        if gate is not None and gate(app, title):
+            return ScreenState(timestamp=datetime.now(UTC).isoformat())
         async with self._capture_lock:
             previous_hash = self._last_hash
             self._current_world_embedding = []
@@ -683,16 +690,22 @@ def _get_active_window_windows() -> tuple[str, str]:
         app_name = process.name().replace(".exe", "")
         return (app_name, title)
     except ImportError:
-        # Fallback using ctypes
+        # Fallback using ctypes. The app is named by its process, never from the title, which a page or a document sets.
+        from ctypes import wintypes
+
+        from pilot.system.desktop_observe import process_name
+
         user32 = ctypes.windll.user32  # type: ignore[attr-defined]
+        user32.GetForegroundWindow.restype = wintypes.HWND
         hwnd = user32.GetForegroundWindow()
         length = user32.GetWindowTextLengthW(hwnd) + 1
         buf = ctypes.create_unicode_buffer(length)
         user32.GetWindowTextW(hwnd, buf, length)
         title = buf.value
-        # Extract app name from title heuristic
-        app = title.rsplit(" - ", 1)[-1] if " - " in title else title
-        return (app, title)
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        app = process_name(int(pid.value))
+        return (app[:-4] if app.lower().endswith(".exe") else app or "Unknown", title)
 
 
 def _get_active_window_macos() -> tuple[str, str]:
