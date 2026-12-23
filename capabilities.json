@@ -92,7 +92,7 @@
       },
       {
         "path": "daemon/pilot/agents/postconditions/triggers_schedules.py",
-        "sha256": "d4dd2ef5836e9d36bb0b4fd6c59c9074df629bd4bf7d27abf3ffd8550ae8815a"
+        "sha256": "0b04af9d3655b7e4bab9efdbc61e65e504fff09e9f8622c3ffe36a2ee1a17b6d"
       }
     ],
     "plugin_manifests": [
