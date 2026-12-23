@@ -5,10 +5,35 @@ build-backend = "hatchling.build"
 [project]
 name = "pilot-daemon"
 version = "0.17.0"
-description = "AI-powered autonomous computer agent — full system control"
+description = "Tell Heliox what you want done on your computer. It shows the plan, has it checked before it acts, and can put things back afterwards."
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
+keywords = [
+    "ai-agent",
+    "ai-assistant",
+    "computer-use",
+    "computer-use-agent",
+    "desktop-agent",
+    "desktop-automation",
+    "local-first",
+    "mcp-server",
+    "undo",
+    "voice-control",
+]
+classifiers = [
+    "Intended Audience :: Developers",
+    "Intended Audience :: End Users/Desktop",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Desktop Environment",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
 
 dependencies = [
     "websockets>=13.0",
@@ -189,6 +214,13 @@ dev = [
     "pytest-asyncio>=0.24",
     "ruff>=0.5",
 ]
+
+[project.urls]
+Homepage = "https://www.helioxos.dev/"
+Documentation = "https://www.helioxos.dev/developers"
+Source = "https://github.com/VyomKulshrestha/Heliox-OS"
+Changelog = "https://github.com/VyomKulshrestha/Heliox-OS/blob/main/changelog.md"
+Issues = "https://github.com/VyomKulshrestha/Heliox-OS/issues"
 
 [project.scripts]
 pilot-daemon = "pilot.server:main"

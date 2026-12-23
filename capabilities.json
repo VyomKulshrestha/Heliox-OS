@@ -3,7 +3,7 @@
   "product": {
     "name": "Heliox OS",
     "version": "0.17.0",
-    "kind": "desktop AI system-control agent",
+    "kind": "open-source desktop agent",
     "license": "MIT",
     "declared_platforms": [
       "windows",

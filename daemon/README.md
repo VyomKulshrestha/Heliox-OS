@@ -1,6 +1,6 @@
 # Heliox OS Daemon
 
-Python backend for the Heliox OS AI System Control Agent. It provides the
+Python backend for Heliox OS, an open-source desktop agent. It provides the
 append-only experience ledger, durable task loop, temporal context, companion
 coordination, hybrid world model, verified online learning, strategy/evolution
 harnesses, 21-specialist mesh, Planner/Executor/Verifier, security layers, and

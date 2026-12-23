@@ -1,4 +1,4 @@
-// Heliox OS — AI System Control Agent
+// Heliox OS: an open-source desktop agent
 // Tauri v2 application entry point
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod commands;

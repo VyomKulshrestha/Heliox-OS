@@ -293,7 +293,7 @@ async def build_catalog() -> dict[str, Any]:
         "product": {
             "name": "Heliox OS",
             "version": version_config["version"],
-            "kind": "desktop AI system-control agent",
+            "kind": "open-source desktop agent",
             "license": "MIT",
             "declared_platforms": list(ALL_PLATFORMS),
         },

@@ -199,8 +199,8 @@
         <div class="wizard-step">
           <h2>Welcome to Heliox OS</h2>
           <p>
-            Heliox OS is your AI system control agent. It lets you control your computer using natural language, voice,
-            or gestures while keeping you in full control.
+            Tell Heliox what you want done on your computer, by typing, by voice or with gestures. It shows the plan,
+            has it checked before it acts, and can put things back afterwards.
           </p>
           <p>This setup will configure a few essentials:</p>
           <ul>
