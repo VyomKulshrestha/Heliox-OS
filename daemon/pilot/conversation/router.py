@@ -459,6 +459,11 @@ def _strip_prefix(normalized: str) -> str:
     return normalized[match.end() :] if match else normalized
 
 
+def strip_request_prefix(normalized: str) -> str:
+    """Normalized words without "can you", "please" and the like in front."""
+    return _strip_prefix(normalized)
+
+
 def _looks_garbled(normalized: str) -> bool:
     words = normalized.split()
     if not words:

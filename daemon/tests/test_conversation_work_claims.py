@@ -299,3 +299,49 @@ async def test_a_disk_question_still_takes_the_quick_road():
     layer, _said, _model = _layer("")
     result = await layer.take("How much free disk space is there?", source="typed")
     assert not result.done and result.quick is not None
+
+
+# ── a denial of work that was done ──
+
+DONE = {"known": True, "queued": [], "last_result": "success: Pushed main of repo to origin."}
+
+
+@pytest.mark.parametrize(
+    ("sentence", "state", "caught"),
+    [
+        ("I haven't run any of them yet.", DONE, True),
+        ("Heliox hasn't started those.", DONE, True),
+        ("None of those have been done yet.", DONE, True),
+        ("I haven't pushed main yet.", DONE, True),
+        ("I haven't run any of them yet.", NOTHING, False),
+        ("I haven't run any of them yet.", {**NOTHING, "last_result": "error: I couldn't push main."}, False),
+        ("I haven't run any of them yet.", {**NOTHING, "last_result": "answered: Which file do you mean?"}, False),
+        ("I haven't sent the email to Bob yet.", DONE, False),
+        ("I haven't done that yet.", DONE, False),  # about the words being answered, not about an earlier task
+        ("I haven't seen that film.", DONE, False),
+        ("You haven't run any of them yet.", DONE, False),
+    ],
+)
+def test_a_denial_is_held_against_what_was_done(sentence, state, caught):
+    assert (work_claims.unbacked(sentence, state) == "not_done") is caught
+
+
+async def test_a_denial_of_finished_work_is_not_said_and_starts_nothing():
+    layer, said, _ = _layer("There were several requests. I haven't run any of them yet. Which one first?", DONE)
+    result = await layer.take("What about the other things?", source="typed")
+    assert result.done and result.intent is None
+    assert " ".join("".join(said).split()) == "There were several requests. Which one first?"
+
+    alone, said, _ = _layer("I haven't run any of them yet.", DONE)
+    result = await alone.take("What about the other things?", source="typed")
+    assert result.done and said == ["The last thing I did: Pushed main of repo to origin."]
+
+
+async def test_a_finished_typed_task_is_known_to_the_conversation():
+    """The recorded run: every typed request was a turn with no outcome, so the talk model took them all for open."""
+    layer, _said, _ = _layer("Okay.")
+    turn = await layer.take("Delete C:\\work\\a.txt", source="typed")
+    assert not turn.done
+    turn.finish("success", "Deleted a.txt in work.", "Deleted a.txt in work.")
+    assert layer.last_result == "success: Deleted a.txt in work."
+    assert [(t.role, t.text) for t in layer.memory.recent()][-1] == ("assistant", "Deleted a.txt in work.")

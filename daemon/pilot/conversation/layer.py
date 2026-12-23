@@ -91,7 +91,7 @@ from pilot.conversation.style import (
     without_hedge_tail,
 )
 from pilot.conversation.withheld import SECRET_NOT_USED as SECRET_NOT_USED
-from pilot.conversation.withheld import secret_not_used
+from pilot.conversation.withheld import asks_to_use, secret_not_used
 from pilot.timeouts import bounded
 
 logger = logging.getLogger("pilot.conversation")
@@ -158,6 +158,8 @@ _SOUNDS_KEPT = re.compile(r"\b(?:noted|saved|stored|kept|remembered|got it|i'?ll
 # request: the truth instead, in a few words.
 NOTHING_RUNNING_SAID = "Nothing is running for that right now."
 NOTHING_RUNNING_ASK = "Nothing is running for that yet. What would you like me to do?"
+# Said when the whole reply was that nothing had been done, and the last task was (its own sentence).
+LAST_DONE = "The last thing I did: {done}"
 # Asked after Heliox pushed back on a costly step the person asked for and the reply asked nothing (debate).
 STILL_GO_AHEAD = "Do you still want me to go ahead?"
 # Said on a turn that gives way when every sentence the model wrote still pushed back (debate.pushes_back).
@@ -1069,6 +1071,12 @@ class ConversationLayer:
             result.done = True
             return result
 
+        if withheld and asks_to_use(text):
+            # "Use my API key ... to send a request" reads as talk, and a model would answer it in words of its own.
+            # It is a request that needs the secret: not done, and said by ``take`` like any other.
+            self.memory.add_user(text)
+            return result
+
         # The person's own plan ("I'm going to delete my only copy"): Heliox offers nothing for it, on this turn
         # and on the short replies that follow. A plain "yes" after Heliox questioned it holds their course.
         if dbt.own_plan(words):
@@ -1196,6 +1204,7 @@ class ConversationLayer:
         written: list[str] = []  # every sentence the reply wrote, said or not: the second signal reads them
         stance_topics: list[str] = []  # the same line written in another case, as a sentence of its own
         false_claims: list[str] = []  # sentences claiming work that does not exist: never said (work_claims)
+        denied_work = False  # a sentence said that finished work was not done: never said either
         truth = _safe_call(self.sources.task_state, {})  # what Heliox is really doing, as the model was told
 
         async def put(sentence: str) -> None:
@@ -1443,7 +1452,9 @@ class ConversationLayer:
                 clean, gone = work_claims.without_unbacked(clean, truth)
                 if gone:
                     logger.info("Dropped a sentence claiming work that does not exist: %r", gone)
-                    false_claims.extend(gone)
+                    denials = [part for part in gone if work_claims.claim(part) == "not_done"]
+                    denied_work = denied_work or bool(denials)
+                    false_claims.extend(part for part in gone if part not in denials)
                 if not clean.strip():
                     continue
                 if ((self.debate.giving or fact) and dbt.pushes_back(clean)) or (
@@ -1671,6 +1682,10 @@ class ConversationLayer:
             if not said:
                 line = NOTHING_RUNNING_ASK if decided.kind is TurnKind.UNCLEAR else NOTHING_RUNNING_SAID
                 await self._say_one(result, line, started)
+            result.done = True
+            return result
+        if denied_work and not (failure or said or act_text or promised or held_back):
+            await self._say_one(result, LAST_DONE.format(done=work_claims.last_done(truth)), started)
             result.done = True
             return result
         if not (failure or said or dropped or act_text or promised or held_back):

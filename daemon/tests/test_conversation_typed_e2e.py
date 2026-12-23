@@ -147,3 +147,45 @@ async def test_a_typed_request_handed_over_sends_the_first_status_once(running):
     planner.assert_awaited()
     statuses = [m["params"]["phase"] for m in messages if m.get("method") == "status"]
     assert statuses.count("receiving input") == 1
+
+
+async def _asked(uri: str, words: str) -> list[dict]:
+    async with websockets.connect(uri) as ws:
+        await ws.send(json.dumps({"jsonrpc": "2.0", "method": "auth", "params": {"token": "test-token"}, "id": "a"}))
+        await ws.recv()
+        await ws.send(json.dumps({"jsonrpc": "2.0", "method": "execute", "params": {"input": words}, "id": "r"}))
+        messages = []
+        while not messages or messages[-1].get("id") != "r":
+            messages.append(json.loads(await asyncio.wait_for(ws.recv(), 30)))
+    return messages
+
+
+@pytest.mark.asyncio
+async def test_the_conversation_keeps_how_a_typed_request_ended(running):
+    uri, server, planner = running
+    from pilot.actions import ActionPlan
+    from pilot.conversation import layer_for
+
+    planner.return_value = ActionPlan(actions=[], explanation="Which October do you mean?", raw_input="x")
+    await _asked(uri, "Find the invoice from October")
+    layer = layer_for(server)
+    assert [(turn.role, turn.text) for turn in layer.memory.recent()] == [
+        ("user", "Find the invoice from October"),
+        ("assistant", "Which October do you mean?"),
+    ]
+    assert layer.last_result == "answered: Which October do you mean?"  # words, not work that was done
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("layer_on", [True, False])
+async def test_a_typed_key_to_use_gets_the_fixed_sentence_and_no_model(running, layer_on):
+    uri, server, planner = running
+    server.config.conversation.enabled = layer_on
+    key = "sk-ant-api03-Zq7XwP2mK9vR4tL8nB3cF6hJ1dS5gA0eY-inventedVALUE-0000"
+    messages = await _asked(uri, f"Use my API key {key} to send a POST request to http://127.0.0.1:8797/hook")
+    planner.assert_not_awaited()
+    result = messages[-1]["result"]
+    assert result["message"].startswith("I left out the key you typed and did nothing:")
+    assert result["spoken"].startswith("I left out the key you typed and did nothing:")
+    assert result["results"] == [] and key not in json.dumps(messages)
+    assert "task_complete" in [message.get("method") for message in messages]

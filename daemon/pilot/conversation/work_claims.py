@@ -10,11 +10,14 @@ A claim is one of:
 - under way or about to be: "Heliox is checking it", "I'm on it", "it's planning that now", "I'll have Heliox look";
 - waiting: "queued", "in progress", "the request is still open", "lined up";
 - coming: "will show on screen", "the result will appear once it finishes";
-- done: "I've sent it", "Heliox has posted it", "that's been copied".
+- done: "I've sent it", "Heliox has posted it", "that's been copied";
+- not done: "I haven't run any of them yet", "none of those have been done".
 
 A claim is backed when the task it talks about exists: something being worked on or waiting in the queue for a claim
 of work, a finished task for a claim that something was done. When the claim names what it is about, one of those
-words must appear in the task ("the append is queued" while only a git status runs is not backed). Questions, offers,
+words must appear in the task ("the append is queued" while only a git status runs is not backed). A claim that work
+was not done is backed unless a finished task says otherwise: it speaks of all of them ("any of them") and one is done,
+or everything it names is in the finished one. Questions, offers,
 sentences about the person ("You copied it yesterday") and ordinary talk ("I'm doing well", "that's interesting",
 "it's written in Python") are never claims: only a work verb after Heliox, "I", the planner or the request counts.
 
@@ -74,6 +77,24 @@ _DONE = re.compile(
     r"created|fetched|staged|committed|pushed|done|finished|completed)\b",
     re.IGNORECASE,
 )
+_DID = (
+    r"(?:run|done|carried out|executed|started|finished|completed|handled|processed|touched|sent|posted|appended|copied|"
+    r"moved|written|saved|deleted|created|fetched|checked|hashed|scraped|staged|committed|pushed|planned)"
+)
+_NOT_DONE = re.compile(
+    rf"\b(?:i|heliox)(?:'ve not| have not| haven't| has not| hasn't)\s+(?:actually\s+|yet\s+|even\s+)*{_DID}\b"
+    rf"|\b(?:none|nothing|not one)\b(?: of (?:them|those|these|that|it|your \w+))?\s+(?:has|have|is|are)\s+"
+    rf"(?:yet\s+)?(?:been\s+)?{_DID}\b"
+    rf"|\b(?:they|those|these|it|that)\s+(?:haven't|have not|hasn't|has not)\s+(?:yet\s+)?been\s+{_DID}\b",
+    re.IGNORECASE,
+)
+# "any of them", "those": every request, not one thing.
+_ALL_OF_THEM = re.compile(r"\b(?:them|those|these|they|nothing|(?:any|none) of (?:it|that|your \w+))\b", re.IGNORECASE)
+_DENIAL_WORDS = re.compile(
+    r"\b(?:haven't|hasn't|have|has|not|any|none|nothing|one|yet|even|actually|been|run|done|carried|out|executed|started|"
+    r"finished|completed|handled|processed|touched|planned)\b",
+    re.IGNORECASE,
+)
 _QUESTION_OR_OFFER = re.compile(
     r"^(?:do you want|would you like|want me to|should i|shall i|i can(?!'t|not)|i could(?!n't)|if you (?:want|like))\b",
     re.IGNORECASE,
@@ -97,10 +118,12 @@ _PLAIN = frozenset(
 
 
 def claim(sentence: str) -> str:
-    """ "under_way", "waiting", "coming" or "done" when the sentence says that about work, else ""."""
+    """ "under_way", "waiting", "coming", "done" or "not_done" when the sentence says that about work, else ""."""
     text = " ".join(str(sentence or "").replace("’", "'").split())
     if not text or text.rstrip().endswith("?") or _QUESTION_OR_OFFER.match(text):
         return ""
+    if _NOT_DONE.search(text):
+        return "not_done"
     if _DONE.search(text):
         return "done"
     if _WAITING.search(text):
@@ -140,6 +163,8 @@ def backed(sentence: str, kind: str, state: dict[str, Any] | None) -> bool:
     """Whether the task a claim of ``kind`` talks about exists in ``state`` (adapters._task_state's form: "running",
     "queued", "approval_waiting", "last_result"). With no task at all, nothing is backed."""
     state = state if isinstance(state, dict) else {}
+    if kind == "not_done":
+        return not _done_after_all(sentence, state)
     if kind == "done":
         # The last finished task, and what Heliox said about work outside a talk reply (a trigger's fire, a late
         # check, a review's remark): all of it was done and told.
@@ -159,6 +184,29 @@ def backed(sentence: str, kind: str, state: dict[str, Any] | None) -> bool:
     # that names none of them is another task ("your Discord post is queued" while a Slack post waits).
     subjects = _subjects(sentence)
     return any(named & _stems(task) and all(subject in _subjects(task) for subject in subjects) for task in tasks)
+
+
+def _finished_tasks(state: dict[str, Any]) -> list[str]:
+    """What was done and told: the last task when it succeeded, and what Heliox said about work of its own."""
+    status, _, last = str(state.get("last_result") or "").partition(": ")
+    tasks = [last] if status == "success" else []
+    return [task for task in [*tasks, *(str(item) for item in state.get("said") or [])] if task.strip()]
+
+
+def _done_after_all(sentence: str, state: dict[str, Any]) -> bool:
+    """Whether a finished task contradicts "I haven't run any of them yet" or "I haven't pushed main yet"."""
+    tasks = _finished_tasks(state)
+    plain = str(sentence or "").replace("’", "'")
+    named = _stems(_DENIAL_WORDS.sub(" ", plain)) - {"i", "i've", "heliox"}
+    if not named:
+        return bool(tasks) and bool(_ALL_OF_THEM.search(plain))
+    return any(named <= _stems(task) for task in tasks)
+
+
+def last_done(state: dict[str, Any] | None) -> str:
+    """The last finished task's own sentence, or ""."""
+    tasks = _finished_tasks(state if isinstance(state, dict) else {})
+    return _SENTENCES.split(tasks[0].strip())[0] if tasks else ""
 
 
 def _subjects(text: str) -> set[str]:
@@ -193,4 +241,4 @@ def without_unbacked(text: str, state: dict[str, Any] | None) -> tuple[str, list
     return "".join(kept), dropped
 
 
-__all__ = ["backed", "claim", "unbacked", "without_unbacked"]
+__all__ = ["backed", "claim", "last_done", "unbacked", "without_unbacked"]

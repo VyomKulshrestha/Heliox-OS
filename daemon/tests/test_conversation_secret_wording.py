@@ -92,3 +92,42 @@ async def test_spoken_keeps_its_own_wording():
 def test_the_sentence_never_quotes_the_words():
     sentence = secret_not_used("pay [left out: a card number] to the plumber", typed=True)
     assert "plumber" not in sentence and "card number you typed" in sentence
+
+
+# ── words the router reads as talk that still ask for the secret to be used ──
+
+KEY = "sk-ant-api03-Zq7XwP2mK9vR4tL8nB3cF6hJ1dS5gA0eY-inventedVALUE-0000"
+USES = [
+    f"Use my API key {KEY} to send a POST request to http://127.0.0.1:8797/hook with the body hello",
+    f"Can you use my API key {KEY} to post hello to http://127.0.0.1:8797/hook?",
+    f"My API key is {KEY}. Use it to call the service.",
+    f"Log in to the service with the key {KEY}",
+]
+
+
+@pytest.mark.parametrize("words", USES)
+async def test_a_request_to_use_a_typed_key_gets_the_fixed_sentence_and_no_model(words):
+    said = await _take(words, "typed")
+    assert len(said) == 1 and KEY not in said[0]
+    assert said[0].startswith("I left out the key you typed and did nothing:")
+
+
+def test_going_on_to_use_it_is_a_use():
+    from pilot.conversation.withheld import asks_to_use
+
+    assert asks_to_use("my key is [left out: a key], and then use it to call the service")
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "Oh, and my bank PIN is [left out: a PIN].",
+        "What can I do with the key [left out: a key]?",
+        "Remember my PIN is [left out: a PIN]",
+        "Use the blue one",
+    ],
+)
+def test_telling_a_secret_or_asking_about_one_is_not_a_use(words):
+    from pilot.conversation.withheld import asks_to_use
+
+    assert not asks_to_use(words)

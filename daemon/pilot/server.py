@@ -732,6 +732,8 @@ REMINDER_SAY_SECONDS = 30.0
 REQUEST_TAKEN_BACK = "Okay, I've left it."  # "open Spotify, no": taken back as it was said
 # The words of a turn that answered Heliox's own question, "" otherwise (pilot.conversation.say_back).
 ANSWERED_HELIOX_QUESTION: contextvars.ContextVar[str] = contextvars.ContextVar("heliox_answered_question", default="")
+# The conversation's own turns of the typed request being handled, once handed over: told how it ended.
+HANDED_OVER_TURNS: contextvars.ContextVar[list[Any] | None] = contextvars.ContextVar("heliox_handed_over", default=None)
 # This turn's reach is limited (pilot.conversation.reach): the layer gives the model no personal lines.
 REACH_LIMITED: contextvars.ContextVar[bool] = contextvars.ContextVar("heliox_reach_limited", default=False)
 # How an utterance must be known to be addressed before the fast model's connection is warmed for it.
@@ -874,6 +876,12 @@ def _is_terminal_execution_failure(results: list[Any], request: str = "") -> boo
             continue
         return False
     return True
+
+
+def _ended_as(response: dict[str, Any]) -> str:
+    """How a request ended, for the conversation: its status, or "answered" when it was answered in words and nothing
+    was done."""
+    return "answered" if response.get("conversational") else str(response.get("status") or "error")
 
 
 def _step_key(action: Any) -> tuple[str, str]:
@@ -4025,7 +4033,18 @@ class PilotServer:
         carries a sentence to show and one to say (pilot.task_reply.with_reply)."""
         from pilot.task_reply import with_reply
 
-        return with_reply(await self._handle_execute_unchecked(params, ws))
+        handed: list[Any] = []
+        token = HANDED_OVER_TURNS.set(handed)
+        try:
+            response = with_reply(await self._handle_execute_unchecked(params, ws))
+        finally:
+            HANDED_OVER_TURNS.reset(token)
+        if handed and isinstance(response, dict):
+            # A typed request the conversation handed over: the conversation keeps how it ended, as for a spoken one,
+            # so the talk model never sees it as a request still open.
+            said = self._question_kept(response) or str(response.get("spoken") or response.get("message") or "")
+            handed[-1].finish(_ended_as(response), said, said)
+        return response
 
     async def _handle_execute_unchecked(self, params: dict[str, Any], ws: ServerConnection) -> dict:
         params, kept_here = await self._secret_left_out(params, ws)
@@ -4281,6 +4300,14 @@ class PilotServer:
             "source": "voice" if "voice" in (source, question.source) else source,
             "_question_choice": made,
         }, None
+
+    def _question_kept(self, response: dict[str, Any]) -> str:
+        """What the conversation keeps of a reply that asks which one is meant, "" for any other reply: the question
+        without the names in it. They were found on this computer, and the models never saw them."""
+        if not response.get("question"):
+            return ""
+        asked = self._open_question.current
+        return asked.unclear.kept if asked is not None else "Which one do you mean?"
 
     async def _said_in_chat(self, said: str, ws: Any) -> dict[str, Any]:
         """A reply that ends a request with one sentence: nothing was planned."""
@@ -4951,6 +4978,16 @@ class PilotServer:
                 review_inputs=(task_request, review_attachments),
             )
 
+        async def _answered_in_words(response: dict[str, Any]) -> dict[str, Any]:
+            """End the request with a reply and no steps: kept in the session history, sent, and the task completed."""
+            reply = response["message"]
+            if self._memory:
+                reply_plan = ActionPlan(actions=[], explanation=reply, raw_input=request_text)
+                self._spawn_post_execution_task(_record_memory(reply_plan, []), self._memory_record_tasks, "memory")
+            await ws.send(_notification("conversation_response", {"explanation": reply}))
+            await _emit_task_complete("success", reply)
+            return response
+
         async def _phase_cancelled(phase: str, completed_results: list[Any] | None = None) -> dict:
             """Shape task cancellation consistently for every long-running phase."""
             if self._live_correction:
@@ -5032,16 +5069,30 @@ class PilotServer:
                 else None
             )
             if typed is not None and typed.done and typed.response is not None:
-                reply = typed.response["message"]
-                if self._memory:
-                    reply_plan = ActionPlan(actions=[], explanation=reply, raw_input=request_text)
-                    self._spawn_post_execution_task(_record_memory(reply_plan, []), self._memory_record_tasks, "memory")
-                await ws.send(_notification("conversation_response", {"explanation": reply}))
-                await _emit_task_complete("success", reply)
-                return typed.response
+                return await _answered_in_words(typed.response)
             if typed is not None:
+                handed = HANDED_OVER_TURNS.get()
+                if handed is not None:
+                    handed.append(typed.turn)
                 user_input, quick_plan = typed.planner_input, typed.quick_plan or quick_plan
                 conversation_context = typed.context or conversation_context
+        if interaction_source in {"interactive", "text", "chat"} and review_inputs is None:
+            # A typed request holding a secret that did not go through the layer (it is off, or files came with the
+            # words): the same sentence, before a model plans it.
+            from pilot.conversation.withheld import asks_to_use, secret_not_used
+
+            if asks_to_use(str(user_input)):
+                said = secret_not_used(str(user_input), typed=True)
+                return await _answered_in_words(
+                    {
+                        "status": "success",
+                        "conversational": True,
+                        "dry_run": False,
+                        "results": [],
+                        "message": said,
+                        "explanation": said,
+                    }
+                )
 
         mem_phase = ""
         await ws.send(_notification("status", {"phase": "recalling memory"}))
@@ -19347,11 +19398,9 @@ class PilotServer:
                 spoken = speakable_message(result_text, limit=300)
                 spoken = (turn.spoken_result(result_text, status) if turn is not None else "") or spoken
             if turn is not None:
-                # The next question can refer to what was done, in the words the person heard. A question that named
-                # files is kept without their names: they were found on this computer and the models never saw them.
-                asked = self._open_question.current if response.get("question") else None
-                heard = asked.unclear.kept if asked is not None else ""
-                turn.finish(status, heard or result_text, heard or spoken)
+                # The next question can refer to what was done, in the words the person heard.
+                question = self._question_kept(response)
+                turn.finish(_ended_as(response), question or result_text, question or spoken)
             told, self._voice_end_said = self._voice_end_said and status != "success", False
             if not told:  # the person ended it by voice and has heard what was dropped
                 await self._speak_voice_response(

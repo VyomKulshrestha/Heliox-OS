@@ -581,6 +581,7 @@ class TypedTurn:
     planner_input: str = ""
     quick_plan: Any = None
     context: Any = None  # the conversation before the request (planner_context.HandoverContext)
+    turn: Any = None  # the layer's own turn of a handed-over request: told how the task ended (TurnResult.finish)
 
 
 async def typed_turn(server: Any, text: str, ws: Any, notify: Any) -> TypedTurn | None:
@@ -620,4 +621,5 @@ async def typed_turn(server: Any, text: str, ws: Any, notify: Any) -> TypedTurn 
         planner_input=turn.planner_input or text,
         quick_plan=turn.quick.plan if turn.quick is not None else None,
         context=turn.context,
+        turn=turn,
     )

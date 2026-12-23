@@ -287,6 +287,33 @@ def holds_left_out(text: str) -> bool:
     return MARK_START in (text or "")
 
 
+# A request to do something with a secret can start with a verb the router reads as talk ("Use my API key ... to send
+# a request", "log in with ..."). Verbs that only ask for it to be kept or dropped are not a use.
+_USE_VERBS = frozenset(
+    {"use", "try", "enter", "log", "login", "sign", "connect", "authenticate", "apply", "paste", "put", "submit"}
+)
+_KEEP_VERBS = frozenset({"remember", "keep", "note", "forget", "memorize", "memorise"})
+_THEN_USE = re.compile(r"(?:[,;:]|\b(?:and|then|so))\s+(?:please\s+|then\s+|just\s+)*use\b", re.IGNORECASE)
+
+
+def asks_to_use(text: str) -> bool:
+    """Whether words a secret was taken out of ask for something to be done with it, not only tell it: one of their
+    sentences starts with a verb Heliox acts on, or goes on "... and use it"."""
+    from pilot.conversation import catalog_words
+    from pilot.conversation.router import ACTION_VERBS, normalize, strip_request_prefix
+
+    if not holds_left_out(text):
+        return False
+    # The mark takes the full stop that followed the secret with it, so a sentence can also start after a mark.
+    for sentence in re.split(r"(?<=[.!?;\]])\s+|\n+", text):
+        words = strip_request_prefix(normalize(sentence)).split()
+        verb = words[0] if words else ""
+        acts = verb in _USE_VERBS or verb in ACTION_VERBS or verb in catalog_words.VERBS
+        if (acts and verb not in _KEEP_VERBS) or _THEN_USE.search(sentence):
+            return True
+    return False
+
+
 # Values taken out at the first point the words existed, held in this process's memory for RECENT_SECONDS so the same
 # number said again on its own ("was it 4471?") is taken out too. Never written anywhere.
 RECENT_SECONDS = 600.0
@@ -374,6 +401,7 @@ __all__ = [
     "MARK_START",
     "SECRET_NOT_USED",
     "Withheld",
+    "asks_to_use",
     "forget_recent",
     "holds_left_out",
     "holds_secret",
