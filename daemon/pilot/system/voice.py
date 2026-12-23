@@ -695,7 +695,7 @@ _com_kept = False
 
 def _keep_com_ready() -> None:
     """Windows: keep COM's multithreaded apartment for the life of the process. The line is opened on whichever worker
-    thread speaks, and opening a WASAPI device on a thread without COM fails."""
+    thread speaks, and a WASAPI stream opened on a thread without COM does not start."""
     global _com_kept
     if _com_kept:
         return
@@ -1383,6 +1383,17 @@ class _InputAttempt:
 
 _output_line = _OutputLine()
 LOCAL_VOICE_RATE = 24000  # Kokoro's output; another rate reopens the line
+
+
+def measure_output_latency(rate: int = LOCAL_VOICE_RATE) -> tuple[float, str]:
+    """Open the output line as a reply would, playing silence, and close it: (its reported output latency in seconds,
+    "wasapi" or "default"). For the Conversation Bench, whose own playback is silent and opens no device."""
+    line = _OutputLine()
+    try:
+        line.ensure(rate, 1)
+        return line.output_latency(), line.interface or "default"
+    finally:
+        line.close()
 
 
 def output_interface_chosen() -> None:

@@ -224,6 +224,14 @@ def test_a_sounddevice_without_the_conversion_falls_back_when_the_rates_differ(w
     assert voice._output_line.ensure(RATE, 1).api == WASAPI
 
 
+def test_com_is_ready_before_the_device_is_opened(windows, monkeypatch):
+    """On a real computer a WASAPI stream opened on a thread without COM did not start (24 December)."""
+    order = []
+    monkeypatch.setattr(voice, "_keep_com_ready", lambda: order.append(len(windows.opened)))
+    voice._output_line.ensure(RATE, 1)
+    assert order == [0] and len(windows.opened) == 1
+
+
 # ── which device ──
 
 
