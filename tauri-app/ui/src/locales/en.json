@@ -462,6 +462,10 @@
     "take": "Take control",
     "error": "Could not change control: {message}"
   },
+  "question": {
+    "choices": "The choices are:",
+    "hint": "Press one, or type or say which. Say \"forget it\" to leave it."
+  },
   "run": {
     "progress": "Progress",
     "stage_understand": "Understand",

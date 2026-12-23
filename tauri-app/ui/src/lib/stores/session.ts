@@ -390,6 +390,34 @@ function localizedMessage(key: string, english: string): string {
   }
 }
 
+/** One thing a request may mean, as the daemon names it: never a path. */
+export interface QuestionChoice {
+  index: number;
+  label: string;
+  detail: string;
+}
+
+/** The one question Heliox waits on ("Which report do you mean, ...?"): the daemon's `question_asked`. */
+export interface OpenQuestion {
+  id: string;
+  text: string;
+  request: string;
+  candidates: QuestionChoice[];
+}
+
+export function openQuestionFrom(payload: Record<string, unknown>): OpenQuestion | null {
+  const id = String(payload.id ?? "");
+  const text = String(payload.text ?? "").trim();
+  const candidates = (Array.isArray(payload.candidates) ? payload.candidates : [])
+    .map((raw: Record<string, unknown>) => ({
+      index: Number(raw?.index),
+      label: String(raw?.label ?? "").trim(),
+      detail: String(raw?.detail ?? "").trim(),
+    }))
+    .filter((choice) => Number.isInteger(choice.index) && choice.label);
+  return id && text && candidates.length ? { id, text, request: String(payload.request ?? ""), candidates } : null;
+}
+
 interface SessionState {
   activeSessionId: string;
   daemonConnected: boolean;
@@ -442,6 +470,8 @@ interface SessionState {
   interruptedTask: InterruptedTaskOffer | null;
   /** Reminders that came due while the computer slept or Heliox was off: one card until each is answered. */
   missedReminders: MissedReminders | null;
+  /** The question Heliox waits on; the daemon keeps it and shows it again to a window that opens meanwhile. */
+  question: OpenQuestion | null;
   queuedTasks: QueuedTask[];
 }
 
@@ -575,6 +605,7 @@ const initialState: SessionState = {
   durableTask: loadedActiveChat.durableTask,
   interruptedTask: null,
   missedReminders: null,
+  question: null,
   queuedTasks: [],
 };
 
@@ -1401,6 +1432,15 @@ function createSession() {
         }
         break;
       }
+      case "question_asked":
+        update((s) => ({ ...s, question: openQuestionFrom(p) ?? s.question }));
+        break;
+      case "question_closed": {
+        const message = String(p.message ?? "").trim();
+        update((s) => (s.question?.id === String(p.id ?? "") ? { ...s, question: null } : s));
+        if (message) addSystemMessage(message);
+        break;
+      }
       case "confirmation_closed": {
         // The daemon stopped waiting on this approval (answered, withdrawn by a correction or Stop, timed out).
         // Keyed on the plan: a close for any other approval leaves the open dialog alone.
@@ -1508,6 +1548,8 @@ function createSession() {
   });
 
   onConnectionState((connected) => {
+    // A question that still waits is sent again by the daemon as the window connects.
+    if (!connected) update((s) => ({ ...s, question: null }));
     update((s) => {
       if (connected || !s.confirmRequired) return { ...s, daemonConnected: connected };
       // A dialog nobody can answer must not stay clickable. A task still waiting after the reconnect shows it again.
@@ -1733,8 +1775,10 @@ function createSession() {
     input: string,
     attachments: Attachment[] = [],
     inTaskMode: "correct" | "ask" | "next" = "correct",
+    answer?: { question_id: string; choice: number },
   ) {
     const current = get({ subscribe });
+    if (answer && current.loading) return; // a pressed choice is never a correction to another task
     if (current.loading) {
       const previousPhase = current.phase;
       const attachmentContext = attachments
@@ -1943,6 +1987,7 @@ function createSession() {
         input,
         attachments,
         session_id: current.activeSessionId,
+        ...answer,
       })) as Record<string, unknown>;
       const queuedRunning = get({ subscribe }).queuedTasks.some(
         (task) => task.sessionId === current.activeSessionId && task.status === "running",
@@ -2117,6 +2162,12 @@ function createSession() {
       );
       return { kind: "rejected", message, errorShown };
     }
+  }
+
+  /** A choice of the waiting question was pressed: it goes to the daemon as the answer, by its number. */
+  async function answerQuestion(choice: QuestionChoice) {
+    const question = get({ subscribe }).question;
+    if (question) await sendCommand(choice.label, [], "correct", { question_id: question.id, choice: choice.index });
   }
 
   /** The daemon asks in its own approval dialog, with what is lost since when; the window does not ask first. */
@@ -2547,6 +2598,7 @@ function createSession() {
   return {
     subscribe,
     sendCommand,
+    answerQuestion,
     confirm,
     setConfirmSelection,
     setConfirmVisible,

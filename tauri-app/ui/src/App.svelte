@@ -26,6 +26,7 @@
   import ArcReactor from "./lib/components/ArcReactor.svelte";
   import NeuralBackground from "./lib/components/NeuralBackground.svelte";
   import ParticleBurst from "./lib/components/ParticleBurst.svelte";
+  import QuestionCard from "./lib/components/QuestionCard.svelte";
   import RunStatus from "./lib/components/RunStatus.svelte";
   import PresenceLine from "./lib/components/PresenceLine.svelte";
   import UndoCountsCard from "./lib/components/UndoCountsCard.svelte";
@@ -598,7 +599,7 @@
 
         <div class="results" class:with-face={faceShown}>
           <FaceHost onshown={(shown) => (faceShown = shown)} />
-          {#if $session.messages.length === 0 && !$session.loading}
+          {#if $session.messages.length === 0 && !$session.loading && !$session.question}
             <div class="empty-state">
               <img class="empty-mark" src={heliosMark} alt="" width="64" height="64" />
               <h2>{greeting()}</h2>
@@ -622,6 +623,11 @@
               {#snippet footer()}
                 {#if $session.loading}
                   <RunStatus />
+                {/if}
+                {#if $session.question}
+                  {#key $session.question.id}
+                    <QuestionCard question={$session.question} />
+                  {/key}
                 {/if}
               {/snippet}
             </VirtualList>

@@ -156,6 +156,8 @@ export interface PilotSettings {
     acknowledge?: boolean;
     // When Heliox says it has a reason against a decision (Disagree.svelte); "when_it_matters" unless set.
     disagree?: "off" | "when_it_matters" | "often";
+    // One question when a request fits several files, folders or triggers (AskWhenUnsure.svelte); on unless turned off.
+    ask_when_unsure?: boolean;
     // The model that talks for each cloud provider ("" = its fast default; TalkModel.svelte).
     claude_model?: string;
     openai_model?: string;

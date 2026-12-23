@@ -10,6 +10,9 @@ export const presence = derived([voicePresence, session], ([$voice, $session]): 
     heard: $voice.heard,
     speaking: $voice.speaking,
     working: $session.loading,
-    waitingOnYou: Boolean($session.confirmRequired) || ($session.loading && describePhase($session.phase).waitingOnYou),
+    waitingOnYou:
+      Boolean($session.confirmRequired) ||
+      Boolean($session.question && !$session.loading) ||
+      ($session.loading && describePhase($session.phase).waitingOnYou),
   }),
 );

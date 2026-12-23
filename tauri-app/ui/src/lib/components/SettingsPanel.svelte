@@ -6,6 +6,7 @@
   import WakeTeach from "./WakeTeach.svelte";
   import FollowUpCounts from "./FollowUpCounts.svelte";
   import Acknowledge from "./Acknowledge.svelte";
+  import AskWhenUnsure from "./AskWhenUnsure.svelte";
   import Disagree from "./Disagree.svelte";
   import FaceChoice from "./FaceChoice.svelte";
   import ProfileSharing from "./ProfileSharing.svelte";
@@ -1401,6 +1402,7 @@
         title={snapshotRuntime?.retention_detail || "Checking snapshot backend"}
       />
     </div>
+    <AskWhenUnsure />
   </section>
 
   <section class="settings-group">
