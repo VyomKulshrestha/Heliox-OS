@@ -181,6 +181,7 @@ OWN_FIXED_COMMANDS = {
     "pilot/plugins/media/media_plugin.py::volume_set": "runs inside a plugin's process, stripped env",
     "pilot/system/call_detection.py::_mic_users_linux": "lists the programs using the microphone",
     "pilot/system/context.py::get_active_window": "reads the front window's name",
+    "pilot/system/asr_process.py::_spawn": "Heliox's own speech recognisers",
     "pilot/system/credential_cleanup.py::macos_entries.default_run": "lists Heliox's own keychain entries",
     "pilot/system/file_intel.py::_parse_video_meta": "ffprobe on a file, fixed arguments",
     "pilot/system/gpu_driver_record.py::_run": "reads the graphics driver version",

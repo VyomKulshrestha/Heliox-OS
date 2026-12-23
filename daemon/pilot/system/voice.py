@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from pilot.config import PilotConfig
-from pilot.system import voice_words
+from pilot.system import asr_process, voice_words
 from pilot.system.platform_detect import CURRENT_PLATFORM, Platform, run_powershell
 from pilot.system.vad import AdaptiveEnergyThreshold, EndpointEvent, UtteranceEndpointer, frame_rms
 from pilot.system.voice_calibration import WakeWordCalibrator
@@ -2536,7 +2536,8 @@ def _band_limit_voice_audio(samples: Any, sample_rate: int = 16000) -> Any:
 
 
 def _get_whisper_model(model_name: str) -> Any:
-    """Loads (and caches) a Whisper model by name. Previously reloaded from
+    """Loads (and caches) a Whisper model by name, in the recognisers'
+    process (pilot.system.asr_process). Previously reloaded from
     disk on every single call — including every ~3s wake-word poll cycle in
     ContinuousVoiceListener's loop — which is the dominant latency cost in
     the whole listen/transcribe cycle. Cached in-process for the life of
@@ -2548,9 +2549,9 @@ def _get_whisper_model(model_name: str) -> Any:
         cached = openai_whisper_cached(model_name)
         if cached is None:
             raise SpeechModelMissing(f"Whisper {model_name} is not on this computer")
-        import whisper
-
-        _whisper_model_cache[model_name] = whisper.load_model(cached)
+        if not asr_process.installed("whisper"):
+            raise ImportError("openai-whisper is not installed")
+        _whisper_model_cache[model_name] = asr_process.OpenAIWhisper(cached, label=f"OpenAI Whisper {model_name}")
     return _whisper_model_cache[model_name]
 
 
@@ -2567,9 +2568,9 @@ WHISPER_GPU_NEEDS_MB = {"tiny": 300, "base": 400, "small": 900, "medium": 2200}
 def _faster_whisper_runtime(model_name: str = "base") -> tuple[str, str]:
     """Where Faster-Whisper runs: the CPU unless an NVIDIA card is present, healthy and free.
 
-    Whisper runs inside the daemon, so a CUDA fault there would end the daemon (the reason Gnomon has its own
-    worker). The GPU arbiter decides: a card that is hot, held by another Heliox process (Gnomon), short of memory,
-    unreadable or switched off for the session after faults means the CPU. A CUDA error at run time counts as a fault
+    Whisper runs in the recognisers' process (pilot.system.asr_process), so a CUDA fault there costs a sentence and
+    never the daemon. The GPU arbiter decides: a card that is hot, held by another Heliox process (Gnomon), short of
+    memory, unreadable or switched off for the session after faults means the CPU. A CUDA error at run time counts as a fault
     and keeps Whisper on the CPU for the rest of the session. The wake check and the short final passes cost about
     a second on the CPU (measured on the owner's sentences), so the CPU is never a bad place to be.
     """
@@ -2583,17 +2584,14 @@ def _faster_whisper_runtime(model_name: str = "base") -> tuple[str, str]:
     if _faster_whisper_cuda_unusable:
         _faster_whisper_device_reason = "On the processor: the graphics card failed for Whisper earlier this session."
         return "cpu", "int8"
-    try:
-        import ctranslate2
-
-        cards = ctranslate2.get_cuda_device_count()
-    except (ImportError, RuntimeError, OSError):
-        cards = 0
+    if asr_process.recognisers().card_failed:
+        _faster_whisper_device_reason = asr_process.CARD_REASON
+        return "cpu", "int8"
+    cards, libraries = asr_process.nvidia_cards()
     if cards <= 0:
         _faster_whisper_device_reason = "On the processor: no NVIDIA graphics card."
         return "cpu", "int8"
     # A card is there; its CUDA 12 libraries may not be. Their absence is "not installed", not a fault of the card.
-    libraries = gpu_paths.whisper_gpu_missing()
     if libraries:
         gpu_paths.note_not_installed("whisper", ", ".join(libraries))
         _faster_whisper_device_reason = gpu_paths.on_processor_because_missing(", ".join(libraries))
@@ -2632,7 +2630,7 @@ def _driver_record_keeps_whisper_off(gpu: Any) -> str:
         return ""
     reason = (
         f"On the processor: this graphics card reported {errors} errors this week, and a driver error during speech "
-        "recognition would stop Heliox. The [gpu] setting speech_despite_driver_errors uses the card anyway."
+        "recognition would stop it. The [gpu] setting speech_despite_driver_errors uses the card anyway."
     )
     gpu_driver_record.note_kept_off(errors)
     if gpu_driver_record.first_time_said():
@@ -2667,8 +2665,17 @@ def _whisper_gpu_failed(error: BaseException) -> None:
 
 
 def _get_faster_whisper_model(model_name: str) -> Any:
-    from faster_whisper import WhisperModel
+    if not asr_process.installed("faster_whisper"):
+        raise ImportError("faster-whisper is not installed")
+    from pilot.system.model_presence import SpeechModelMissing, faster_whisper_source
 
+    # Downloaded into Heliox's data folder, or already in the Hugging Face cache: never fetched from here. Looked for
+    # before anything is started, so a computer without a model starts no process for one.
+    source = None
+    if not any(key[0] == model_name for key in _faster_whisper_model_cache):
+        source = faster_whisper_source(model_name)
+        if source is None:
+            raise SpeechModelMissing(f"Whisper {model_name} is not on this computer")
     device, compute_type = _faster_whisper_runtime(model_name)
     cache_key = (model_name, device, compute_type)
     if cache_key not in _faster_whisper_model_cache:
@@ -2676,20 +2683,20 @@ def _get_faster_whisper_model(model_name: str) -> Any:
         if device == "cpu":
             # Measured on the rehearsal recording: 8 threads take base from 2.2 s to 1.1 s for a 6 s sentence.
             options["cpu_threads"] = max(1, min(8, os.cpu_count() or 4))
-        from pilot.system.model_presence import SpeechModelMissing, faster_whisper_source
-
-        # Downloaded into Heliox's data folder, or already in the Hugging Face cache: never fetched from here.
-        source = faster_whisper_source(model_name)
+        source = source or faster_whisper_source(model_name)
         if source is None:
             raise SpeechModelMissing(f"Whisper {model_name} is not on this computer")
         options["local_files_only"] = True
         try:
-            _faster_whisper_model_cache[cache_key] = WhisperModel(
+            _faster_whisper_model_cache[cache_key] = asr_process.WhisperModel(
                 source,
+                label=f"Whisper {model_name}",
                 device=device,
                 compute_type=compute_type,
                 **options,
             )
+        except asr_process.RecogniserStopped:
+            raise  # the process ended, on either device: its own rule says what happens next
         except (RuntimeError, ValueError) as error:
             if device != "cuda":
                 raise
@@ -2817,6 +2824,8 @@ async def _transcribe_speech(
         except ImportError:
             if normalized_engine == "faster_whisper":
                 raise
+        except asr_process.RecogniserStopped:
+            raise  # OpenAI Whisper runs in the same process
         except MemoryError:
             raise  # OpenAI Whisper would need as much memory again: the listener falls back to a smaller model
         except Exception as error:
@@ -4570,11 +4579,17 @@ class ContinuousVoiceListener:
             logger.warning("Continuous voice listener could not start: %s", detail)
             return f"Voice listener could not start: {detail}"
 
+        # The recognisers' process: whether it stopped here before is read off the loop (a file and package versions).
+        hearing = asr_process.recognisers()
+        stopped = (await asyncio.to_thread(hearing.status))["stopped"]
+        hearing.on_stop = self._recognisers_stopped
         self._recogniser_missing_said = False
         self._note_recogniser_missing()  # listening starts anyway: the voice bar says what is missing
         self._warmed = asyncio.Event()
         self._loop = asyncio.get_running_loop()
-        if self._on_status:
+        if stopped:
+            self._say_recognisers_stopped(hearing.status(), new=False)  # not tried again until the person asks
+        elif self._on_status:
             # Listening has started, but the recognisers are warming: the voice bar says so until "hearing_ready".
             self._schedule(self._on_status, "hearing_loading", {"message": "Getting ready to listen…"})
         self._task = asyncio.create_task(self._listen_loop())
@@ -4589,6 +4604,48 @@ class ContinuousVoiceListener:
         )
 
         return f"Voice listener started. Say '{self.wake_words[0]}' to activate."
+
+    def _recognisers_stopped(self, status: dict[str, Any]) -> None:
+        """The recognisers' process ended by itself (asr_process, any thread)."""
+        loop = self._loop
+        if loop is not None and not loop.is_closed():
+            with contextlib.suppress(RuntimeError):  # the loop closed meanwhile
+                loop.call_soon_threadsafe(self._on_recognisers_stopped, status)
+
+    def _on_recognisers_stopped(self, status: dict[str, Any]) -> None:
+        """Started again once, with the bar saying so; stopped for good, the person is told once."""
+        if not self._running:
+            return
+        if status["again"]:
+            self._warm_again(asr_process.RESTARTING_MESSAGE)
+        else:
+            self._say_recognisers_stopped(status, new=True)
+
+    def _warm_again(self, message: str) -> None:
+        """Load and warm every recogniser in the new process; what is said meanwhile waits for it (_until_warm). A
+        warm-up under way sees the stop itself (_warm_transcriber)."""
+        if self._on_status:
+            self._schedule(self._on_status, "hearing_loading", {"message": message})
+        if self._transcriber_warmup_task is None or self._transcriber_warmup_task.done():
+            self._warmed = asyncio.Event()
+            self._transcriber_warmup_task = asyncio.create_task(self._warm_transcriber())
+
+    def _say_recognisers_stopped(self, status: dict[str, Any], *, new: bool) -> None:
+        """``new``: it stopped just now, so it may be said aloud too; else the window alone shows it."""
+        logger.warning("Voice: %s %s", status["message"], status["detail"])
+        if self._on_status:
+            told = {key: status[key] for key in ("message", "detail", "advice")}
+            self._schedule(self._on_status, "recogniser_stopped", {**told, "new": new})
+
+    def try_recognisers_again(self) -> None:
+        """The person asked: load them once more (asr_process: stopped again, they stay stopped)."""
+        if self._running:
+            self._warm_again("Getting ready to listen…")
+
+    def _sentence_lost(self, stops: int) -> bool:
+        """The recognisers stopped while this sentence was being read, and are starting again."""
+        hearing = asr_process.recognisers()
+        return hearing.stops != stops and not hearing.status()["stopped"]
 
     def _schedule(self, callback: Any, *args: Any) -> None:
         """Run an async callback on the listener's loop, from any thread."""
@@ -4666,13 +4723,12 @@ class ContinuousVoiceListener:
     async def _warm_turn_taking(self) -> None:
         """Load Smart Turn and, when chosen, the streaming recognizer before the first utterance."""
         from pilot.system.streaming_asr import StreamingTranscriber
-        from pilot.system.turn_detector import SmartTurnDetector
 
         self._loop = asyncio.get_running_loop()
         voice = self.config.voice
         if getattr(voice, "turn_detection", "smart_turn") == "smart_turn":
             if self._turn_detector is None:
-                self._turn_detector = SmartTurnDetector()
+                self._turn_detector = asr_process.TurnDetector()
             if not self._turn_detector.ready:
                 await asyncio.to_thread(self._turn_detector.load)
         if voice.transcription_engine == "streaming":
@@ -4825,8 +4881,19 @@ class ContinuousVoiceListener:
             logger.debug("Microphone status callback failed", exc_info=True)
 
     async def _warm_transcriber(self) -> None:
-        """Load the configured local recognizer before the first utterance."""
+        """Load and warm the recognisers before the first utterance; once more when their process ended meanwhile and
+        may start again."""
+        hearing = asr_process.recognisers()
+        try:
+            while True:
+                stops = hearing.stops
+                await self._load_and_warm()
+                if hearing.stops == stops or hearing.status()["stopped"]:
+                    break
+        finally:
+            self._mark_warm()
 
+    async def _load_and_warm(self) -> None:
         started = time.perf_counter()
         try:
             await self._warm_turn_taking()
@@ -4852,15 +4919,12 @@ class ContinuousVoiceListener:
         except Exception as error:
             # Normal transcription retains its Windows fallback path.
             logger.warning("Voice recognizer warmup unavailable: %s", error)
-        try:
-            await self._warm_recognisers()
-        finally:
-            self._mark_warm()
+        await self._warm_recognisers()
 
     def _mark_warm(self) -> None:
         if self._warmed is not None and not self._warmed.is_set():
             self._warmed.set()
-            if self._on_status:
+            if self._on_status and not asr_process.recognisers().status()["stopped"]:
                 self._schedule(self._on_status, "hearing_ready", {})
 
     async def _warm_recognisers(self) -> dict[str, float]:
@@ -5510,6 +5574,8 @@ class ContinuousVoiceListener:
 
             return result["text"]
 
+        except asr_process.RecogniserStopped:
+            return ""  # said by _on_recognisers_stopped
         except SpeechModelMissing:
             # No Whisper on this computer: nothing is downloaded; with Parakeet its words still count.
             self._note_recogniser_missing()
@@ -5555,6 +5621,7 @@ class ContinuousVoiceListener:
         wake-word-listening case); a finite value bounds how long to wait
         for the command that follows a detected wake word.
         """
+        stops = asr_process.recognisers().stops
         try:
             streaming = None
             if self._recorder.is_active:
@@ -5630,6 +5697,8 @@ class ContinuousVoiceListener:
                 self.last_transcription_ms,
                 len(transcript.strip()),
             )
+            if not transcript.strip() and self._sentence_lost(stops):
+                self._not_heard_yet()
             return transcript
 
         except Exception as e:
@@ -5637,6 +5706,8 @@ class ContinuousVoiceListener:
                 "Record/transcribe failed: %s",
                 e,
             )
+            if self._sentence_lost(stops):
+                self._not_heard_yet()
             return ""
 
     async def _traced_final_pass(self, audio_path: str) -> str:
@@ -6027,11 +6098,16 @@ class ContinuousVoiceListener:
 
     def get_stats(self) -> dict:
         """Return listener statistics."""
+        recogniser = asr_process.recognisers().status()
         return {
+            # The recognisers' process: {"stopped": False}, or what the person was told and what happened.
+            "recogniser": recogniser,
             "running": self._running,
             # Heliox hears: listening, and every recogniser has finished its first inference (or failed or timed out
             # at it). One half of "ready" with "answers" and "speaks" (hearing_loading / hearing_ready on the bar).
-            "hears": bool(self._running and self._warmed is not None and self._warmed.is_set()),
+            "hears": bool(
+                self._running and self._warmed is not None and self._warmed.is_set() and not recogniser["stopped"]
+            ),
             "warm_ms": dict(self.warm_ms),
             "wake_words": self.wake_words,
             "listening_for_command": self._listening_for_command,

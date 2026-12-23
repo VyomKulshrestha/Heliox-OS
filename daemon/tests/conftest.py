@@ -207,6 +207,41 @@ def _no_real_voice(request):
     _voice_test[0] = ""
 
 
+class InlineRecognisers:
+    """The recognisers' process (pilot.system.asr_worker) without a process: its own request handler, run in line, with
+    every request and answer through JSON as on the pipe. The speech libraries are the test's fakes (or absent)."""
+
+    def __init__(self, on_end: Any) -> None:
+        from pilot.system.asr_worker import Host
+
+        self.host, self.loaded, self.ended, self.closing = Host(), {}, False, False
+
+    def send(self, request: dict[str, Any], audio: Any, _doing: str, _device: str) -> Any:
+        import json
+        from concurrent.futures import Future
+
+        future: Future[dict[str, Any]] = Future()
+        future.set_result(json.loads(json.dumps(self.host.handle(json.loads(json.dumps(request)), audio))))
+        return future
+
+    def close(self) -> None:
+        self.ended = True
+
+
+_recogniser_records = iter(range(10**9))
+
+
+@pytest.fixture(autouse=True)
+def _no_real_recognisers(monkeypatch):
+    """No test starts the recognisers' process: each has its own stand-in for it and its own record of stops. A test
+    that needs a process gives Recognisers its own ``start``."""
+    from pilot.system import asr_process
+
+    path = _session / "recogniser-stops" / f"{next(_recogniser_records)}.json"  # written only if one stops
+    record = asr_process.StopRecord(path, versions=lambda: {"faster-whisper": "1.2.1", "Python": "3.12.6"})
+    monkeypatch.setattr(asr_process, "_shared", asr_process.Recognisers(start=InlineRecognisers, record=record))
+
+
 @pytest.fixture(autouse=True)
 def _no_real_credential_store(request):
     """No test reads or writes this computer's credential store (Credential Manager, the keychain, the Secret

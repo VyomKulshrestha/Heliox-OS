@@ -266,7 +266,12 @@ suppressed while Heliox itself speaks so TTS cannot become a new command.
 
 Recognition uses Faster-Whisper when available, with OpenAI Whisper as the
 local fallback. The default `small` model balances desktop latency and
-accuracy; users can select the engine, model, and language. Endpointing keeps a
+accuracy; users can select the engine, model, and language. The recognisers and
+the end-of-turn model run in one process of their own
+(`pilot.system.asr_worker`), which the daemon starts when the first model is
+needed and which ends with the daemon. A crash in their native libraries costs
+the sentence being read; the process is started again once, then stays stopped
+until the person asks (`pilot.system.asr_process`). Endpointing keeps a
 short pre-roll and derives a bounded speech threshold from recent ambient
 audio, reducing clipped first syllables and fixed-threshold failures. Settings
 also exposes a one-utterance microphone test whose transcript is consumed by

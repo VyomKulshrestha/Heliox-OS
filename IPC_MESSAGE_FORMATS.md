@@ -12,7 +12,7 @@ The Heliox OS UI and daemon communicate over a local WebSocket using the [JSON-R
 | Request timeout | 5 minutes |
 | Reconnect interval | 3 seconds (auto-reconnect on close) |
 
-The daemon currently registers **346 WebSocket RPC methods**. That is the API
+The daemon currently registers **347 WebSocket RPC methods**. That is the API
 surface count, not the action catalog: Heliox exposes **162 action
 types** through the guarded planner/executor system. This document names every
 registered RPC method; grouped tables are used where several methods share one
@@ -1364,7 +1364,8 @@ The voice bar reads it on opening and every five seconds.
   `"loading"` ("Getting ready to listen…") while the recognisers have their first inference (the listener's
   own flag, `get_stats()["hears"]`), `"fault"` with the microphone message while the microphone has a fault
   (it wins over loading), `"on"` otherwise. A recogniser that failed its warm-up still counts as done; its own
-  status says what is missing.
+  status says what is missing. Speech recognition that stopped is a `"fault"` too, with `recogniser` beside the
+  reason (the object of `voice_listener_stats`).
 - `speaks`: `"on"` when the chosen voice can make sound now: the system voice always, a local voice once
   loaded; `"loading"` ("Getting my voice ready…") while a local voice loads; `"not_loaded"` before a local
   voice's first sentence; `"system_voice"` (ok) while a failed local voice is replaced by the system voice.
@@ -2124,6 +2125,21 @@ when the listener is off too. `last_voiced_seconds` is the voice in the last utt
 trailing silence. `follow_up_counts` is `{ "since": "YYYY-MM-DD", "taken": n, "at_least_1": n, "at_least_2": n,
 "at_least_3": n }`: follow-ups Heliox took, and how many came after at least 1, 2 or 3 utterances the listener left
 out since Heliox last spoke. Four numbers and a day, kept on this computer only (pilot.conversation.follow_up_counts).
+`recogniser` is present when the listener is off too: `{ "stopped": false }`, or, once the process the local speech
+recognisers run in (`pilot.system.asr_process`) has crashed or hung twice within a day,
+`{ "stopped": true, "message": "...", "detail": "...", "advice": "...", "at": 1766534400.0 }`: the sentence the person
+sees, what happened with the versions of the packages involved, what to try, and when (Unix time).
+
+While listening, a stop arrives as `voice_status`: `"hearing_loading"` with "Speech recognition stopped. Starting it
+again…" when it is started again (then `"hearing_ready"`), or `"recogniser_stopped"` with `message`, `detail`, `advice`
+and `new` (false when the stop was remembered from an earlier start of Heliox) when it stays stopped.
+
+#### `voice_recogniser_retry`
+The person's "Try again" after speech recognition stopped: one more try, at once when listening is on. A further stop
+within a day leaves it stopped again.
+
+**Params:** `{}`
+**Result:** `{ "status": "ok", "message": "Starting speech recognition again." }`
 
 #### `voice_follow_up_counts_reset`
 Start the follow-up counts again from zero, from today.

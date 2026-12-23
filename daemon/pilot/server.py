@@ -2948,6 +2948,7 @@ class PilotServer:
             "voice_listener_start": self._handle_voice_listener_start,
             "voice_listener_stop": self._handle_voice_listener_stop,
             "voice_listener_stats": self._handle_voice_listener_stats,
+            "voice_recogniser_retry": self._handle_voice_recogniser_retry,
             "voice_follow_up_counts_reset": self._handle_voice_follow_up_counts_reset,
             "question_counts": self._handle_question_counts,
             "voice_listen_now": self._handle_voice_listen_now,
@@ -13417,7 +13418,8 @@ class PilotServer:
         answers: the daemon takes requests and its own handlers answer ("starting" until start-up is done). A
           language model is not part of it: whether one can be reached is found per request and said then.
         hears: the listener runs and every recogniser has had its first inference (the listener's own flag,
-          get_stats()["hears"]) and the microphone has no fault ("off", "loading", "fault", "on").
+          get_stats()["hears"]) and the microphone has no fault ("off", "loading", "fault", "on"). Speech recognition
+          that stopped is a "fault" too, with what happened under "recogniser" (asr_process.Recognisers.status).
         speaks: Heliox's chosen voice can make sound now: the system voice always, a local voice once loaded
           ("loading" while it loads, "not_loaded" before its first sentence, "system_voice" while a failed local voice
           is replaced by the system voice). Whether a speaker is attached is not known here; a changed output device
@@ -13434,6 +13436,8 @@ class PilotServer:
         notice = str(getattr(listener, "capture_notice", "") or "") if running else ""
         if not running:
             hears = {"ok": False, "state": "off", "reason": "Voice listening is off."}
+        elif (recogniser := listener.get_stats().get("recogniser") or {}).get("stopped"):
+            hears = {"ok": False, "state": "fault", "reason": recogniser["message"], "recogniser": recogniser}
         elif notice:
             hears = {"ok": False, "state": "fault", "reason": notice}
         elif not bool(listener.get_stats().get("hears")):
@@ -16811,6 +16815,10 @@ class PilotServer:
             await self._bounded_stop_step("local voice worker", local_voice_manager().shutdown())
         except Exception:
             logger.warning("Could not stop the local voice worker", exc_info=True)
+        # The recognisers' process: closing its pipe ends it. Killed with the daemon, it ends by itself.
+        from pilot.system.asr_process import recognisers
+
+        await self._bounded_stop_step("speech recognisers", asyncio.to_thread(recognisers().close))
         supervision_hook = getattr(self, "_supervision_hook", None)
         if supervision_hook is not None:
             supervision_hook.stop()
@@ -19489,6 +19497,13 @@ class PilotServer:
             # Heliox (a doubtful follow-up is reported with this status too).
             self._prewarm_voice(model=str(data.get("addressed", "")) in WARM_FOR)
         await self._broadcast_notification("voice_status", {"status": status, **data})
+        if status == "recogniser_stopped" and data.get("new"):
+            # Heliox's voice is another process (or the system's), so it can still say that it no longer hears.
+            self._spawn_background_task(
+                self._speak_companion_text(
+                    str(data["message"]), channel=SpeechChannel.TASK_FAILURE, dedupe_key=f"recogniser:{uuid.uuid4()}"
+                )
+            )
         phase_map = {
             "wake_detected": InteractionPhase.UNDERSTANDING,
             "follow_up_detected": InteractionPhase.UNDERSTANDING,
@@ -19629,11 +19644,34 @@ class PilotServer:
         voice_state = local_voice_state(self.config.voice)
         voice_state["follow_up_counts"] = self._follow_up_counts().read()
         if not self._voice_listener:
-            return {"running": False, "message": "Voice listener not initialized", **voice_state}
+            from pilot.system.asr_process import recognisers
+
+            recogniser = await asyncio.to_thread(recognisers().status)  # Settings shows it while listening is off too
+            return {
+                "running": False,
+                "message": "Voice listener not initialized",
+                "recogniser": recogniser,
+                **voice_state,
+            }
         return {**self._voice_listener.get_stats(), **voice_state}
+
+    async def _handle_voice_recogniser_retry(self, params: dict, ws: ServerConnection) -> dict:
+        """The person's "Try again" after speech recognition stopped: one more try, now when listening is on."""
+        from pilot.system.asr_process import recognisers
+
+        hearing = recognisers()
+        if not (await asyncio.to_thread(hearing.status))["stopped"]:
+            return {"status": "ok", "message": "Speech recognition is not stopped."}
+        await asyncio.to_thread(hearing.record.one_more_try)
+        listener = self._voice_listener
+        if listener is not None and listener.is_running:
+            listener.try_recognisers_again()
+            return {"status": "ok", "message": "Starting speech recognition again."}
+        return {"status": "ok", "message": "Speech recognition starts again when you turn listening on."}
 
     async def _handle_voice_recognition_test(self, params: dict, ws: ServerConnection) -> dict:
         """Capture one utterance and return its transcript without executing it."""
+        from pilot.system.asr_process import recognisers
         from pilot.system.voice import ContinuousVoiceListener
 
         try:
@@ -19650,6 +19688,9 @@ class PilotServer:
                 return {"status": "error", "message": start_result}
 
         try:
+            recogniser = await asyncio.to_thread(recognisers().status)
+            if recogniser["stopped"]:
+                return {"status": "error", "message": recogniser["message"]}
             result = await listener.capture_diagnostic(timeout_seconds)
             return {"status": "ok", **result}
         except TimeoutError:
