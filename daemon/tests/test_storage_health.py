@@ -395,33 +395,37 @@ def test_an_io_error_is_answered_in_both_request_forms():
 
 async def test_a_request_while_the_folder_is_blocked_checks_it_at_once_not_in_30_s(health, monkeypatch, tmp_path):
     """CI: ready came 29.1 s after the folder became writable, the 30 s recheck. A person who has fixed the folder
-    and asks for something (or whose window reconnects) now gets it checked at once."""
+    and asks for something (or whose window reconnects) now gets it checked at once. Counted, not timed: the timer
+    here never comes due, so a second check can only be the one the request asked for."""
     from unittest.mock import AsyncMock
 
     from pilot import server as server_module
+    from pilot.timeouts import bounded
 
-    checks = iter([OSError(errno.EROFS, "Read-only file system"), None])
-    monkeypatch.setattr(storage_health, "preflight", lambda _folder: next(checks))
-    monkeypatch.setattr(server_module, "STORAGE_RECHECK_SECONDS", 30.0)
+    checks: list[object] = []
+
+    def preflight(folder):
+        checks.append(folder)
+        return OSError(errno.EROFS, "Read-only file system") if len(checks) == 1 else None
+
+    monkeypatch.setattr(storage_health, "preflight", preflight)
+    monkeypatch.setattr(server_module, "STORAGE_RECHECK_SECONDS", 1e6)
     monkeypatch.setattr(server_module, "STORAGE_RECHECK_MIN_GAP_SECONDS", 0.0)
     monkeypatch.setattr("pilot.config.RUNTIME_DIR", tmp_path / "runtime")
     monkeypatch.setattr(server_module, "ensure_dirs", lambda: None)
     config = PilotConfig()
     config.server.host, config.server.port = "127.0.0.1", 0
     server = PilotServer(config)
-    server.initialize = AsyncMock()
+    initialized = asyncio.Event()
+    server.initialize = AsyncMock(side_effect=initialized.set)
     server._broadcast_notification = AsyncMock()
     await server.start()
     try:
         assert server._startup.state == "waiting_for_storage"
-        loop = asyncio.get_running_loop()
-        began = loop.time()
+        assert len(checks) == 1  # start's own check; nobody has asked yet
         await server._handle_startup_status({}, None)  # the window asks how start-up is going
-        for _ in range(200):
-            if server.initialize.await_count:
-                break
-            await asyncio.sleep(0.01)
+        await bounded(initialized.wait(), timeout=60)  # an end for a broken recheck, not what is measured
         server.initialize.assert_awaited_once()
-        assert loop.time() - began < 2.0  # not the 30 s recheck
+        assert len(checks) == 2  # the request's one check found the folder writable
     finally:
         await server.stop()

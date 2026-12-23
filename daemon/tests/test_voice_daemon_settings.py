@@ -61,6 +61,8 @@ async def test_a_request_on_a_worker_closed_on_purpose_does_not_fail_the_voice()
 class GatedWorker:
     def __init__(self) -> None:
         self.gate = threading.Event()
+        self.making = threading.Event()  # a piece was asked for and is being made
+        self.closed = threading.Event()
         self.asked: list[str] = []
         self.returncode: int | None = None
         self._payload = b""
@@ -75,13 +77,15 @@ class GatedWorker:
     def _close(self) -> None:
         self.stdin.closed = True
         self.returncode = 0
+        self.closed.set()
 
     def _readline(self) -> bytes:
         request = json.loads(self._payload)
         if request.get("op") == "load":
             return b'{"status":"ok","op":"load"}\n'
         self.asked.append(request["text"])
-        self.gate.wait(10)
+        self.making.set()
+        self.gate.wait(60)
         from pathlib import Path
 
         Path(request["output_file"]).write_bytes(b"RIFF-audio")
@@ -99,14 +103,13 @@ class GatedWorker:
 async def test_changing_engine_while_a_piece_is_made_waits_for_it_and_the_voice_stays_usable(monkeypatch):
     monkeypatch.setattr(local_tts_worker, "LOAD_GRACE_SECONDS", 60.0)
     monkeypatch.setattr(local_tts_worker, "trim_silence", lambda path, lead, tail: None)
+    old, new = GatedWorker(), GatedWorker()
+    new.gate.set()  # the new engine's worker answers at once
     workers: list[GatedWorker] = []
 
     def spawn(engine, device, gpu_lease=False):
-        made = GatedWorker()
-        if workers:
-            made.gate.set()  # the new engine's worker answers at once
-        workers.append(made)
-        return made
+        workers.append(new if workers else old)
+        return workers[-1]
 
     manager = LocalTTSWorkerManager(spawn=spawn)
     manager.environ = {}
@@ -117,10 +120,7 @@ async def test_changing_engine_while_a_piece_is_made_waits_for_it_and_the_voice_
         played.append(piece.text)
 
     speaking = asyncio.ensure_future(manager.speak("kokoro_tts", "A long answer.", "af_heart", None, play))
-    for _ in range(500):
-        if workers and workers[0].asked:
-            break
-        await asyncio.sleep(0.01)
+    assert await asyncio.to_thread(old.making.wait, 60)
     # The setting changes under the piece being made (here the device; a change of engine takes the same path).
     local_tts_worker.configure_local_voice(
         SimpleNamespace(tts_engine="kokoro_tts", tts_voice="af_heart", tts_device="cpu")
@@ -129,14 +129,16 @@ async def test_changing_engine_while_a_piece_is_made_waits_for_it_and_the_voice_
     manager.choose_device = None
     for _ in range(10):
         await asyncio.sleep(0)
-    assert manager.process is workers[0] and not workers[0].stdin.closed  # not closed under the piece being made
-    workers[0].gate.set()
+    assert manager.process is old and not old.stdin.closed  # not closed under the piece being made
+    old.gate.set()
     await speaking
-    for _ in range(500):
-        if workers[0].stdin.closed:
-            break
-        await asyncio.sleep(0.01)
-    assert played == ["A long answer."] and workers[0].stdin.closed and not manager.failing
-    await manager.speak("kokoro_tts", "Hello.", "af_heart", None, play)  # the new worker speaks at once
+    assert await asyncio.to_thread(old.closed.wait, 60)
+    assert played == ["A long answer."] and not manager.failing
+    # The new worker loads first, waited for by the load itself. A reply that finds it loading waits only as long as
+    # the last load took (_ready_within_grace) and is spoken by the system voice after that, which a slow computer
+    # reaches: the reply below is one made once the voice is loaded.
+    await manager._load_behind("kokoro_tts", "af_heart")
+    assert manager.loaded and manager.process is new
+    await manager.speak("kokoro_tts", "Hello.", "af_heart", None, play)
     assert len(workers) == 2 and played[-1] == "Hello." and not manager.failing
     await manager.shutdown()

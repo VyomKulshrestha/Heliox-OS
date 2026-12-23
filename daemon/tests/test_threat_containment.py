@@ -39,8 +39,7 @@ from pilot.agents.threat_containment import (
 )
 
 # ---------------------------------------------------------------------------
-# Shared mock for PendingConfirmation — avoids importing pilot.server which
-# starts WebSocket listeners at import time and hangs in CI.
+# Shared mock for PendingConfirmation, so these tests need no daemon module.
 # ---------------------------------------------------------------------------
 
 
@@ -54,13 +53,13 @@ class _MockPendingConfirmation:
         self.confirmed = False
 
 
-# Install a fake 'pilot.server' module so the lazy
-#   `from pilot.server import PendingConfirmation`
-# inside route_and_confirm() never triggers a real server import.
-if "pilot.server" not in sys.modules:
-    _fake_server = types.ModuleType("pilot.server")
-    _fake_server.PendingConfirmation = _MockPendingConfirmation  # type: ignore[attr-defined]
-    sys.modules["pilot.server"] = _fake_server
+@pytest.fixture(autouse=True)
+def _fake_server_module(monkeypatch):
+    """A fake 'pilot.server' for the lazy ``from pilot.server import PendingConfirmation`` in route_and_confirm(), for
+    the length of one test. Never at import: files collected after this one import the real module."""
+    fake = types.ModuleType("pilot.server")
+    fake.PendingConfirmation = _MockPendingConfirmation  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "pilot.server", fake)
 
 
 # ---------------------------------------------------------------------------
