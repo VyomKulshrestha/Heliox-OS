@@ -195,6 +195,25 @@ reaches Live only as text and is not checked: no card, nothing kept, never store
 model. Outside an open conversation Live does not hear it at all. **Fakes only**: unit tests with recognised text;
 no recorded conversation has shown it.
 
+## Knowing when to look at the screen
+
+Heliox looks at the screen less often while nothing happens and not at all while it is locked or off
+([how often](ARCHITECTURE.md#how-often-heliox-looks-at-the-screen)). What each system tells it
+(`daemon/pilot/system/screen_pace.py`):
+
+| | Windows | macOS | Linux, X11 | Linux, Wayland |
+|---|---|---|---|---|
+| Time since the last input | `GetLastInputInfo` | Quartz, no permission needed | The X server's MIT-SCREEN-SAVER extension (python-xlib), else GNOME's idle monitor | GNOME's idle monitor over D-Bus. KDE, sway and others: nothing Heliox uses |
+| Another window in front | The window's handle | The window's number in the Quartz list | `_NET_ACTIVE_WINDOW` | Nothing |
+| Locked | The session's lock flag | The console session's lock key | logind's LockedHint, then the desktop's screensaver, over D-Bus | As X11 |
+| Display off or asleep | Windows reports each change | The main display is asleep | Every connected display's `dpms` in `/sys/class/drm` says Off | As X11 |
+| Needs | Nothing more | The `macos` extra | The `linux` extra for D-Bus; python-xlib, which the `automation` and `supervision` extras bring | The `linux` extra |
+| How it is known | Each answer read once on the owner's machine. Locking, the display going off and coming back: Fakes only | Fakes only | Fakes only | Fakes only |
+
+Where there is no idle time, the loops that take pictures slow down less (at most four times their interval) and Live's
+read of the field you type in does not slow down. Where the lock or the display cannot be told, Heliox goes on looking,
+at the slowed interval. Input after the display was reported off counts as someone being there, as in a remote session.
+
 ## What Live costs to keep running
 
 A person on an 8 GB machine needs to know what keeping Live on costs. The Live cost workflow (`.github/workflows/live-cost.yml`: on a push

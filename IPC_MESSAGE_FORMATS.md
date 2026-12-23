@@ -2032,7 +2032,9 @@ Return the currently active application name.
 Return screen vision statistics.
 
 **Params:** `{}`
-**Result:** stats dict.
+**Result:** stats dict. `interval_seconds` is the setting. `current_interval_seconds` is the interval now: the same
+while the person is active, longer while nothing changes. `not_looking` is `"locked"` or `"display_off"` while no
+picture is taken for that reason, else `""`.
 
 #### `screen_vision_toggle`
 Start or stop the screen vision agent.

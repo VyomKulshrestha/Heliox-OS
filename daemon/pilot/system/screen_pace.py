@@ -58,6 +58,8 @@ BATTERY_SECONDS = 30.0  # the battery is asked about at most this often
 READ_TIMEOUT_SECONDS = 1.0
 CHANGED_WORDS = 4  # more words than this differ between two reads of the screen: more than its clock moved on
 
+TIMER_SLACK_SECONDS = 0.05  # a timer that fires a moment early still counts, so an active loop never skips a beat
+
 LOCKED = "locked"
 DISPLAY_OFF = "display_off"
 
@@ -256,7 +258,7 @@ class LoopPace:
     async def due(self, base: float, most: float | None = None) -> bool:
         """Whether to look now. True counts as the look."""
         waited = self.shared.clock() - self._last
-        slack = base * 0.05  # a timer that fires a moment early still counts, so an active loop never skips a beat
+        slack = min(base * 0.05, TIMER_SLACK_SECONDS)
         if waited < base - slack:
             return False
         ready = waited >= self.interval(base, most) - slack

@@ -562,6 +562,46 @@ App-Paths, PATH, and registered apps; macOS uses Launch Services through
 `open -a`; Linux accepts a PATH executable or a verified `gtk-launch` desktop
 entry. No launcher reports success merely because a shell command was issued.
 
+### How often Heliox looks at the screen
+
+While you are active, Heliox takes a picture of the screen every 3 seconds (the Capture Interval in Settings).
+After a minute with no input and nothing new, the interval doubles with each unchanged look, up to 30 seconds, and
+the first key, pointer movement, change of window or request it is told of brings it back within about a second. While the computer is
+locked, the display is off, or an app Heliox never reads is in front, it takes no picture at all.
+
+Every loop that looks at the screen by itself follows this one rule (`pilot.system.screen_pace`): screen awareness,
+Live, the periodic screen read of supervision, and the samples of a recording you started. The activity timeline has
+no loop of its own; it takes the window names from screen awareness. A look that a task you asked for needs is taken
+when the task needs it.
+
+The table is computed from the rule, not measured, by `daemon/tests/test_screen_pace.py`, which also checks these
+figures. It counts looks in an hour that starts with the last input, on a screen where nothing changes. "No idle
+time" is a system that does not tell programs when the last input was.
+
+| Loop | Interval while active | Looks in an idle hour before this rule | Now, on mains | Now, on battery | Now, no idle time | Longest wait, on mains | Longest wait, on battery | Longest wait, no idle time |
+|---|---|---|---|---|---|---|---|---|
+| Screen awareness | 3 s | 1,200 | 140 | 82 | 316 | 30 s | 60 s | 12 s |
+| Live, the field being typed in | 0.6 s | 6,000 | 692 | 398 | 6,000 | 6 s | 12 s | 0.6 s |
+| Live, reading the screen (OCR) | 5 s | 720 | 85 | 73 | 190 | 50 s | 60 s | 20 s |
+| Supervision, reading the screen (OCR) | 8 s | 450 | 69 | 69 | 119 | 60 s | 60 s | 32 s |
+
+The longest wait is the worst case for noticing something that changes on a screen nobody has touched for at least a
+minute. It is the loop's interval times `CEILING_TIMES` (10), `BATTERY_CEILING_TIMES` (20) or, with no idle time,
+`NO_SIGN_CEILING_TIMES` (4), and never more than `CEILING_SECONDS` (60). On battery the wait is longer because each
+look costs charge and nobody is at the computer. Live asks whether to read the screen only when it looks, so its
+screen read can come one Live look later: at most 56.2 s on mains, 72.2 s on battery and 20.8 s with no idle time,
+from the ceilings and `TICK_SECONDS` (0.2).
+
+Live is not slower for a person who is typing. Its interval stays 0.6 seconds until a minute has passed with no input.
+After that it checks for input every 0.6 seconds, so the first key after a pause is noticed as soon as it was before,
+and with no idle time to go by, its read of the field never slows down. The samples of a recording go from 0.2 to at
+most 0.6 seconds apart, so the one before a click is still fresh enough to use.
+
+While a loop has slowed down, it checks for signs of activity once a second (`SIGN_SECONDS`) without looking at the
+screen; while the screen is locked or off, every two seconds (`STOPPED_SECONDS`). The signs say when something
+happened and never what: no key, text or title is read for them. [Platform support](PLATFORM_SUPPORT.md) lists what
+each system can tell.
+
 ### Neural intent research boundary
 
 The optional `pilot-neurod` process is an acquisition and decoder gateway, not
