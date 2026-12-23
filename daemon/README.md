@@ -1,5 +1,7 @@
 # Heliox OS Daemon
 
+<!-- mcp-name: io.github.VyomKulshrestha/heliox-os -->
+
 Python backend for Heliox OS, an open-source desktop agent. It provides the
 append-only experience ledger, durable task loop, temporal context, companion
 coordination, hybrid world model, verified online learning, strategy/evolution

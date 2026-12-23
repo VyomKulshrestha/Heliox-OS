@@ -36,6 +36,26 @@ For a source checkout, replace the command with the Python environment in
 which `daemon` was installed, or run `python -m pilot.mcp_server` from that
 environment.
 
+A client that starts servers from their published package runs the same server
+with the package's own command:
+
+```bash
+uvx pilot-daemon mcp
+```
+
+As a host configuration, that is `"command": "uvx"` with
+`"args": ["pilot-daemon", "mcp"]`. In an environment where the package is
+already installed, `pilot-daemon mcp` is enough. It takes the same options as
+`heliox-mcp` (`--daemon-url`, `--token-file`), and works the same way on
+Windows, macOS and Linux.
+
+`pilot-daemon mcp` speaks MCP over standard input and output. It starts no
+daemon and opens no port. While Heliox is not running, the server still lists its
+tools, and each call to one fails with "Cannot connect to Heliox OS. Start the
+desktop app or daemon first." or "Cannot connect to the local Heliox daemon.
+Start Heliox OS and try again." Once Heliox runs, the next call works without
+restarting the server.
+
 The server exposes nine tools:
 
 | Tool | Effect |

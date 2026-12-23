@@ -243,6 +243,19 @@ async def test_daemon_client_fails_cleanly_when_daemon_has_not_created_token(
 
 
 @pytest.mark.asyncio
+async def test_a_client_is_told_in_plain_words_that_heliox_is_not_running(tmp_path: Path) -> None:
+    daemon = HelioxDaemonClient(uri="ws://127.0.0.1:9", token_file=tmp_path / "missing")
+
+    async with Client(create_mcp_server(daemon)) as client:
+        listed = await client.list_tools()
+        answer = await client.call_tool("heliox_health", {})
+
+    assert len(listed.tools) == 9
+    assert answer.is_error
+    assert "Cannot connect to Heliox OS. Start the desktop app or daemon first." in answer.content[0].text
+
+
+@pytest.mark.asyncio
 async def test_official_mcp_client_reaches_role_scoped_daemon_dispatch(tmp_path: Path) -> None:
     token_file = tmp_path / "mcp_auth_token"
     token_file.write_text("mcp-secret", encoding="utf-8")

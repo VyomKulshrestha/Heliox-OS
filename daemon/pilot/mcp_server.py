@@ -22,6 +22,7 @@ from urllib.parse import urlsplit
 
 import websockets
 from mcp.server import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp_types import ToolAnnotations
 from pydantic import Field, StringConstraints
 
@@ -90,8 +91,12 @@ _CANCEL = ToolAnnotations(
 )
 
 
-class DaemonRpcError(RuntimeError):
-    """A safe, user-visible local daemon connection or RPC failure."""
+class DaemonRpcError(ToolError):
+    """A safe, user-visible local daemon connection or RPC failure.
+
+    A ToolError, because the MCP library passes only those sentences on to the client: any other exception reaches it as
+    "Error executing tool heliox_health" without the reason.
+    """
 
 
 class RpcClient(Protocol):
@@ -394,11 +399,12 @@ def create_mcp_server(client: RpcClient | None = None) -> MCPServer:
     return mcp
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description="Run the local Heliox OS MCP server over stdio")
+def main(argv: list[str] | None = None, *, prog: str | None = None) -> None:
+    """``heliox-mcp``, ``python -m pilot.mcp_server`` and ``pilot-daemon mcp`` (pilot.command)."""
+    parser = argparse.ArgumentParser(prog=prog, description="Run the local Heliox OS MCP server over stdio")
     parser.add_argument("--daemon-url", default=None, help="Override the local daemon WebSocket URL")
     parser.add_argument("--token-file", default=None, help="Override the rotated MCP token file")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     logging.basicConfig(level=logging.WARNING)
     server = create_mcp_server(HelioxDaemonClient(uri=args.daemon_url, token_file=args.token_file))
     server.run(transport="stdio")

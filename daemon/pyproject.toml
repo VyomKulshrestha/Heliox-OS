@@ -223,7 +223,7 @@ Changelog = "https://github.com/VyomKulshrestha/Heliox-OS/blob/main/changelog.md
 Issues = "https://github.com/VyomKulshrestha/Heliox-OS/issues"
 
 [project.scripts]
-pilot-daemon = "pilot.server:main"
+pilot-daemon = "pilot.command:main"
 pilot-neurod = "pilot.neural.rpc_client:main"
 pilot-neurod-export = "pilot.neural.recording:export_main"
 pilot-neurod-benchmark = "pilot.neural.benchmark:main"
