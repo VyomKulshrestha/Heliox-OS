@@ -28,7 +28,12 @@ contract tests walk the action catalog against them.
 - **System schedules.** `schedule_create` takes one structured schedule (`pilot.system.schedule_form`) with the same
   meaning on Windows, macOS and Linux, in the computer's local time, and one program with its arguments. Task names,
   schedules and commands are checked before anything changes; pipes, redirects, variables, wildcards and several
-  commands are refused, and so is a schedule the system cannot run exactly as asked. On Windows and macOS no shell reads
+  commands are refused, and so is a schedule the system cannot run exactly as asked. A task Heliox cannot recognise as
+  its own is never replaced; one it made is, and the card says so. The rules of a shell command run now hold for the
+  scheduled one: the commands blocked in Settings (checked before the card and again when the step runs; the program is
+  compared by its name too), the flag a command such as `rm` or `taskkill` needs, and the dangerous arguments that mark
+  a step irreversible. A program that raises rights (`sudo`, `runas`) is refused. The list of commands a direct shell
+  step may name does not apply, because the usual task is the person's own script; the card always asks instead. On Windows and macOS no shell reads
   the command; in a crontab every argument is quoted. The card says the schedule in words built in code, and the
   read-back afterwards compares the command and the schedule the system holds with the approved ones.
 - **Places the system runs by itself.** A write into a start-up or auto-run place (the Startup and Start Menu

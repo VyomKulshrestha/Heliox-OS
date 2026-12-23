@@ -21,6 +21,7 @@ import pytest
 
 from pilot.actions import Action, ActionPlan, ActionResult, ActionType, ScheduleParams
 from pilot.agents.executor import Executor
+from pilot.agents.left_out import steps_left_out
 from pilot.agents.planner import Planner, _schedule_refused
 from pilot.agents.verifier import Verifier
 from pilot.config import PilotConfig
@@ -405,6 +406,55 @@ async def test_a_command_only_a_shell_understands_is_refused(system, platform, c
     assert fake.calls == []
 
 
+# ── the rules a shell command run now obeys ──
+
+
+@pytest.mark.parametrize("platform", SYSTEMS)
+@pytest.mark.parametrize("command", ["robocopy a b", "ROBOCOPY.exe a b", '"/opt/tools/robocopy" a b'])
+def test_a_command_the_person_blocked_is_refused_before_the_card(system, platform, command):
+    system(platform)
+    config = PilotConfig()
+    config.restrictions.blocked_commands = ["robocopy"]
+    left = steps_left_out(ActionValidator(config), [_action({"every": "day", "at": "09:00"}, command=command)])
+    assert left[0].reason == "I can't schedule robocopy, because you have blocked that command in Settings."
+    config.restrictions.blocked_commands = ["rob", "copy", ""]
+    assert steps_left_out(ActionValidator(config), [_action({"every": "day", "at": "09:00"}, command=command)]) == {}
+
+
+@pytest.mark.parametrize("platform", SYSTEMS)
+async def test_the_handler_asks_again_whether_the_command_is_blocked(system, platform):
+    fake = system(platform)
+    executor = MagicMock()
+    executor._config = PilotConfig()
+    executor._config.restrictions.blocked_commands = ["Backup.cmd"]
+    with pytest.raises(ValueError, match="I can't schedule Backup.cmd, because you have blocked that command"):
+        await Executor._exec_schedule_create(executor, _action({"every": "day", "at": "09:00"}))
+    assert fake.calls == []
+
+
+@pytest.mark.parametrize("platform", SYSTEMS)
+@pytest.mark.parametrize("command", ["sudo backup.sh", "/usr/bin/pkexec a", "runas.exe a"])
+def test_a_command_that_raises_rights_is_refused(system, platform, command):
+    system(platform)
+    refused = scheduler.schedule_refusal("nightly", command, {"every": "day", "at": "09:00"}, now=NOW)
+    assert refused == (
+        "I can't schedule a command that asks for administrator rights. A scheduled task runs with your own."
+    )
+
+
+@pytest.mark.parametrize("platform", SYSTEMS)
+def test_an_elevated_command_needs_its_flag_and_dangerous_arguments_mark_the_step(system, platform):
+    system(platform)
+    validator = ActionValidator(PilotConfig())
+    action = _action({"every": "day", "at": "09:00"}, command="rm -rf /srv/cache")
+    assert validator.validate_plan(ActionPlan(actions=[action])) == [
+        "Action [0]: Elevated command 'rm' requires destructive or root flag"
+    ]
+    action.destructive = True
+    assert validator.validate_plan(ActionPlan(actions=[action])) == []
+    assert action.dangerous_flags == ["recursive + force delete"] and action.is_irreversible
+
+
 async def test_awkward_arguments_reach_the_program_as_they_are(system):
     command = "report --title 'a && b; <c> # 100%' \"it's\""
     arguments = ["report", "--title", "a && b; <c> # 100%", "it's"]
@@ -768,6 +818,7 @@ def test_a_refusal_is_said_whole_and_not_tried_again(wrapped):
 async def test_a_stored_step_that_cannot_be_set_is_refused_by_its_handler(system):
     fake = system(Platform.MACOS)
     executor = MagicMock()
+    executor._config = PilotConfig()
     with pytest.raises(ValueError, match="on this Mac"):
         await Executor._exec_schedule_create(executor, _action("@reboot"))
     assert fake.calls == []

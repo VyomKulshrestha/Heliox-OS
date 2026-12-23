@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import re
 import shlex
+from collections.abc import Collection
 from datetime import date, datetime
 from typing import Any
 
@@ -356,6 +357,31 @@ def _outside_quotes(command: str, quotes: str) -> str | None:
     return None if open_quote else "".join(kept)
 
 
+# Programs that run another one with administrator rights: a scheduled task runs with the person's own.
+_ELEVATORS = frozenset({"sudo", "su", "doas", "pkexec", "runas", "gsudo"})
+_PROGRAM_SUFFIX = re.compile(r"\.(?:exe|com|cmd|bat)$")
+
+
+def program_names(program: str) -> set[str]:
+    """The ways a program is named, ignoring case: as written, by its file name, and without a Windows suffix."""
+    written = program.strip().casefold()
+    name = re.split(r"[\\/]", written)[-1]
+    return {written, name, _PROGRAM_SUFFIX.sub("", name)}
+
+
+def blocked_refusal(command: str, blocked: Collection[str], *, windows: bool) -> str:
+    """Why the person's own list of blocked commands keeps this one from being scheduled, or ""."""
+    try:
+        program = split_command(command, windows=windows)[0]
+    except (ValueError, IndexError):
+        return ""  # refused by command_refusal
+    names = program_names(program)
+    hit = next((item for item in blocked if item.strip().casefold() in names or program_names(item) & names), None)
+    if hit is None:
+        return ""
+    return f"I can't schedule {hit}, because you have blocked that command in Settings."
+
+
 def split_command(command: str, *, windows: bool) -> list[str]:
     """A command as its program and arguments. On Windows a program receives its arguments as one text, so the list is
     the program and that text. Raises ValueError when a quote is not closed."""
@@ -408,6 +434,8 @@ def command_refusal(command: str, *, windows: bool) -> str:
             "I can't schedule that command, because the scheduler starts one program and no shell: pipes, redirects, "
             "variables, wildcards and several commands need one. Put them in a script file and I can schedule that file."
         )
+    if program_names(program) & _ELEVATORS:
+        return "I can't schedule a command that asks for administrator rights. A scheduled task runs with your own."
     if not program.strip() or program.startswith("-"):
         return "I can't schedule that command, because it does not start with a program or a script."
     return ""

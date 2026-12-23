@@ -40,6 +40,10 @@ _ONCE_SCRIPT = '[ "$(date +%Y)" = "$1" ] || exit 0; shift; exec "$@"'
 _ONCE_ARGUMENTS = ["/bin/sh", "-c", _ONCE_SCRIPT, "heliox-once"]
 
 
+def on_windows() -> bool:
+    return CURRENT_PLATFORM == Platform.WINDOWS
+
+
 def _has_crontab() -> bool:
     return shutil.which("crontab") is not None
 

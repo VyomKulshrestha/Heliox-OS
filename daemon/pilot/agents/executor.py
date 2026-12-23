@@ -2238,9 +2238,14 @@ class Executor:
     # ======================================================================
 
     async def _exec_schedule_create(self, action: Action) -> str:
-        from pilot.system.scheduler import schedule_create
+        from pilot.system.schedule_form import blocked_refusal
+        from pilot.system.scheduler import on_windows, schedule_create
 
         params: ScheduleParams = action.parameters  # type: ignore[assignment]
+        # Asked again here, as the list may have changed since the plan was checked.
+        blocked = blocked_refusal(params.command, self._config.restrictions.blocked_commands, windows=on_windows())
+        if blocked:
+            raise ValueError(blocked)
         return await schedule_create(params.name, params.command, params.schedule)
 
     async def _exec_schedule_list(self, action: Action) -> str:
