@@ -78,7 +78,8 @@ LIVE_ON = "Okay, I'm with you. I'll point out slips as you work, at your pauses,
 # guard, so the question goes to the window. Nothing else is said until the change has applied.
 APPROVE_IN_WINDOW = "I've put that in Heliox's window for you to approve."
 OPEN_TO_APPROVE = "Open Heliox and approve it there."
-# The same for Live, which also needs the choice of apps before it reads anything.
+# The same for Live, which also needs a choice of apps that lets it read something: made on the first-run screen or in
+# Settings, before Live or after it.
 LIVE_WAITS_FOR_APPS = (
     "Live is waiting for your approval in Heliox's window. It reads nothing until you also choose there which apps it "
     "may read."
@@ -86,6 +87,30 @@ LIVE_WAITS_FOR_APPS = (
 LIVE_OPEN_FOR_APPS = (
     "Live needs your approval: open Heliox and approve it there. It reads nothing until you also choose which apps it "
     "may read."
+)
+LIVE_WAITS_AFTER_NONE = (
+    'Live is waiting for your approval in Heliox\'s window. You chose "None for now", so it reads nothing until you '
+    "also choose apps there."
+)
+LIVE_OPEN_AFTER_NONE = (
+    'Live needs your approval: open Heliox and approve it there. You chose "None for now", so it reads nothing until '
+    "you also choose apps."
+)
+LIVE_WAITS_LIST_EMPTY = (
+    "Live is waiting for your approval in Heliox's window. Your list of apps is empty, so it reads nothing until you "
+    "add one there."
+)
+LIVE_OPEN_LIST_EMPTY = (
+    "Live needs your approval: open Heliox and approve it there. Your list of apps is empty, so it reads nothing until "
+    "you add one."
+)
+LIVE_WAITS_SETTING_BROKEN = (
+    "Live is waiting for your approval in Heliox's window. Its settings can't be read, so it reads nothing. Settings "
+    "says why."
+)
+LIVE_OPEN_SETTING_BROKEN = (
+    "Live needs your approval: open Heliox and approve it there. Its settings can't be read, so it reads nothing. "
+    "Settings says why."
 )
 LIVE_WAITS = "Live is waiting for your approval in Heliox's window. It stays off until you approve it there."
 LIVE_OPEN = "Live needs your approval: open Heliox and approve it there. It stays off until then."
@@ -131,14 +156,17 @@ def reads_nothing_because(config: Any) -> str:
 
 def waits_for_approval(config: Any, section: str, values: dict[str, Any], *, window_open: bool) -> str:
     """What is said when a setting asked for in words went to the window for approval: for Live, that it is Live that
-    waits and what it needs before it reads anything."""
+    waits and what it needs before it reads anything, as the choice of apps stands (``reads_nothing_because``)."""
     if section != "live" or values.get("enabled") is not True:
         return APPROVE_IN_WINDOW if window_open else OPEN_TO_APPROVE
-    from pilot.live.focused_text_policy import access_of
-
-    if access_of(config).reads_nothing:
-        return LIVE_WAITS_FOR_APPS if window_open else LIVE_OPEN_FOR_APPS
-    return LIVE_WAITS if window_open else LIVE_OPEN
+    waits, opens = {
+        "": (LIVE_WAITS, LIVE_OPEN),
+        LIVE_NOT_CHOSEN: (LIVE_WAITS_FOR_APPS, LIVE_OPEN_FOR_APPS),
+        LIVE_NONE: (LIVE_WAITS_AFTER_NONE, LIVE_OPEN_AFTER_NONE),
+        LIVE_LIST_EMPTY: (LIVE_WAITS_LIST_EMPTY, LIVE_OPEN_LIST_EMPTY),
+        LIVE_SETTING_BROKEN: (LIVE_WAITS_SETTING_BROKEN, LIVE_OPEN_SETTING_BROKEN),
+    }[reads_nothing_because(config)]
+    return waits if window_open else opens
 
 
 # (pattern, group, section, values, reply). A reply may depend on the config as it was before the change.

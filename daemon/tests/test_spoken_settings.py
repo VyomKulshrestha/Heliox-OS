@@ -213,16 +213,28 @@ async def test_turning_live_on_for_the_first_time_asks_in_the_window(tmp_path, m
 
 
 @pytest.mark.parametrize("window_open", [True, False])
-@pytest.mark.parametrize("app_mode", ["not_chosen", "every_app_except"])
-def test_what_waits_for_approval_is_named_and_what_it_needs(window_open, app_mode):
-    """ "turn on Live": the reply says that Live waits for a click, and that apps are to be chosen when they are not."""
+@pytest.mark.parametrize(
+    ("app_mode", "needs"),
+    [
+        ("", "until you also choose"),
+        ("none", 'You chose "None for now", so it reads nothing until you also choose apps'),
+        ("only", "Your list of apps is empty, so it reads nothing until you add one"),
+        ("typo", "Its settings can't be read, so it reads nothing"),
+        ("only, with an app", ""),
+        ("except", ""),
+    ],
+)
+def test_what_waits_for_approval_is_named_and_what_it_needs(window_open, app_mode, needs):
+    """ "turn on Live": the reply says that Live waits for a click, and what it needs as the choice of apps stands: nothing
+    when the person already chose, on the first-run screen or in Settings."""
     from pilot.conversation.layer import SPOKEN_WORD_CAP
-    from pilot.live.focused_text_policy import EVERY_APP_EXCEPT, NOT_CHOSEN
 
     config = PilotConfig()
-    config.live.app_mode = NOT_CHOSEN if app_mode == "not_chosen" else EVERY_APP_EXCEPT
+    config.live.app_mode = app_mode.partition(",")[0]
+    config.live.only_apps = ["Word"] if "with" in app_mode else []
     said = said_as.waits_for_approval(config, "live", {"enabled": True}, window_open=window_open)
     assert said.startswith("Live ") and "approv" in said and len(said.split()) <= SPOKEN_WORD_CAP
-    assert ("choose" in said and "which apps" in said) is (app_mode == "not_chosen")
+    assert needs in said
+    assert ("reads nothing" in said) is bool(needs)  # with a choice that allows reading, only the approval is waiting
     other = said_as.waits_for_approval(config, "timeline", {"enabled": True}, window_open=window_open)
     assert other == (said_as.APPROVE_IN_WINDOW if window_open else said_as.OPEN_TO_APPROVE)
