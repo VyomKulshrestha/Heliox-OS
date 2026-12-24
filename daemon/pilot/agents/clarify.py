@@ -224,10 +224,11 @@ def _listed(
     wanted: Callable[[str], bool],
     clock: Callable[[], float],
     cut: list[bool] | None = None,
+    closed: Callable[[str], bool] | None = None,
 ) -> list[Path]:
     """The files (or folders) under ``folders`` whose name ``wanted`` accepts, nearest first. Each folder comes with
     how deep to look. Hidden, build and cache folders are passed over, as in the file finder. ``cut`` gets an entry
-    when the look ended before every folder was seen."""
+    when the look ended before every folder was seen. A folder that is ``closed`` is not opened."""
     deadline = clock() + SEARCH_SECONDS
     queue: deque[tuple[Path, int]] = deque(folders)
     found: list[Path] = []
@@ -239,6 +240,8 @@ def _listed(
         if key in visited:
             continue
         visited.add(key)
+        if closed is not None and closed(str(folder)):
+            continue
         try:
             entries = sorted(os.scandir(folder), key=lambda entry: entry.name.casefold())
         except OSError:
@@ -282,13 +285,15 @@ def _identical(paths: Sequence[str]) -> bool:
 @dataclass
 class Clarifier:
     """Finds what a plan guessed at. ``roots``: the person's folders; ``triggers``: the stored triggers a request
-    names, as (id, the words it is said with, the words it is shown with). Both are given, so nothing here knows where
+    names, as (id, the words it is said with, the words it is shown with); ``protected``: the folders the person
+    protected (Settings), which a search of Heliox's own does not open. All are given, so nothing here knows where
     anything is kept."""
 
     roots: Callable[[], list[Path]]
     triggers: Callable[[str], list[tuple[str, str, str]]] = lambda request: []
     now: Callable[[], datetime] = datetime.now
     clock: Callable[[], float] = time.monotonic
+    protected: Callable[[], Sequence[str]] = list
 
     def find(
         self, request: str, plan: ActionPlan, *, settled_by: Sequence[str] = (), near: Sequence[str] = ()

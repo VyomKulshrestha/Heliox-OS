@@ -1672,6 +1672,14 @@ sentence that says what was looked for and where: "I found no file with "report"
 so nothing was deleted. Which folder is it in?" A near match is named and never taken. This holds for delete, move, copy
 and read; when the words name no file this way, the planner's own sentence stays.
 
+The folders of the file finder are Desktop, Documents, Downloads, Pictures, Music and Videos in the home folder, those of
+them that exist, and on any system each folder there whose name starts with OneDrive; four folders deep, hidden, build
+and cache folders left out. (macOS keeps films in Movies, which is not among them.) This search follows from the request
+and reads names and dates only: no window, title or clipboard. It does not open a protected folder (Settings) or one of
+Heliox's own: a request that names a protected folder gets "I don't look in your Private folder, because it is protected,
+so nothing was deleted." Files are opened in one case: two to four that fit a request to read or copy, all of one size,
+are compared byte by byte on this computer.
+
 **The question** is worded in code, the same for every model: "Which report do you mean, report-march.docx or
 report-april.docx?" Files of one name are told apart by their folder ("the one in Documents or the one in
 Downloads"). Aloud it is "Which report do you mean, report march or report april?", within the spoken word cap; names

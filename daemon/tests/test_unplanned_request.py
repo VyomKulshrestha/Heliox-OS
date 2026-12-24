@@ -123,6 +123,46 @@ def test_none_and_too_many_get_one_sentence_that_says_what_and_where(look, docs)
         assert ear_faults(said.spoken) == [] and len(said.spoken.split()) <= 25
 
 
+def test_a_protected_folder_and_helioxs_own_are_not_opened(tmp_path, docs, monkeypatch):  # noqa: F811
+    """The look obeys the folders the person protected and those no step may read, and opens no file."""
+    import builtins
+
+    from pilot.security import validator
+
+    private = docs / "Private"
+    _file(private, "report-secret.txt")
+    _file(docs / "own", "report-token.txt")
+    monkeypatch.setattr(validator, "heliox_private_dirs", lambda: (docs / "own",))
+    opened: list[str] = []
+    real_scan, real_open = os.scandir, builtins.open
+    monkeypatch.setattr(os, "scandir", lambda folder: opened.append(Path(folder).name) or real_scan(folder))
+    protected = [str(private)]
+    finder = Clarifier(roots=lambda: [docs], now=lambda: NOW, protected=lambda: protected)
+
+    def look(request: str, **more):
+        return finder.find(request, _plan(explanation=FULL_STOP), **more)
+
+    none = look("Delete the report", near=(f"I looked at {private}{os.sep}report-secret.txt.",))
+    assert none.sentence == (
+        'I found no file with "report" in its name in your Documents folder, so nothing was deleted. '
+        "Which folder is it in? I don't look in protected folders."
+    )
+    assert opened == ["Documents"] and "secret" not in none.sentence + none.kept
+    named = look(f"Read the report in {private}")
+    assert named.sentence == "I don't look in your Private folder, because it is protected, so nothing was opened."
+    assert opened == ["Documents"]
+    report = _file(docs, "report-april.docx")
+
+    def no_file(path, *args, **kwargs):
+        assert "report" not in str(path), "a file was opened"
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "open", no_file)
+    assert look("Delete the report").candidate.value == report
+    protected.clear()  # taken off the list: found again
+    assert len(look("Delete the report").candidates) == 2
+
+
 def test_a_near_match_is_named_and_never_taken(look, docs):  # noqa: F811
     _file(docs, "report-april.docx")
     near = look("Delete the quarterly report")

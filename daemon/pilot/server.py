@@ -4237,7 +4237,11 @@ class PilotServer:
         from pilot.system.triggers import candidates
 
         finder = self._file_finder
-        return Clarifier(roots=finder.roots if finder is not None else list, triggers=candidates)
+        return Clarifier(
+            roots=finder.roots if finder is not None else list,
+            triggers=candidates,
+            protected=lambda: self.config.restrictions.protected_folders,
+        )
 
     def _question_counts(self) -> Any:
         """The question counts in the state folder (pilot.conversation.open_question)."""
