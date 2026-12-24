@@ -368,3 +368,13 @@ def test_the_list_under_a_question_shows_what_was_asked_about():
         "I have no reading of the processor yet; ask me again in a moment."
     )
     assert "100.0% of the whole processor" in shown("cpu", "PID=     7  CPU=104.0%  MEM=  1.0%  render")
+
+
+def test_a_plan_that_reads_several_files_shows_each():
+    read = [_result(ActionType.FILE_READ, FileParams(path=f"/w/{name}.txt"), text) for name, text in
+            (("soup", "Leeks."), ("bread", "Flour."))]  # fmt: skip
+    said = plan_said(read, "Read the recipe in /w")
+    assert "soup.txt in w:" in said.shown and "Leeks." in said.shown and "Flour." in said.shown
+    assert said.spoken == "Two files fit that, so I put all of them on the screen."
+    named = plan_said(read, "Read /w/soup.txt and /w/bread.txt")
+    assert named.spoken == "I put all of those files on the screen."

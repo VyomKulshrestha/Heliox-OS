@@ -2845,6 +2845,10 @@ def plan_said(results: Sequence[ActionResult], request: str = "") -> Said:
     if len(done) == 1:
         return step_said(done[0], request=request)
     types = {result.action.action_type for result in done}
+    if types <= {ActionType.FILE_READ, ActionType.FILE_PARSE} and len({_read_path(result) for result in done}) > 1:
+        return all_read_said(
+            done, asked_by_name=all(name_of(_read_path(r)).casefold() in request.casefold() for r in done)
+        )
     if len(types) == 1 and next(iter(types)) in _GROUP_VERBS:
         sentence = _group(done)
         return Said(shown=sentence, spoken=for_ear(sentence))
@@ -2870,14 +2874,20 @@ def plan_said(results: Sequence[ActionResult], request: str = "") -> Said:
     return outcome
 
 
-def all_read_said(results: Sequence[ActionResult]) -> Said:
-    """A read whose request fitted several files: each one's answer under its name and folder, and one sentence aloud."""
+def _read_path(result: ActionResult) -> str:
+    return str(getattr(result.action.parameters, "path", "") or result.action.target)
+
+
+def all_read_said(results: Sequence[ActionResult], *, asked_by_name: bool = False) -> Said:
+    """Several files read: each one's answer under its name and folder, and one sentence aloud. ``asked_by_name``: the
+    request named each of them; otherwise it fitted them all."""
     parts = []
     for result in results:
-        path = str(getattr(result.action.parameters, "path", "") or result.action.target)
+        path = _read_path(result)
         parts.append(f"{name_of(path)} in {folder_of(path)}:\n{step_said(result).shown}")
     count = {2: "Two", 3: "Three", 4: "Four"}.get(len(results), str(len(results)))
-    return Said(shown="\n\n".join(parts), spoken=f"{count} files fit that, so I put all of them on the screen.")
+    fit = f"{count} files fit that, so I put all of them on the screen."
+    return Said(shown="\n\n".join(parts), spoken="I put all of those files on the screen." if asked_by_name else fit)
 
 
 def job_waits_sentence(goal: str, *, step: str = "", more: int = 0) -> str:
