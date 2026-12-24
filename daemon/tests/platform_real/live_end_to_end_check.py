@@ -446,7 +446,7 @@ def main() -> int:
     parser.add_argument("--wayland", action="store_true")
     parser.add_argument("--python", default="/usr/bin/python3")
     args = parser.parse_args()
-    with tempfile.TemporaryDirectory(prefix="heliox-live-e2e-") as folder:
+    with tempfile.TemporaryDirectory(prefix="heliox-live-e2e-", ignore_cleanup_errors=True) as folder:
         if sys.platform == "darwin":
             asyncio.run(macos(Path(folder)))
         elif sys.platform.startswith("linux"):
