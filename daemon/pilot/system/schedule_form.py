@@ -336,6 +336,33 @@ def refusal(value: Any, *, cron: bool, where: str, now: datetime | None = None) 
     return ""
 
 
+_DAY_NAME = "|".join(f"{day}s?" for day in WEEKDAYS)
+_ASKED_INTERVAL = re.compile(
+    r"^\W*(?:(?:hey|ok|okay|heliox|please|can you|could you),? )*(?:run|start|launch|execute|schedule)\b.*\bevery "
+    r"(?P<count>\d{1,4}) ?(?P<unit>minute|min|hour|hr)s?"
+    rf"(?: (?:only )?(?:on )?(?P<days>week ?days|weekends?|(?:{_DAY_NAME})(?:(?:,? and |, ?| )(?:{_DAY_NAME}))*)(?: only)?)?$",
+    re.IGNORECASE,
+)
+
+
+def asked_interval(request: str) -> dict[str, Any] | None:
+    """The interval a request to run something ends with ("... every 45 minutes on weekdays"), in the form a plan
+    writes it, its days beside it; None for any other wording."""
+    found = _ASKED_INTERVAL.match(" ".join(str(request or "").split()).rstrip(" .!?"))
+    if found is None:
+        return None
+    unit = "hours" if found["unit"].casefold().startswith("h") else "minutes"
+    form: dict[str, Any] = {"every": unit, "count": int(found["count"])}
+    said = (found["days"] or "").casefold().replace(" ", "")
+    if said.startswith("weekday"):
+        form["on"] = list(_WORKDAYS)
+    elif said.startswith("weekend"):
+        form["on"] = list(WEEKDAYS[5:])
+    elif said:
+        form["on"] = [day for day in WEEKDAYS if day in said]
+    return form
+
+
 # ── names and commands ───────────────────────────────────────────────
 
 _NAME = re.compile(r"\w(?:[\w .-]*[\w-])?")

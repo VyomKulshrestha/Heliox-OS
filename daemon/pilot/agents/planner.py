@@ -983,6 +983,15 @@ def _schedule_refused(actions: list[Action]) -> str:
     return ""
 
 
+def _asked_schedule_refused(request: str) -> str:
+    """Why the interval a request to run something names cannot be set on this computer, or "": a model that made no
+    plan for it says so in words of its own, and what this computer can do is known in code."""
+    from pilot.system.scheduler import schedule_refusal
+
+    form = schedule_form.asked_interval(request)
+    return schedule_refusal("task", "program", form) if form is not None else ""
+
+
 class Planner:
     """Converts natural language to structured action plans."""
 
@@ -1821,6 +1830,8 @@ class Planner:
                     )
                 if result.error is None and not result.actions:
                     _note_trigger_question(user_input)
+                    if refused := _asked_schedule_refused(_PERSON_WORDS.get() or user_input):
+                        return ActionPlan(actions=[], explanation=refused, raw_input=user_input)
 
                 if (
                     result.error is None
