@@ -30,6 +30,12 @@ MAX_BACKUP_BYTES = 200 * 1024 * 1024
 # key -> (label, path relative to DATA_DIR, what it holds)
 STORES: dict[str, tuple[str, str, str]] = {
     "timeline": ("Activity timeline", "timeline", "Which app and window title were in front, and when."),
+    # Records inside the experience ledger, which holds other things too: cleared through the ledger, never as a file.
+    "noted_windows": (
+        "Apps and windows Heliox noted",
+        "",
+        "Names of the apps you had in front, kept to base suggestions on. Earlier versions kept window titles too.",
+    ),
     "receipts": ("Task receipts", "receipts", "Signed records of what Heliox ran; contents only as hashes."),
     "undo": ("Undo copies", "undo", "Copies of files Heliox changed, kept so tasks can be undone."),
     "notes": ("Notes", "notes.json", "Your quick notes."),
@@ -126,12 +132,16 @@ def human_size(size: int) -> str:
     return f"{size:.1f} GB"
 
 
-def inventory(data_dir: Path, counts: dict[str, int | None]) -> list[dict[str, Any]]:
-    """Each personal store with its size on disk and, where known, how many items it holds."""
+def inventory(
+    data_dir: Path, counts: dict[str, int | None], sizes: dict[str, int] | None = None
+) -> list[dict[str, Any]]:
+    """Each personal store with its size on disk and, where known, how many items it holds. ``sizes``: the bytes of a
+    store that is part of a file with other things in it."""
     rows = []
     for key, (label, relative, about) in STORES.items():
         path = Path(data_dir) / relative
-        size = _size(path) if relative and path.exists() else 0
+        part = (sizes or {}).get(key)
+        size = part if part is not None else _size(path) if relative and path.exists() else 0
         rows.append(
             {
                 "key": key,
@@ -140,7 +150,7 @@ def inventory(data_dir: Path, counts: dict[str, int | None]) -> list[dict[str, A
                 "bytes": size,
                 "size": human_size(size),
                 "items": counts.get(key),
-                "memory_only": not relative,
+                "memory_only": key == "clipboard",
             }
         )
     return rows

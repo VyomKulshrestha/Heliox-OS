@@ -550,7 +550,8 @@ One day at a glance, composed in code from local records.
 `usage` is null while the activity timeline is off.
 
 #### `privacy_inventory` / `privacy_clear` / `timeline_forget`
-`privacy_inventory` lists each personal store under `DATA_DIR` (activity timeline, task
+`privacy_inventory` lists each personal store under `DATA_DIR` (activity timeline, the apps and
+windows Heliox noted in the experience ledger (`noted_windows`), task
 receipts, undo copies, notes, the to-do list, reminders, voice shortcuts, setups, usage
 nudges, quiet hours, conversation history, long-term memory, the live companion's
 relevance and timing) and the in-memory clipboard history as `{"key", "label", "about",

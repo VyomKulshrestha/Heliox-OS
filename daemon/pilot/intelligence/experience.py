@@ -287,19 +287,16 @@ CREATE INDEX IF NOT EXISTS idx_experience_action_sequence
     ON experience_events(action_id, sequence);
 CREATE INDEX IF NOT EXISTS idx_experience_type_sequence
     ON experience_events(event_type, sequence);
-
-CREATE TRIGGER IF NOT EXISTS experience_events_no_update
-BEFORE UPDATE ON experience_events
-BEGIN
-    SELECT RAISE(ABORT, 'experience ledger is append-only');
-END;
-
-CREATE TRIGGER IF NOT EXISTS experience_events_no_delete
-BEFORE DELETE ON experience_events
-BEGIN
-    SELECT RAISE(ABORT, 'experience ledger is append-only');
-END;
 """
+
+_APPEND_ONLY_TRIGGERS = tuple(
+    f"""CREATE TRIGGER IF NOT EXISTS experience_events_no_{change}
+BEFORE {change.upper()} ON experience_events
+BEGIN
+    SELECT RAISE(ABORT, 'experience ledger is append-only');
+END"""
+    for change in ("update", "delete")
+)
 
 _SELECT_COLUMNS = """
 sequence, event_id, event_type, occurred_at, schema_version, session_id,
@@ -318,8 +315,20 @@ def stable_action_idempotency_key(plan_id: str, index: int, action: Any) -> str:
     return f"action:{digest}"
 
 
+# The names of apps and windows Heliox noted by itself: what was in front (observations), and the app a suggestion was
+# about, with the title its reason quoted. Steps and plans the person asked for are not among them.
+_NOTED_WINDOWS = """
+(event_type = 'observation' AND (payload_json LIKE '%"active_app"%' OR payload_json LIKE '%"window_title"%'))
+"""
+_NOTED_IN_SUGGESTIONS = """
+(event_type IN ('suggestion_shown', 'suggestion_feedback')
+ AND (payload_json LIKE '%"context_app"%' OR payload_json LIKE '%"trigger_reason"%'))
+"""
+
+
 class ExperienceLedger:
-    """Append-only SQLite event store with idempotent inserts and redaction."""
+    """Append-only SQLite event store with idempotent inserts and redaction. The one exception is
+    ``forget_noted_windows``, which the person asks for in Your data and approves."""
 
     def __init__(self, db_path: str | Path) -> None:
         self._db_path = Path(db_path)
@@ -344,6 +353,8 @@ class ExperienceLedger:
         await pool.start()
         async with pool.write() as db:
             await db.executescript(SCHEMA_SQL)
+            for trigger in _APPEND_ONLY_TRIGGERS:
+                await db.execute(trigger)
             await db.commit()
         self._pool = pool
 
@@ -478,6 +489,50 @@ class ExperienceLedger:
             row = await cursor.fetchone()
             await cursor.close()
         return int(row[0]) if row else 0
+
+    async def noted_windows(self) -> tuple[int, int]:
+        """(records, bytes) that name an app or a window Heliox noted by itself."""
+
+        async with self._require_pool().read() as db:
+            cursor = await db.execute(
+                "SELECT COUNT(*), COALESCE(SUM(LENGTH(payload_json)), 0) FROM experience_events "
+                f"WHERE {_NOTED_WINDOWS} OR {_NOTED_IN_SUGGESTIONS}"
+            )
+            row = await cursor.fetchone()
+            await cursor.close()
+        return (int(row[0]), int(row[1])) if row else (0, 0)
+
+    async def forget_noted_windows(self) -> int:
+        """Remove the names of apps and windows Heliox noted by itself, and return how many records held one.
+        Observations of what was in front go; a suggestion and its answer stay without the app's name. Every other
+        record is untouched, and the ledger refuses updates and deletes again afterwards. Removed text is overwritten
+        in the file."""
+
+        pool = self._require_pool()
+        async with pool.write() as db:
+            await db.execute("PRAGMA secure_delete=ON")
+            await db.execute("BEGIN IMMEDIATE")
+            try:
+                await db.execute("DROP TRIGGER IF EXISTS experience_events_no_update")
+                await db.execute("DROP TRIGGER IF EXISTS experience_events_no_delete")
+                gone = await db.execute(f"DELETE FROM experience_events WHERE {_NOTED_WINDOWS}")
+                stripped = await db.execute(
+                    "UPDATE experience_events SET payload_json = "
+                    "json_remove(payload_json, '$.context_app', '$.trigger_reason') "
+                    f"WHERE {_NOTED_IN_SUGGESTIONS}"
+                )
+                removed = gone.rowcount + stripped.rowcount
+                for statement in _APPEND_ONLY_TRIGGERS:
+                    await db.execute(statement)
+                await db.commit()
+            except BaseException:
+                await db.rollback()  # the triggers come back with everything else
+                raise
+        try:
+            await pool.checkpoint()  # the log beside the file held the old pages
+        except Exception:
+            logger.warning("The ledger's log could not be folded in yet; it is at the next stop", exc_info=True)
+        return removed
 
     async def list_events(
         self,

@@ -506,7 +506,7 @@
     "goes_elsewhere": "Your model runs on another computer ({where}). When you ask for something, the name and title of the window in front go to it as part of your request.",
     "goes_cloud": "Your model is a cloud model. When you ask for something, the name and title of the window in front go to {where} as part of your request.",
     "goes_cloud_unnamed": "Your model is a cloud model. When you ask for something, the name and title of the window in front go to it as part of your request.",
-    "kept_names": "Window names recorded earlier are kept. Under Your data, \"Clear\" on the activity timeline removes the ones in the timeline. The experience ledger (experience.db in the data folder), which Heliox never deletes from, keeps its own.",
+    "kept_names": "Window names recorded earlier are kept until you clear them, under Your data: \"Activity timeline\" and \"Apps and windows Heliox noted\".",
     "setup_except_now": "Not read now: {apps}. You can change this list in Settings, under Live companion.",
     "setup_only_label": "Apps Heliox may read, one name per line",
     "setup_only_hint": "Heliox reads nothing until this list has an app. You can add more in Settings, under Live companion.",

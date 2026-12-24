@@ -74,7 +74,7 @@ describe("a line of the record", () => {
       "recorded before": "x",
     });
     expect(none).toContain('Changed to "None for now". Live is off. May read: no app, as you chose. By a click');
-    expect(none).toMatch(/Window names recorded earlier are kept\. .*experience ledger/);
+    expect(none).toMatch(/kept until you clear them, .*"Apps and windows Heliox noted"/);
   });
 
   it("keeps a time it cannot read as it was written", () => {

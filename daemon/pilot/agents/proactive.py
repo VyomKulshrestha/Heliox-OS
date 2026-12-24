@@ -378,11 +378,9 @@ class ProactiveSuggestionEngine:
                 ExperienceEventType.OBSERVATION,
                 idempotency_key=f"observation:screen-context:{time.time_ns()}",
                 source="screen_context",
-                payload={
-                    "active_app": current.active_app,
-                    "window_title": current.active_window_title,
-                    "raw_media_excluded": True,
-                },
+                # The app's name is what the online learner counts (its routine patterns). Nothing reads a window's
+                # title from the ledger, so it is not stored.
+                payload={"active_app": current.active_app, "raw_media_excluded": True},
                 provenance={"component": "ProactiveSuggestionEngine._check_patterns"},
                 privacy_class=PrivacyClass.SENSITIVE,
             )
@@ -472,7 +470,8 @@ class ProactiveSuggestionEngine:
                 ExperienceEventType.SUGGESTION_SHOWN,
                 idempotency_key=f"suggestion:{suggestion.suggestion_id}:shown",
                 source="proactive",
-                payload=suggestion.to_dict(),
+                # Without the reason shown on the card, which quotes the window's title.
+                payload={key: value for key, value in suggestion.to_dict().items() if key != "trigger_reason"},
                 confidence=suggestion.learned_relevance,
                 provenance={"component": "ProactiveSuggestionEngine._check_patterns"},
                 privacy_class=PrivacyClass.SENSITIVE,
@@ -552,6 +551,12 @@ class ProactiveSuggestionEngine:
                 for pattern_id, values in sorted(self._feedback.items())
             },
         }
+
+    def forget_windows(self) -> None:
+        """Forget the apps and window titles held in memory: how long each was in front, and the suggestions made."""
+        self._app_dwell_tracker = {}
+        self._last_observation_key = ""
+        self._suggestion_history = []
 
     def reset_learning(self) -> None:
         self._feedback = {}

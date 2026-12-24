@@ -381,6 +381,16 @@ class VerifiedOnlineLearner:
             },
         }
 
+    async def forget_apps(self) -> None:
+        """Forget what holds the name of an app: when each was in front, and what suggestions learned, which is kept per
+        app. What was learned about actions and plans stays."""
+
+        async with self._lock:
+            self._routines.clear()
+            self._routine_epoch = datetime.now(timezone.utc)
+            self._suggestion_features.clear()
+            self._suggestions.reset()
+
     async def reset(self) -> dict[str, Any]:
         """Forget trained state while preserving the immutable audit ledger."""
 

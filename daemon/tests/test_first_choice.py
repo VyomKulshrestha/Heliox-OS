@@ -13,6 +13,7 @@ from pilot.live import consent_record as record_module
 from pilot.live.consent_record import KEPT_NAMES, ConsentRecord, Reading, only_narrows, reads_less
 from pilot.live.first_choice import ASK, CARRIED, CHOSEN, MARKER, NEW, UNREADABLE, settle
 from pilot.live.focused_text_policy import access_of
+from pilot.workflows.privacy import STORES
 
 
 @pytest.fixture
@@ -168,7 +169,7 @@ def test_reading_less_says_what_happens_to_the_names_kept_before(tmp_path, befor
     assert reads_less(before, after) is less
     entry = ConsentRecord(tmp_path / "r.jsonl").add(before, after, record_module.BY_CLICK)
     assert entry.get("recorded before") == (KEPT_NAMES if less else None)
-    assert "Activity timeline" in KEPT_NAMES and "experience.db" in KEPT_NAMES
+    assert all(label in KEPT_NAMES for label in ("Activity timeline", STORES["noted_windows"][0]))
 
 
 def test_the_first_answer_is_written_down_with_live_off_and_only_a_no_may_go_unwritten():

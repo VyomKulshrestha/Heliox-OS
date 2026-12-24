@@ -146,7 +146,10 @@ events for observations, intents, plans, predictions, approvals, actions,
 verification, corrections, suggestions, learning, and terminal outcomes.
 Events carry session, task, user, causal-parent, provenance, confidence, and
 privacy metadata. Action idempotency keys prevent a retry from becoming a
-second training event or a second side effect.
+second training event or a second side effect. Of what is in front it keeps the
+app's name, which the online learner counts, and never a window's title. The
+person can remove those names in Settings > Your data ("Apps and windows Heliox
+noted"); nothing else in the ledger can be changed or deleted.
 
 ### 2. Trace replay and evaluation
 

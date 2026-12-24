@@ -9118,7 +9118,9 @@ class PilotServer:
         """The approval line for emptying one personal store: what it is, how much, in words."""
         from pilot.workflows.privacy import STORES, inventory
 
-        rows = await asyncio.to_thread(inventory, DATA_DIR, await self._privacy_counts())
+        rows = await asyncio.to_thread(
+            inventory, DATA_DIR, await self._privacy_counts(), {"noted_windows": (await self._noted_windows())[1]}
+        )
         row = next((r for r in rows if r["key"] == key), {"label": STORES[key][0], "items": None, "size": "0 B"})
         items = row.get("items")
         amount = (
@@ -9129,7 +9131,12 @@ class PilotServer:
         return {
             "action_type": "delete_data",
             "target": f"Delete {row['label']}",
-            "description": f"{amount} will be deleted from this computer. This cannot be undone.",
+            "description": f"{amount} will be deleted from this computer. This cannot be undone."
+            + (
+                " It removes the names of apps and windows Heliox noted, and what its suggestions learned from them."
+                if key == "noted_windows"
+                else ""
+            ),
             "irreversible": True,
             "undo": {"kind": "not_undoable", "reason": "Deleted data cannot be brought back by Heliox."},
         }
@@ -11013,6 +11020,32 @@ class PilotServer:
         note_change("removed that stretch of your timeline")
         return f"Done. I removed {removed} timeline entr{'y' if removed == 1 else 'ies'} from {label}."
 
+    async def _noted_windows(self) -> tuple[int, int]:
+        """(records, bytes) in the experience ledger that name an app or a window; zeros when it cannot be asked."""
+        try:
+            return await self._experience_ledger.noted_windows()
+        except Exception:
+            logger.debug("Could not count the apps and windows noted", exc_info=True)
+            return 0, 0
+
+    async def _forget_noted_windows(self) -> str:
+        """Remove the names of apps and windows from the ledger and from what was learned with them. "" when done, or
+        why not. Nothing is removed while the learner is still reading the ledger: it would keep what it read."""
+        learner = self._online_learning
+        if self._experience_ledger is None:
+            return "Heliox has not opened that record yet. Try again in a moment."
+        if not getattr(learner, "is_ready", True) and self._late_parts().snapshot().get("online_learning") != "failed":
+            return "Heliox is still loading what it learned. Try again in a moment."
+        await self._experience_ledger.forget_noted_windows()
+        await self._experience_ledger.drain_subscribers()  # an event noted just before is learned, then forgotten
+        if self._proactive is not None:
+            self._proactive.forget_windows()
+        if hasattr(learner, "forget_apps"):
+            await learner.forget_apps()
+        await asyncio.to_thread((DATA_DIR / LEARNER_SNAPSHOT_FILE).unlink, missing_ok=True)
+        await self._save_learner_snapshot()  # the saved state held the names too
+        return ""
+
     async def _privacy_counts(self) -> dict[str, int | None]:
         counts: dict[str, int | None] = {}
         if self._activity_timeline is not None:
@@ -11023,6 +11056,7 @@ class PilotServer:
             counts["undo"] = len(await self._undo_journal.list_tasks(200))
         if self._clipboard_history is not None:
             counts["clipboard"] = len(self._clipboard_history.list())
+        counts["noted_windows"] = (await self._noted_windows())[0]
         counts["live_consent"] = await asyncio.to_thread(self._live_record().count)
         if self._memory is not None:
             try:
@@ -11056,7 +11090,8 @@ class PilotServer:
         from pilot.workflows.privacy import inventory
 
         counts = await self._privacy_counts()
-        return {"status": "ok", "stores": await asyncio.to_thread(inventory, DATA_DIR, counts)}
+        sizes = {"noted_windows": (await self._noted_windows())[1]}
+        return {"status": "ok", "stores": await asyncio.to_thread(inventory, DATA_DIR, counts, sizes)}
 
     async def _handle_privacy_clear(self, params: dict[str, Any], ws: ServerConnection) -> dict:
         """Delete everything in one personal store, after the person approves it in the daemon's dialog, which says
@@ -11072,6 +11107,9 @@ class PilotServer:
             return {"status": "cancelled", "message": "Nothing was deleted."}
         if key == "timeline" and self._activity_timeline is not None:
             await asyncio.to_thread(self._activity_timeline.clear)
+        elif key == "noted_windows":
+            if problem := await self._forget_noted_windows():
+                return {"status": "error", "message": problem}
         elif key == "clipboard":
             if self._clipboard_history is not None:
                 self._clipboard_history.clear()

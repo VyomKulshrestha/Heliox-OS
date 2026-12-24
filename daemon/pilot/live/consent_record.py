@@ -52,10 +52,10 @@ MODE_WORDS = {
     NONE_FOR_NOW: "none for now",
     NOT_CHOSEN: "not chosen yet",
 }
-# Reading less deletes nothing. Which clear action removes what was recorded, and where names stay.
+# Reading less deletes nothing. Which clear actions remove what was recorded.
 KEPT_NAMES = (
-    'Window names recorded earlier are kept. Settings, Your data: Clear on "Activity timeline" removes the ones in the '
-    "timeline. The experience ledger (experience.db in the data folder), which Heliox never deletes from, keeps its own."
+    'Window names recorded earlier are kept until you clear them, in Settings, Your data: "Activity timeline" and '
+    '"Apps and windows Heliox noted".'
 )
 UNKNOWN_MODE = "not understood, so nothing is read"
 

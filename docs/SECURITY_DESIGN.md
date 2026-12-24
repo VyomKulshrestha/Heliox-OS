@@ -90,7 +90,8 @@ grant permission, remove deterministic warnings, or execute by itself.
 
 - The append-only experience ledger redacts secrets and excludes raw camera,
   audio, screen, landmark, and binary payloads by default. Database triggers
-  reject update and delete operations.
+  reject update and delete operations. The one exception is the person's own: "Apps and windows Heliox noted" in Your
+  data, approved in the daemon's dialog, removes the names of apps and windows from it and nothing else.
 - The durable task journal uses hashed resume capabilities and per-action
   execution claims. A completed claim replays its stored result; an interrupted
   or expired claim becomes uncertain and must be reconciled rather than
@@ -621,7 +622,7 @@ fallback and is suppressed when daemon speech already owns the utterance.
 - The choice is asked again after every read (the focused field, a terminal's line, the picture and its text, the keys supervision counts), for the window the read came from and for the window in front by then. If either is refused or has no name, what came back is dropped before anything keeps it, shows it, says it or passes it to a model. A field also says which process it is in, and one in an app Heliox never reads is dropped. The same check follows the pictures of screen awareness and of a recording.
 - Every change of that choice is written to `live_consent.jsonl` in the data folder (time, change, mode, both lists, and how it was done). A change that lets Heliox read more waits for approval in the window, whoever asks for it, and is undone when it cannot be written down. The first answer to "Which apps may Heliox read?" is itself that approval, while Live is off.
 - A new install has chosen nothing. An install that an earlier version ran with (its first run was finished, its last version seen is older than 0.18.0, Live was on, or its data folder holds `pilot.db`) keeps "every app except these", and the record gets one entry that says so. This is decided once, before the daemon opens a store (`pilot.live.first_choice`); a profile where it cannot be told, or that a newer version made, reads nothing until the person chooses.
-- Choosing to let Heliox read less deletes nothing. Names already in the activity timeline go with its "Clear" in Your data. The experience ledger (`experience.db`), an append-only record, keeps the ones suggestions were based on. The entry in the record says both.
+- Choosing to let Heliox read less deletes nothing. Names already kept go with two clear actions in Your data: "Activity timeline", and "Apps and windows Heliox noted" for the app names in the experience ledger that suggestions are based on (earlier versions kept window titles there too; they go with it). The entry in the record names both.
 - What the person says to Heliox, when `listen_to_speech` is on: the same transcript that becomes a command, checked for dates, sums and names.
 - The window in front through OCR only when `ocr_fallback` is on (off by default), at most every 5 s, and only for errors. Windows (`PrintWindow`) and macOS (`screencapture -l`) draw that one window, so a window beside it or over it is not in the picture (`pilot.system.window_picture`). Linux cannot picture one window on X11 and Wayland alike. There "only these apps" reads no picture, and "every app except these" reads the screen only while every window on it, before and after the read, is known and may be read. X11 says which windows are there; Wayland does not, so no picture is read on Wayland.
 

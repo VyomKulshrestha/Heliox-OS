@@ -118,7 +118,7 @@ describe("AppAccess", () => {
     expect(mocks.updateSectionDetailed).toHaveBeenCalledWith("live", { app_mode: "none" });
     expect(await screen.findByText("You chose none for now, so Heliox reads no app by itself.")).toBeTruthy();
     expect(screen.getByText(/Heliox still does what you ask\. It does not know which app is in front/)).toBeTruthy();
-    expect(screen.getByText(/Window names recorded earlier are kept\./)).toBeTruthy();
+    expect(screen.getByText(/Window names recorded earlier are kept until you clear them/)).toBeTruthy();
     expect(screen.queryByRole("list")).toBeNull();
   });
 
