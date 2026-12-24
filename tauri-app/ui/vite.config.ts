@@ -60,6 +60,20 @@ function productionChunk(id: string): string | undefined {
   return "vendor";
 }
 
+// A chunk also takes the modules its own modules import, and the first chunk to claim a module keeps it. The shared
+// packages therefore come first: after them, Svelte's runtime would end up inside the charts chunk.
+const CHUNK_ORDER = [
+  "vendor",
+  "svelte-runtime",
+  "tauri-runtime",
+  "vision-runtime",
+  "content-rendering",
+  "charts",
+  "icons",
+  "settings-panel",
+  "coadaptation",
+];
+
 function enforceProductionChunkBudget(maxBytes = 500 * 1024): Plugin {
   return {
     name: "production-chunk-budget",
@@ -82,6 +96,28 @@ function contentType(file: string) {
   if (file.endsWith(".js")) return "text/javascript";
   if (file.endsWith(".wasm")) return "application/wasm";
   return "application/octet-stream";
+}
+
+// @mediapipe/hands is a plain script: it exports nothing and puts Hands on the object it is called with. Vite 8's
+// bundler takes such a file for a module without exports and refuses the import, so the script is given an object of
+// its own here and that object's Hands is exported. The dev server does the same, because optimizeDeps leaves the
+// package out of pre-bundling.
+function mediapipeHandsModule(): Plugin {
+  const call = "}).call(this);";
+  return {
+    name: "mediapipe-hands-module",
+    transform: {
+      filter: { id: /[\\/]@mediapipe[\\/]hands[\\/]hands\.js(\?|$)/ },
+      handler(code) {
+        const end = code.lastIndexOf(call);
+        if (end === -1) this.error(`@mediapipe/hands no longer ends in "${call}": see mediapipeHandsModule`);
+        return {
+          code: `const scope = {};\n${code.slice(0, end)}}).call(scope);\nexport const Hands = scope.Hands;\n`,
+          map: null,
+        };
+      },
+    },
+  };
 }
 
 function mediapipeHandsAssets(): Plugin {
@@ -542,6 +578,7 @@ export default defineConfig({
   plugins: [
     svelte(),
     svelteTesting(),
+    mediapipeHandsModule(),
     mediapipeHandsAssets(),
     mediapipeTasksVisionAssets(),
     daemonTokenDevPlugin(),
@@ -562,6 +599,7 @@ export default defineConfig({
   // middle of a visual test (CI on f6a1f8e, macOS and Ubuntu). Reading every component up front finds them all.
   optimizeDeps: {
     entries: ["index.html", "src/**/*.svelte"],
+    exclude: ["@mediapipe/hands"], // see mediapipeHandsModule
   },
   envPrefix: ["VITE_", "TAURI_"],
   build: {
@@ -571,11 +609,17 @@ export default defineConfig({
     // (default-src 'self') refuses data: addresses: WebView2 reported "font-src blocked data" (CI on f806416).
     // Shipping them as files keeps the policy as narrow as it is.
     assetsInlineLimit: (file: string) => (/\.(woff2?|ttf|otf|eot)$/i.test(file) ? false : undefined),
-    minify: !process.env.TAURI_DEBUG ? "esbuild" : false,
+    minify: !process.env.TAURI_DEBUG,
     sourcemap: !!process.env.TAURI_DEBUG,
-    rollupOptions: {
+    rolldownOptions: {
       output: {
-        manualChunks: productionChunk,
+        codeSplitting: {
+          groups: CHUNK_ORDER.map((name, index) => ({
+            name,
+            priority: CHUNK_ORDER.length - index,
+            test: (id: string) => productionChunk(id) === name,
+          })),
+        },
       },
     },
   },

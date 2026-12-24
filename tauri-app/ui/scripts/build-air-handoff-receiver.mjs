@@ -13,16 +13,16 @@ await build({
   build: {
     outDir: output,
     emptyOutDir: false,
-    minify: "esbuild",
+    minify: true,
     sourcemap: false,
     lib: {
       entry: resolve(root, "src/air-handoff-receiver.ts"),
       formats: ["es"],
       fileName: () => "app.js",
     },
-    rollupOptions: {
+    rolldownOptions: {
       output: {
-        inlineDynamicImports: true,
+        codeSplitting: false,
       },
     },
   },

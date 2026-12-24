@@ -5,7 +5,7 @@
 # It installs and configures:
 #   - Chocolatey
 #   - Python 3.11+
-#   - Node.js 20+
+#   - Node.js 20.19+ or 22.12+
 #   - Microsoft C++ Build Tools
 #   - WebView2 Runtime
 #   - Rust (stable-msvc toolchain)
@@ -26,7 +26,7 @@ $REQUIRED_PYTHON_MAJOR = 3
 $REQUIRED_PYTHON_MINOR = 11
 $REQUIRED_PYTHON_MAX_MINOR = 12  # torch wheels are not yet available for 3.13+
 $script:PYTHON_VERSION = "$REQUIRED_PYTHON_MAJOR.$REQUIRED_PYTHON_MAX_MINOR"
-$REQUIRED_NODE_MAJOR = 20
+$REQUIRED_NODE = "20.19 or 22.12"
 
 $CHOCOLATEY_DIR = Join-Path $env:ProgramData 'chocolatey'
 $CHOCOLATEY_BIN = Join-Path $CHOCOLATEY_DIR 'bin\choco.exe'
@@ -269,15 +269,17 @@ function Initialize-Node {
     if ($nodeCmd) {
         $version = node --version 2>$null
 
-        if ($version -match 'v(\d+)\.') {
+        if ($version -match 'v(\d+)\.(\d+)') {
             $major = [int]$Matches[1]
+            $minor = [int]$Matches[2]
 
-            if ($major -ge $REQUIRED_NODE_MAJOR) {
-                Write-Success "Node.js $version satisfies the requirement (>= v$REQUIRED_NODE_MAJOR)."
+            # What Vite 8 accepts: 20.19 and later in 20, and 22.12 and later.
+            if (($major -eq 20 -and $minor -ge 19) -or ($major -eq 22 -and $minor -ge 12) -or $major -gt 22) {
+                Write-Success "Node.js $version satisfies the requirement ($REQUIRED_NODE, or later)."
                 return
             }
 
-            Write-Warn "Node.js $version is below the required version (>= v$REQUIRED_NODE_MAJOR). Upgrading..."
+            Write-Warn "Node.js $version does not satisfy the requirement ($REQUIRED_NODE, or later). Upgrading..."
         }
     }
     else {

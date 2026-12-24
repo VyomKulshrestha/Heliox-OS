@@ -44,7 +44,7 @@ intelligence, security, plugins, or agent routing.
 ### Prerequisites
 
 - **Python 3.11+**
-- **Node.js 20+**
+- **Node.js 20.19+ or 22.12+**
 - **Rust toolchain** (for Tauri)
 - **Git**
 
