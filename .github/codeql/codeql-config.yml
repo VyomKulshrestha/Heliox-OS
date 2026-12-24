@@ -1,0 +1,12 @@
+name: "Heliox CodeQL"
+
+# Unit tests are left out: they never ship, and they hold made-up passwords, addresses and checksums on purpose.
+# Everything else is analysed, daemon/tests/platform_real (what CI runs against real systems), the scripts and the
+# benchmarks included. In a pattern, * stays within one folder.
+paths-ignore:
+  - "daemon/tests/*.py"
+  - daemon/tests/data
+  - daemon/tests/fixtures
+  - tauri-app/ui/tests
+  - "tauri-app/ui/src/**/*.test.ts"
+  - tauri-app/src-tauri/tests
