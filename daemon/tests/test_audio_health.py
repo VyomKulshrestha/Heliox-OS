@@ -596,7 +596,7 @@ class PulseDesk:
         monkeypatch.setitem(sys.modules, "sounddevice", sounddevice)
         monkeypatch.setattr(voice, "CURRENT_PLATFORM", Platform.LINUX)
         monkeypatch.setattr(voice, "_refresh_audio_devices", lambda: None)
-        monkeypatch.setattr(voice, "_count_portaudio_inputs", lambda _change: None)
+        monkeypatch.setattr(voice, "_portaudio_inputs_open", 0)
         monkeypatch.setattr(audio_health, "pulse_sources", self.listed)
         monkeypatch.setattr(audio_health, "default_microphone_identity", lambda: (BUILT_IN, "Built-in Audio"))
         monkeypatch.setattr(audio_health, "default_microphone_key", lambda: BUILT_IN)

@@ -18,10 +18,11 @@ taken: the person chose a microphone (not "auto"), by the identifier Settings gi
 ("pulse::<source name>"). While Heliox captures from it, another program takes it, the
 way a call app can: first the source is suspended (it stays listed but delivers nothing), then it is removed (the
 device is gone), and each time it is given back. The body of the listener's capture watch runs once a second against
-the real devices, as in ``ContinuousVoiceListener._watch_capture``: it must see each loss within a few seconds, say
-so in the sentence the window shows (``microphone_problem``), keep or regain a working stream, and once the
-microphone is back be on it again and say so (``microphone_recovered``: "Listening on ..."). Every decision and its
-sentence is printed. What it cannot show: Windows' exclusive mode and macOS, which the runners have no microphone
+the real devices, as in ``ContinuousVoiceListener._watch_capture``: it must see each loss within a few seconds, have
+a stream open again and hear a microphone given back within HEARING_AGAIN_SECONDS (both times are printed), say so in
+the sentence the window shows (``microphone_problem``), keep or regain a working stream, and once the microphone is
+back be on it again and say so (``microphone_recovered``: "Listening on ..."). Every decision and its sentence is
+printed. What it cannot show: Windows' exclusive mode and macOS, which the runners have no microphone
 for; and that the window shows the sentence (the session tests do).
 
 Each check prints one ``CHECK`` line; the exit code is the number of failed checks.
@@ -43,6 +44,9 @@ require_runner("adds PulseAudio sinks and sources and changes the default speake
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 failures = 0
+# How long a person may speak to a Heliox that does not hear them after it said its microphone stopped, or after the
+# microphone was given back. The close of the old stream may take 1 s of it, and the watch looks once a second.
+HEARING_AGAIN_SECONDS = 5.0
 
 
 def check(name: str, ok: bool, detail: str = "") -> bool:
@@ -185,6 +189,7 @@ class Watch:
         key, name = audio_health.default_microphone_identity()
         self.watchdog.opened(name, recorder.last_error, key)
         self.said: list[tuple[float, str, str, str]] = []  # (seconds, status, reason, sentence)
+        self.reopens: list[tuple[float, float, bool]] = []  # (seconds when it began, how long it took, opened)
         self.started = time.monotonic()
 
     def say(self, status: str, reason: str, sentence: str) -> None:
@@ -217,11 +222,15 @@ class Watch:
             self.say("microphone_problem", decision.reason, decision.message)
         elif decision.action == "reopen":
             self.say("microphone_problem", decision.reason, decision.message)
+            began = time.monotonic()
             try:
                 opened = recorder.reopen()
             except Exception as error:
                 recorder.last_error = str(error)
                 opened = False
+            took = time.monotonic() - began
+            self.reopens.append((began - self.started, took, opened))
+            print(f"INFO {began - self.started:5.1f} s the reopen took {took:.1f} s, opened: {opened}")
             if opened:
                 key, name = health.default_microphone_identity()
                 self.watchdog.reopen_succeeded(name, recorder.last_error, key)
@@ -284,15 +293,28 @@ def taken() -> None:
             if problems
             else "nothing said in 10 s",
         )
+        reopen = watch.reopens[0] if watch.reopens else None
+        check(
+            "audio-linux/taken/a-silenced-microphone-is-reopened-within-seconds",
+            reopen is not None and reopen[2] and recorder.is_active and reopen[1] < HEARING_AGAIN_SECONDS,
+            f"open again {reopen[1]:.1f} s after its silence was said (limit {HEARING_AGAIN_SECONDS:.0f} s), "
+            f"opened: {reopen[2]}"
+            if reopen
+            else "no reopen",
+        )
         # 2. Given back: the same microphone delivers again, and that is said.
         mark = len(watch.said)
+        given_at = time.monotonic() - watch.started
         pactl("suspend-source", "heliox_taken_a", "0")
         back = watch.run(
             15.0, lambda: bool(watch.since(mark, "microphone_recovered")) and capturing_from("heliox_taken_a")
         )
+        heard = watch.since(mark, "microphone_recovered")
+        heard_after = heard[0][0] - given_at if heard else math.inf
         check(
             "audio-linux/taken/given-back-it-is-heard-again-and-said",
-            back,
+            back and heard_after < HEARING_AGAIN_SECONDS,
+            f"heard again {heard_after:.1f} s after it was given back (limit {HEARING_AGAIN_SECONDS:.0f} s); "
             f"said: {[(round(t, 1), s) for t, _status, _r, s in watch.said[mark:]][:4]}; on the chosen microphone: "
             f"{capturing_from('heliox_taken_a')}",
         )

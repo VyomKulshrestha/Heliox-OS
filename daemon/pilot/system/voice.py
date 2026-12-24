@@ -825,6 +825,7 @@ class _OutputLine:
             ):
                 return self.stream
             self._close_locked()
+            _raise_if_not_released("speaker")
             import sounddevice as sd
 
             if self._stale_devices:
@@ -847,7 +848,11 @@ class _OutputLine:
             opening = time.monotonic()
             stream = self._new_stream(sd, rate, channels, latency, options)
             self.running.clear()
-            stream.start()
+            try:
+                stream.start()
+            except Exception:
+                _discard_stream(stream, "speaker")  # opened but not started: do not leave it open
+                raise
             _trace_line_open(stream, opening, latency, rate, name or index)
             self.device_name = name
             self.device_index = index
@@ -933,8 +938,7 @@ class _OutputLine:
             stream.start()
         except Exception as error:
             if stream is not None:
-                with contextlib.suppress(Exception):
-                    stream.close()
+                _discard_stream(stream, "speaker")
             self._wasapi_failed_locked(name, str(error) or type(error).__name__)
             return False
         _trace_line_open(stream, opening, self.wanted_latency, rate, name or index, "wasapi")
@@ -1083,10 +1087,7 @@ class _OutputLine:
         stream, self.stream, self.rate, self.channels = self.stream, None, 0, 0
         self.interface = ""
         if stream is not None:
-            with contextlib.suppress(Exception):
-                stream.abort()
-            with contextlib.suppress(Exception):
-                stream.close()
+            _discard_stream(stream, "speaker")
 
     def close(self) -> None:
         with self._lock:
@@ -1170,7 +1171,7 @@ def _refresh_portaudio_devices(sd: Any) -> None:
     """Re-read the device list, so a new default output is used. Only when no PortAudio input is open: the
     microphone on Windows is captured through WASAPI (soundcard), not PortAudio."""
     if _portaudio_inputs_open:
-        return  # re-initialising would close the microphone stream
+        return  # re-initialising would close the microphone stream, or end PortAudio under a stream still closing
     try:
         sd._terminate()
         sd._initialize()
@@ -1324,27 +1325,101 @@ def _count_portaudio_inputs(delta: int) -> None:
 MIC_CLOSE_WAIT_SECONDS = 0.3
 
 
-def _close_abandoned_input(stream: Any) -> None:
-    """Abort and close a microphone attempt that was given up, off the deciding path. It counts as an open PortAudio
-    input until the close has returned, so the device list is not re-read under it."""
+# The same for a stream that was in use, microphone or speaker. A close normally returns in far less; past this the
+# listener or the voice goes on with a new stream and the old one finishes in the background.
+STREAM_CLOSE_WAIT_SECONDS = 1.0
+# No new stream is opened while this many earlier ones of the same kind are still closing: a driver that never lets go
+# is told to the person, and does not collect threads and streams.
+STREAMS_CLOSING_MAX = 3
+_streams_closing = {"microphone": 0, "speaker": 0}
+_close_clock = _MicCheckClock()  # the clock the waits for a close (and for _record_audio's samples) run on
+
+
+class StreamsNotReleased(RuntimeError):
+    """STREAMS_CLOSING_MAX earlier streams of this kind are still closing; the message is for the person."""
+
+
+def not_released(kind: str) -> str:
+    """The sentence for a device whose driver does not let go of Heliox's earlier streams; "" when it does."""
+    with _portaudio_inputs_lock:
+        closing = _streams_closing[kind]
+    if closing < STREAMS_CLOSING_MAX:
+        return ""
+    return (
+        f"The {kind}'s driver is not letting go of it, so Heliox cannot open it again. "
+        f"Unplug the {kind} and plug it back in, or restart Heliox."
+    )
+
+
+def _raise_if_not_released(kind: str) -> None:
+    message = not_released(kind)
+    if message:
+        raise StreamsNotReleased(message)
+
+
+def _close_aside(kind: str, close: Any, limit: float) -> bool:
+    """Run ``close`` in a thread of its own and wait for it at most ``limit`` seconds; whether it has returned. Until
+    it has, it counts among the streams that keep PortAudio's device list from being read again (which would end
+    PortAudio under it) and among those of ``kind`` still closing."""
     _count_portaudio_inputs(+1)
+    with _portaudio_inputs_lock:
+        _streams_closing[kind] += 1
+    closed = threading.Event()
+
+    def run() -> None:
+        try:
+            close()
+        except Exception:
+            logger.debug("Closing a %s stream failed", kind, exc_info=True)
+        finally:
+            with _portaudio_inputs_lock:
+                _streams_closing[kind] -= 1
+            _count_portaudio_inputs(-1)
+            closed.set()
+
+    threading.Thread(target=run, name=f"heliox-{kind}-close", daemon=True).start()
+    if _close_clock.wait(closed, limit):
+        return True
+    logger.info("A %s stream is still closing after %.1f s; it finishes in the background", kind, limit)
+    return False
+
+
+# On Linux abort() cancels PortAudio's own thread, which may be inside Heliox's callback at that moment. So a callback
+# whose stream is given up ends the thread itself at its next block (50 ms), and abort() comes after that. A source that
+# delivers nothing has no next block: its thread is waiting for the device, and abort() comes after this long.
+CALLBACK_END_SECONDS = 0.25
+
+
+def _given_up(sd: Any) -> None:
+    """In the callback of an input that was given up: end its thread on Linux, drop the block elsewhere."""
+    if CURRENT_PLATFORM == Platform.LINUX:
+        raise sd.CallbackAbort
+
+
+def _let_callback_end(stream: Any) -> None:
+    end = _close_clock.monotonic() + CALLBACK_END_SECONDS
+    while getattr(stream, "active", False) is True and _close_clock.monotonic() < end:
+        _close_clock.sleep(0.02)
+
+
+def _discard_stream(stream: Any, kind: str, limit: float | None = None) -> bool:
+    """Abort and close a PortAudio stream without waiting for what is still in its buffers. Never stop(): that waits
+    for the buffers, and on ALSA for a source that delivers nothing it returned after about 100 s."""
 
     def close() -> None:
-        try:
-            with contextlib.suppress(Exception):
-                stream.abort()
-            with contextlib.suppress(Exception):
-                stream.close()
-        finally:
-            _count_portaudio_inputs(-1)
+        if kind == "microphone" and CURRENT_PLATFORM == Platform.LINUX:
+            _let_callback_end(stream)
+        with contextlib.suppress(Exception):
+            stream.abort()
+        with contextlib.suppress(Exception):
+            stream.close()
 
-    closer = threading.Thread(target=close, name="heliox-microphone-close", daemon=True)
-    closer.start()
-    closer.join(MIC_CLOSE_WAIT_SECONDS)
-    if closer.is_alive():
-        logger.info(
-            "Microphone attempt still closing after %.1f s; it finishes in the background", MIC_CLOSE_WAIT_SECONDS
-        )
+    return _close_aside(kind, close, STREAM_CLOSE_WAIT_SECONDS if limit is None else limit)
+
+
+def _close_abandoned_input(stream: Any) -> None:
+    """Abort and close a microphone attempt that was given up, off the deciding path."""
+    _discard_stream(stream, "microphone", MIC_CLOSE_WAIT_SECONDS)
 
 
 class _InputAttempt:
@@ -2724,6 +2799,47 @@ def list_audio_input_devices(
     return devices
 
 
+RECORDING_GRACE_SECONDS = 2.0  # past its own length, before a recording is given up
+
+
+def _record_samples(sd: Any, duration: float, sample_rate: int) -> Any:
+    """``duration`` seconds of the microphone as int16 samples. Blocking: call from a worker thread. A microphone that
+    delivers nothing ends in an error RECORDING_GRACE_SECONDS after the recording should have, never in a wait."""
+    import numpy as np
+
+    _raise_if_not_released("microphone")
+    device = _resolve_input_device(sd, sample_rate=sample_rate, channels=1, dtype="int16")
+    wanted = int(duration * sample_rate)
+    blocks: list[Any] = []
+    received = 0
+    done = threading.Event()
+
+    def callback(indata: Any, frames: int, _time_info: Any, _status: Any) -> None:
+        nonlocal received
+        if done.is_set():
+            _given_up(sd)
+            return
+        blocks.append(indata[:, 0].copy())
+        received += frames
+        if received >= wanted:
+            done.set()
+
+    _count_portaudio_inputs(+1)
+    try:
+        stream = sd.InputStream(samplerate=sample_rate, channels=1, dtype="int16", callback=callback, device=device)
+        try:
+            stream.start()
+            complete = _close_clock.wait(done, duration + RECORDING_GRACE_SECONDS)
+        finally:
+            done.set()  # what still arrives is dropped
+            _discard_stream(stream, "microphone")
+    finally:
+        _count_portaudio_inputs(-1)
+    if not complete:
+        raise RuntimeError(f"The microphone sent only {received / sample_rate:.1f} of {duration} s of sound.")
+    return np.concatenate(blocks)[:wanted]
+
+
 async def _record_audio(duration: int) -> str:
     """Record audio from the microphone."""
     output_path = os.path.join(
@@ -2735,22 +2851,7 @@ async def _record_audio(duration: int) -> str:
         import sounddevice as sd
 
         sample_rate = 16000
-        input_device = _resolve_input_device(
-            sd,
-            sample_rate=sample_rate,
-            channels=1,
-            dtype="int16",
-        )
-
-        data = sd.rec(
-            int(duration * sample_rate),
-            samplerate=sample_rate,
-            channels=1,
-            dtype="int16",
-            device=input_device,
-        )
-
-        sd.wait()
+        data = await asyncio.to_thread(_record_samples, sd, duration, sample_rate)
 
         with wave.open(output_path, "w") as wf:
             wf.setnchannels(1)
@@ -3261,6 +3362,7 @@ class _ContinuousRecorder:
         self.headset_input_choices: dict[str, str] = {}
 
         self._stream: Any = None
+        self._gates: list[threading.Event] = []  # one per PortAudio stream opened: cleared, its frames are dropped
         # One reopen of the capture at a time: the reopen after the output line opened (_input_after_output) and the
         # watchdog's (reopen). ``reopening`` is True while one runs and ``reopen_generation`` counts its starts and
         # ends, so the watchdog never reads a reopen's own close as "the stream closed".
@@ -3397,6 +3499,10 @@ class _ContinuousRecorder:
     def _open_capture(self) -> bool:
         """Open the capture backend; frames go to the existing queue. Safe to call from a worker thread."""
         self._zeros_since = None
+        self.last_error = not_released("microphone")
+        if self.last_error:
+            logger.warning("%s", self.last_error)
+            return False
         self._opening_preferred = self.effective_preferred_device()
         if CURRENT_PLATFORM == Platform.WINDOWS:
             try:
@@ -3418,7 +3524,8 @@ class _ContinuousRecorder:
             # hand off via call_soon_threadsafe rather than touching the
             # queue directly.
             if live is not None and not live.is_set():
-                return  # an attempt that was given up: its frames are not the microphone's
+                _given_up(sd)
+                return  # an attempt or a stream that was given up: its frames are not the microphone's
             block = indata[:, 0].copy()
             self._publish_audio_block(block, captured=_portaudio_capture_end(time_info, frames, self.sample_rate))
 
@@ -3471,7 +3578,11 @@ class _ContinuousRecorder:
                     logger.warning(self.input_device_notice)
 
             def open_input(live: threading.Event | None = None) -> Any:
-                callback = _callback if live is None else functools.partial(_callback, live=live)
+                if live is None:
+                    live = threading.Event()
+                    live.set()
+                self._gates.append(live)
+                callback = functools.partial(_callback, live=live)
                 stream = sd.InputStream(
                     samplerate=self.sample_rate,
                     channels=1,
@@ -3483,8 +3594,7 @@ class _ContinuousRecorder:
                 try:
                     stream.start()
                 except Exception:
-                    with contextlib.suppress(Exception):
-                        stream.close()  # opened but not started (err -50): do not leave it open
+                    _discard_stream(stream, "microphone")  # opened but not started (err -50): do not leave it open
                     raise
                 return stream
 
@@ -3823,10 +3933,14 @@ class _ContinuousRecorder:
                 try:
                     while not stop_event.is_set():
                         data = recorder.record(numframes=self.frame_size)
+                        if stop_event.is_set():
+                            break  # closed while it waited: this sound belongs to no open stream
                         mono = np.asarray(data[:, 0], dtype=np.float32)
                         block = (np.clip(mono, -1.0, 1.0) * 32767.0).astype(np.int16)
                         self._publish_audio_block(block)
                 except Exception as error:
+                    if stop_event.is_set():
+                        return  # already closed: not an error of the stream that took its place
                     self.last_error = str(error)
                     logger.warning("Native Windows microphone stream failed", exc_info=True)
 
@@ -3892,25 +4006,32 @@ class _ContinuousRecorder:
         self._queue = None
 
     def _close_capture(self) -> None:
+        """Let go of the capture stream, waiting at most STREAM_CLOSE_WAIT_SECONDS for its driver. From here on it
+        feeds nothing, also when its close is still running."""
+        for gate in self._gates:
+            gate.clear()
+        self._gates = []
         if self._soundcard_stop is not None:
             self._soundcard_stop.set()
-        if self._soundcard_thread is not None:
-            self._soundcard_thread.join(timeout=2.0)
-        if self._soundcard_recorder is not None:
-            try:
-                self._soundcard_recorder.__exit__(None, None, None)
-            except Exception:
-                pass
+        pump, native = self._soundcard_thread, self._soundcard_recorder
         self._soundcard_recorder = None
         self._soundcard_stop = None
         self._soundcard_thread = None
-        if self._stream is not None:
-            try:
-                self._stream.stop()
-                self._stream.close()
-            except Exception:
-                pass
-            self._stream = None
+        if native is not None:
+
+            def close_native() -> None:
+                from pilot.system.audio_health import soundcard_module
+
+                with contextlib.suppress(Exception):
+                    soundcard_module()  # COM on this thread
+                if pump is not None:
+                    pump.join()  # it reads through what __exit__ releases
+                native.__exit__(None, None, None)
+
+            _close_aside("microphone", close_native, STREAM_CLOSE_WAIT_SECONDS)
+        stream, self._stream = self._stream, None
+        if stream is not None:
+            _discard_stream(stream, "microphone")
             _count_portaudio_inputs(-1)
 
     @property
@@ -5179,6 +5300,7 @@ class ContinuousVoiceListener:
         key, name = await default_mic()
         watchdog.opened(name, recorder.last_error, key)
         permission_checked_at = -1e9
+        held = ""  # said: the driver does not let go of the microphone; the tries go on without a word until it does
         await self._check_microphone_permission()  # macOS: a refused permission is said at once, not after 30 s
         while self._running:
             await asyncio.sleep(every_seconds)
@@ -5228,9 +5350,11 @@ class ContinuousVoiceListener:
                 logger.warning("Microphone: %s", decision.message)
                 await self._capture_status("microphone_problem", decision.reason, decision.message)
             elif decision.action == "reopen":
-                self.capture_notice = decision.message
-                logger.warning("Microphone: %s", decision.message)
-                await self._capture_status("microphone_problem", decision.reason, decision.message)
+                if not (held and not_released("microphone")):
+                    held = ""
+                    self.capture_notice = decision.message
+                    logger.warning("Microphone: %s", decision.message)
+                    await self._capture_status("microphone_problem", decision.reason, decision.message)
                 try:
                     opened = await asyncio.to_thread(recorder.reopen)
                 except Exception as error:
@@ -5243,6 +5367,10 @@ class ContinuousVoiceListener:
                 else:
                     watchdog.reopen_failed()
                     logger.warning("Microphone could not be reopened: %s", recorder.last_error or "no device")
+                    stuck = not_released("microphone")
+                    if stuck and not held:
+                        held = self.capture_notice = stuck
+                        await self._capture_status("microphone_problem", "not_released", stuck)
             if live_devices:
                 # The speakers too: follow a new default output (headphones unplugged) while Heliox is not talking.
                 speaker = await asyncio.to_thread(default_speaker_name)
