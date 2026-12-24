@@ -193,7 +193,8 @@ def test_a_pick_that_does_not_exist_and_a_question_from_the_planner_use_the_file
     asked = _plan(explanation="Which report should I delete?")
     unclear = clarifier.find("Delete the report", asked)
     assert len(unclear.candidates) == 2 and unclear.picked == ""
-    assert clarifier.find("Delete the report", _plan(explanation="I can't do that.")) is None
+    said = clarifier.find("Delete the report", _plan(explanation="Please give me the full path to the report."))
+    assert said == unclear  # with a full stop as with a question mark
 
 
 def test_two_open_things_stop_when_the_second_would_be_changed_too(clarifier, docs, reports, tmp_path):

@@ -1660,6 +1660,15 @@ another file, folder or trigger equally well, Heliox asks one short question and
 A plan that only reads one file reads every candidate and shows them all, with no question. The search covers the
 folders of the file finder for about a second, reads names and dates, and holds a plan up for at most 3 seconds.
 
+**When nothing was planned.** A model often answers "Delete the report" with "please give me the full path", with a
+question mark or without, or with nothing. `pilot.agents.unplanned` then reads the request in code and looks for the
+thing itself: in the folder the request gives ("in my Documents folder", a full path), otherwise in the folders the
+conversation names and in those of the file finder. One thing that fits every word is planned at once, with its full
+path. Two to four are asked about; a request that only reads shows them all. None, or more than four, gets one
+sentence that says what was looked for and where: "I found no file with "report" in its name in your Documents folder,
+so nothing was deleted. Which folder is it in?" A near match is named and never taken. This holds for delete, move, copy
+and read; when the words name no file this way, the planner's own sentence stays.
+
 **The question** is worded in code, the same for every model: "Which report do you mean, report-march.docx or
 report-april.docx?" Files of one name are told apart by their folder ("the one in Documents or the one in
 Downloads"). Aloud it is "Which report do you mean, report march or report april?", within the spoken word cap; names

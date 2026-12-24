@@ -4235,16 +4235,20 @@ class PilotServer:
         counts = self._question_counts()
         return {"status": "ok", "question_counts": counts.reset() if params.get("reset") is True else counts.read()}
 
-    async def _what_is_unclear(self, request: str, plan: Any, settled_by: tuple[str, ...] = ()) -> Any:
-        """What ``plan`` guessed at (pilot.agents.clarify), or None: also with asking turned off, and when the
-        person's folders cannot be looked through in time."""
+    async def _what_is_unclear(
+        self, request: str, plan: Any, settled_by: tuple[str, ...] = (), near: tuple[str, ...] = ()
+    ) -> Any:
+        """What ``plan`` guessed at (pilot.agents.clarify), or what the request names when nothing was planned
+        (pilot.agents.unplanned); None when neither, with asking turned off, and when the person's folders cannot be
+        looked through in time."""
         if not self.config.conversation.ask_when_unsure:
             return None
         try:
             if plan.actions:
                 self._question_counts().add("plans")
             unclear = await bounded(
-                asyncio.to_thread(self._clarifier().find, request, plan, settled_by=settled_by), CLARIFY_SECONDS
+                asyncio.to_thread(self._clarifier().find, request, plan, settled_by=settled_by, near=near),
+                CLARIFY_SECONDS,
             )
         except Exception:
             logger.warning("Could not check whether the request fits several things", exc_info=True)
@@ -4256,13 +4260,18 @@ class PilotServer:
             get_engine().clear_offer()
         return unclear
 
-    async def _settling_texts(self, conversation_context: Any, session_id: str) -> tuple[str, ...]:
-        """What may already say which one is meant, the latest first: the conversation before the request, the last
-        request of this chat, the window in front, and what the person told Heliox about themselves."""
+    async def _said_before(self, conversation_context: Any, session_id: str) -> tuple[str, ...]:
+        """The conversation before a request and the last request of its chat, the latest first."""
         texts = [text for _who, text in reversed(conversation_context.lines)] if conversation_context else []
         with contextlib.suppress(Exception):
             for turn in await self._memory.get_history(limit=1, session_id=session_id, current_conversation=True):
                 texts.append(f"{turn.get('user_input') or ''} {turn.get('explanation') or ''}")
+        return tuple(text for text in texts if isinstance(text, str) and text.strip())
+
+    def _settling_texts(self, said_before: tuple[str, ...]) -> tuple[str, ...]:
+        """What may already say which one is meant, the latest first: the conversation (``_said_before``), the window
+        in front, and what the person told Heliox about themselves."""
+        texts = list(said_before)
         with contextlib.suppress(Exception):
             texts.append(self._screen_vision.get_recent_text_context().partition("\n")[0])
         with contextlib.suppress(Exception):
@@ -4271,10 +4280,10 @@ class PilotServer:
 
     async def _job_is_unclear(self, goal: str, plan: Any) -> str:
         """The sentence a background job ends with when its goal fits several things, or "": nobody is asked."""
-        from pilot.agents.clarify import TwoUnclear, nobody_to_ask, only_reads
+        from pilot.agents.clarify import TwoUnclear, Unclear, nobody_to_ask, only_reads
 
         unclear = await self._what_is_unclear(goal, plan)
-        if unclear is None or only_reads(plan):
+        if not isinstance(unclear, (Unclear, TwoUnclear)) or only_reads(plan):
             return ""
         return nobody_to_ask(unclear.first if isinstance(unclear, TwoUnclear) else unclear)
 
@@ -5372,6 +5381,10 @@ class PilotServer:
                     return revised
             if self._cost_stop_said():
                 return await _phase_cancelled("planning")
+            nothing_said = attempt == 0 and may_ask and "EMPTY RESPONSE" in str(plan.error or "")
+            if nothing_said:
+                # The model gave no plan and no words: Heliox still looks for what the request names, below.
+                planning_error, plan = plan.error, ActionPlan(actions=[], explanation="", raw_input=request_text)
             if plan.error:
                 if emit:
                     await emit.phase_error("planning", PLANNER_ERROR, plan.error, parent_id=plan_phase)
@@ -5392,16 +5405,43 @@ class PilotServer:
                 return {"status": "error", "message": plan.error}
 
             if attempt == 0 and may_ask and not quick_attempt and not dry_run:
-                from pilot.agents.clarify import Question, TwoUnclear, nobody_to_ask, only_reads, read_all
+                from pilot.agents.clarify import READ, Question, TwoUnclear, nobody_to_ask, only_reads, read_all
+                from pilot.agents.unplanned import NotFound, Settled, read_plan
                 from pilot.conversation.adapters import TYPED_SOURCES
 
-                unclear = await self._what_is_unclear(
-                    task_request.words, plan, await self._settling_texts(conversation_context, chat_session_id)
-                )
+                before = await self._said_before(conversation_context, chat_session_id)
+                unclear = await self._what_is_unclear(task_request.words, plan, self._settling_texts(before), before)
                 present = interaction_source in TYPED_SOURCES | {"voice"}
                 if cancel_event.is_set():
                     return await _phase_cancelled("planning")
-                if unclear is not None and only_reads(plan):
+                if isinstance(unclear, Settled) and not (unclear.whole and unclear.use == READ):
+                    # Heliox found the one thing meant: the request is planned again with its full path.
+                    user_input = unclear.planner_input(str(user_input))
+                    may_ask = False
+                    continue
+                if isinstance(unclear, Settled):
+                    plan = read_plan([unclear.candidate.value], request_text)
+                elif isinstance(unclear, NotFound):
+                    if self._memory:
+                        looked_plan = ActionPlan(actions=[], explanation=unclear.kept, raw_input=request_text)
+                        self._spawn_post_execution_task(
+                            _record_memory(looked_plan, []), self._memory_record_tasks, "memory"
+                        )
+                    await ws.send(_notification("conversation_response", {"explanation": unclear.sentence}))
+                    await _emit_task_complete("success", unclear.sentence)
+                    return {
+                        "status": "success",
+                        "conversational": True,
+                        "dry_run": False,
+                        "results": [],
+                        "message": unclear.sentence,
+                        "spoken": unclear.spoken,
+                        "explanation": unclear.sentence,
+                    }
+                elif getattr(unclear, "reads_all", False):
+                    plan = read_plan([c.value for c in unclear.candidates], request_text)
+                    shows_all = True
+                elif unclear is not None and only_reads(plan):
                     plan, shows_all = read_all(plan, unclear), True
                 elif isinstance(unclear, TwoUnclear) or (unclear is not None and not present):
                     said = unclear.sentence if isinstance(unclear, TwoUnclear) and present else ""
@@ -5443,6 +5483,9 @@ class PilotServer:
                         "explanation": question.text,
                         "question": shown_question,
                     }
+            if nothing_said and not plan.actions:
+                error_context = planning_error
+                continue
 
             last_explanation = plan.explanation
 

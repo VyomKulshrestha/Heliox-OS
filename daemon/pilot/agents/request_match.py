@@ -258,6 +258,21 @@ def _glued_tail(path: str) -> str:
     return folder
 
 
+def places_in(text: str) -> tuple[str, ...]:
+    """The full paths written in ``text``, spelled as they are there and in order (a home path as "~/...")."""
+    text = unicodedata.normalize("NFC", str(text or ""))
+    found: list[tuple[int, str]] = []
+    for match in _QUOTED.finditer(text):
+        inner = next(group for group in match.groups() if group).strip()
+        if _WIN_ABS.fullmatch(inner) or inner.startswith(("/", "~/")):
+            found.append((match.start(), inner))
+    rest = _URL.sub(lambda match: " " * len(match.group(0)), _QUOTED.sub(lambda m: " " * len(m.group(0)), text))
+    for pattern in (_WIN_ABS, _POSIX_ABS):
+        found += [(match.start(), match.group(0).strip().rstrip(".,;:!?)")) for match in pattern.finditer(rest)]
+        rest = pattern.sub(lambda match: " " * len(match.group(0)), rest)
+    return tuple(dict.fromkeys(path for _at, path in sorted(found) if len(path) > 1))
+
+
 def named_in(request: str) -> Named:
     """The targets, quoted text and verbs of one request. The verbs are English words only: a request in another
     language gets the target checks and no kind check, so it is never refused for words that were not understood."""

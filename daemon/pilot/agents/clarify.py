@@ -36,13 +36,16 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from pilot.actions import READ_ONLY_ACTIONS, ActionPlan, ActionType
 from pilot.agents import trigger_requests
 from pilot.agents.request_match import _OPEN_VERBS, _VERBS, _inside, _norm, named_in
 from pilot.reply_rules import ear_faults, for_ear
 from pilot.workflows.file_finder import KIND_WORDS, KINDS, MAX_DEPTH, PARTIAL_SUFFIXES, SKIP_DIRS
+
+if TYPE_CHECKING:
+    from pilot.agents.unplanned import NotFound, Settled
 
 FEWEST, MOST = 2, 4  # how many candidates a question may name
 SEARCH_SECONDS = 1.0
@@ -130,6 +133,7 @@ class Unclear:
     thing: str  # the person's own words for it: "report"
     candidates: tuple[Candidate, ...]
     picked: str = ""
+    reads_all: bool = False  # nothing was planned and the request only reads: every candidate is shown, none asked
 
     @property
     def kept(self) -> str:
@@ -214,10 +218,16 @@ def _stem(name: str) -> str:
 
 
 def _listed(
-    folders: Iterable[tuple[Path, int]], *, dirs: bool, wanted: Callable[[str], bool], clock: Callable[[], float]
+    folders: Iterable[tuple[Path, int]],
+    *,
+    dirs: bool,
+    wanted: Callable[[str], bool],
+    clock: Callable[[], float],
+    cut: list[bool] | None = None,
 ) -> list[Path]:
     """The files (or folders) under ``folders`` whose name ``wanted`` accepts, nearest first. Each folder comes with
-    how deep to look. Hidden, build and cache folders are passed over, as in the file finder."""
+    how deep to look. Hidden, build and cache folders are passed over, as in the file finder. ``cut`` gets an entry
+    when the look ended before every folder was seen."""
     deadline = clock() + SEARCH_SECONDS
     queue: deque[tuple[Path, int]] = deque(folders)
     found: list[Path] = []
@@ -237,6 +247,8 @@ def _listed(
         for entry in entries:
             seen += 1
             if seen > SEARCH_ENTRIES:
+                if cut is not None:
+                    cut.append(True)
                 return found
             name = entry.name
             if name.startswith((".", "~$")) or name.casefold() in SKIP_DIRS:
@@ -251,6 +263,8 @@ def _listed(
                 continue
             if wanted(name):
                 found.append(Path(entry.path))
+    if queue and cut is not None:
+        cut.append(True)
     return found
 
 
@@ -276,17 +290,24 @@ class Clarifier:
     now: Callable[[], datetime] = datetime.now
     clock: Callable[[], float] = time.monotonic
 
-    def find(self, request: str, plan: ActionPlan, *, settled_by: Sequence[str] = ()) -> Unclear | TwoUnclear | None:
+    def find(
+        self, request: str, plan: ActionPlan, *, settled_by: Sequence[str] = (), near: Sequence[str] = ()
+    ) -> Unclear | TwoUnclear | Settled | NotFound | None:
         """What ``plan`` guessed at, or None. ``settled_by``: the conversation before the request, the window in
-        front and the person's profile, each as one text."""
+        front and the person's profile, each as one text. ``near``: the conversation alone. For a request nothing was
+        planned for, what its words name (``pilot.agents.unplanned``)."""
         if _CHOOSES.search(request):
             return None
         trigger = self._trigger(request, plan)
         if trigger is not None:
             return trigger
+        if not plan.actions:
+            from pilot.agents.unplanned import look
+
+            return look(self, request, plan.explanation, settled_by=settled_by, near=near)
         found: list[Unclear] = []
         planned = {_norm(path) for path, _use in _subjects(plan)}
-        for path, use in _subjects(plan) or self._unplanned(request, plan):
+        for path, use in _subjects(plan):
             unclear = self._file(request, plan, path, use, settled_by)
             if unclear is None or any(
                 {c.value for c in unclear.candidates} == {c.value for c in other.candidates} for other in found
@@ -339,15 +360,6 @@ class Clarifier:
 
     # ── files and folders ──
 
-    @staticmethod
-    def _unplanned(request: str, plan: ActionPlan) -> list[tuple[str, str]]:
-        """The planner asked a question instead of planning a change: what the request would do, with no pick."""
-        if plan.actions or "?" not in (plan.explanation or ""):
-            return []
-        kinds = named_in(request).kinds
-        use = next((use for use in (DELETE, MOVE, COPY) if use in kinds), None)
-        return [("", use)] if use else []
-
     def _file(self, request: str, plan: ActionPlan, path: str, use: str, settled_by: Sequence[str]) -> Unclear | None:
         named = named_in(request)
         target = _norm(path) if path else ""
@@ -367,8 +379,6 @@ class Clarifier:
         words = self._request_words(request, own, where)
         # A file name the request gives in full: only files of that name are candidates.
         exact = _norm(_name(path)) if _norm(_name(path)) in named.names else ""
-        if not path and named.names:
-            exact = named.names[0]
         if not words:
             return None
 
