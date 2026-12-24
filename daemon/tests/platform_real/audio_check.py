@@ -14,7 +14,8 @@ must decide "reopen" for "default_changed" from what it reads live, and after ``
 show Heliox's recording stream on the second source. This is the body of the listener's capture watch
 (``ContinuousVoiceListener._watch_capture``), run by the check against real devices.
 
-taken: the person chose a microphone (not "auto"). While Heliox captures from it, another program takes it, the
+taken: the person chose a microphone (not "auto"), by the identifier Settings gives it on PulseAudio
+("pulse::<source name>"). While Heliox captures from it, another program takes it, the
 way a call app can: first the source is suspended (it stays listed but delivers nothing), then it is removed (the
 device is gone), and each time it is given back. The body of the listener's capture watch runs once a second against
 the real devices, as in ``ContinuousVoiceListener._watch_capture``: it must see each loss within a few seconds, say
@@ -175,12 +176,11 @@ def follow() -> None:
 class Watch:
     """The body of ``ContinuousVoiceListener._watch_capture``, run by the check: one call per second."""
 
-    def __init__(self, recorder, configured_name: str) -> None:
+    def __init__(self, recorder) -> None:
         from pilot.system import audio_health
 
         self.health = audio_health
         self.recorder = recorder
-        self.configured_name = configured_name
         self.watchdog = audio_health.CaptureWatchdog()
         key, name = audio_health.default_microphone_identity()
         self.watchdog.opened(name, recorder.last_error, key)
@@ -196,6 +196,7 @@ class Watch:
         recorder, health = self.recorder, self.health
         fallback = bool(recorder.using_fallback_input)
         key, name = health.default_microphone_identity()
+        present = health.chosen_microphone_present(recorder.chosen_device)
         state = health.CaptureState(
             frames=int(recorder.frames_received),
             error=str(recorder.last_error or ""),
@@ -204,8 +205,9 @@ class Watch:
             default_name=name,
             default_key=key,
             auto=False,
-            configured_available=bool(fallback and health.microphone_present(self.configured_name)),
+            configured_available=bool(fallback and present),
             using_fallback=fallback,
+            configured_gone=not fallback and present is False,
         )
         if self.watchdog.recovered(state):
             self.say("microphone_recovered", "", f"Listening on {recorder.input_device_name}.")
@@ -253,7 +255,7 @@ def taken() -> None:
     load_null_source("heliox_taken_b", "HelioxOtherMic")
     pactl("set-default-source", "heliox_taken_b")
     time.sleep(0.5)
-    recorder = voice._ContinuousRecorder(preferred_device="HelioxChosenMic")
+    recorder = voice._ContinuousRecorder(preferred_device="pulse::heliox_taken_a")
     recorder._loop = None
     opened = recorder._open_capture()
     try:
@@ -262,7 +264,7 @@ def taken() -> None:
             opened and capturing_from("heliox_taken_a"),
             f"device {recorder.input_device_name!r}, error {recorder.last_error!r}",
         )
-        watch = Watch(recorder, "HelioxChosenMic")
+        watch = Watch(recorder)
         watch.run(3.0)
 
         # 1. Taken: the chosen microphone stays listed but delivers nothing.
@@ -271,9 +273,11 @@ def taken() -> None:
         pactl("suspend-source", "heliox_taken_a", "1")
         seen = watch.run(10.0, lambda: bool(watch.since(mark, "microphone_problem")))
         problems = watch.since(mark, "microphone_problem")
+        # Said for this reason: a "device_returned" here is the watch reopening a microphone it was never on.
+        silenced = {"no_audio", "stream_failed", "closed", "silent"}
         check(
             "audio-linux/taken/a-silenced-microphone-is-said-within-seconds",
-            seen and bool(problems) and problems[0][0] - taken_at < 10.0,
+            seen and problems[0][2] in silenced and problems[0][0] - taken_at < 10.0,
             f"said {problems[0][0] - taken_at:.1f} s after it was taken: "
             f"{[(round(t, 1), r, s) for t, _status, r, s in problems[:3]]}"
             if problems
