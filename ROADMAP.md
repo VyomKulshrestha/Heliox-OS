@@ -1,11 +1,29 @@
 # Roadmap
 
-What the next release holds, what is decided after it, and the later hardware stage. Dates are not promised; the
+What the last two versions hold, what is decided after them, and the later hardware stage. Dates are not promised; the
 order is.
 
-## v0.17 (the next release)
+## v0.18
 
-Built since v0.16.0 and being finished now. The scope is fixed; no new features go in.
+Built since v0.17.0:
+
+- **One clarifying question.** When a request fits two to four files, folders or triggers equally well and a wrong pick
+  would change something, Heliox asks which one is meant and waits
+  ([docs/INTERACTION_MODEL.md](docs/INTERACTION_MODEL.md), "Which one do you mean?"). It asks when the plan is made; a
+  question in the middle of a run is not built.
+- **What a task has cost, and a limit.** The plan and approval cards show what the request has spent on model calls and,
+  once 5 earlier tasks like it have finished, the range those cost to run. A limit can be set for one task or for every
+  task ([docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)). A price for a task with no earlier ones like it is not built.
+- **A choice of which apps Heliox reads, and its record.** "Every app except these" or "Only these apps", checked on
+  every read, with each change written down ([docs/SECURITY_DESIGN.md](docs/SECURITY_DESIGN.md)).
+- **Speech recognition in a process of its own**, so a crash in it does not end Heliox
+  ([docs/RELIABILITY.md](docs/RELIABILITY.md)), and speech output through WASAPI on Windows, with MME as the way back.
+- **Fewer looks at the screen while nothing happens**, and none while it is locked or off
+  ([docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#how-often-heliox-looks-at-the-screen)).
+- **One form for system schedules** on Windows, macOS and Linux, and a step that cannot be done is named before the plan
+  runs ([docs/SECURITY_DESIGN.md](docs/SECURITY_DESIGN.md)).
+
+## v0.17 (released)
 
 - **Conversation in real time.** Heliox answers out loud as a conversation, with an optional face whose mouth follows
   its voice, and is interrupted by speaking. Measured from the last word to the first sound of the answer:
@@ -28,16 +46,8 @@ Built since v0.16.0 and being finished now. The scope is fixed; no new features 
 
 ## Next, already decided
 
-In this order:
-
-1. **Cost before a run.** An estimate of what a task will cost with the chosen model, shown before it runs, beside a
-   per-task cap. (Caps exist today: a monthly budget and a per-task limit in Settings and `config.toml`.)
-2. **One clarifying question mid-run.** When a step is ambiguous, Heliox asks one question and carries on with the
-   answer instead of guessing or stopping.
-3. **A consent record for the companion, and an "only these apps" mode.** The live companion keeps a record of what
-   you agreed it may read, and can be limited to a list of apps instead of reading every app but the excluded ones.
-4. **The slow end of the response time.** Published beside the median: the bench reports it
-   ([docs/CONVERSATION_BENCH.md](docs/CONVERSATION_BENCH.md)); a run on a quiet computer is still to come.
+- **The slow end of the response time.** Published beside the median: the bench reports it
+  ([docs/CONVERSATION_BENCH.md](docs/CONVERSATION_BENCH.md)); a run on a quiet computer is still to come.
 
 Signing (Windows through SignPath, macOS notarisation) starts as soon as the certificates exist; what it needs is in
 [docs/RELEASE_SIGNING.md](docs/RELEASE_SIGNING.md). Then the winget manifest and the Homebrew cask can be submitted.
