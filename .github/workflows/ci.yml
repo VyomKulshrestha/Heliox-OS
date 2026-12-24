@@ -1115,11 +1115,20 @@ jobs:
         working-directory: tauri-app/src-tauri
         run: cargo test --all-targets --no-run
 
-      # The window's reload limit and its restart dialog (webview_recovery.rs): the only place Windows runs the
-      # app's unit tests, as built with MSVC.
+      # The window's reload limit and its restart dialog (webview_recovery.rs): this step and the next are the only
+      # places Windows runs the app's unit tests, as built with MSVC.
       - name: The window's reload limit
         working-directory: tauri-app/src-tauri
         run: cargo test --all-targets webview_recovery
+
+      # The files the app reads (commands.rs) and the process that reads a PDF (pdf_reader.rs), also with the app's
+      # own program (tests/pdf_reader.rs). Linux and macOS run them in their own jobs.
+      - name: The documents a person drops
+        if: runner.os == 'Windows'
+        working-directory: tauri-app/src-tauri
+        run: |
+          cargo test --all-targets -- commands:: pdf_reader::
+          cargo test --test pdf_reader
 
       - name: Paths, and keyring for the runner's own Python
         run: |
