@@ -17,6 +17,7 @@ from pilot.config import PilotConfig
 from pilot.live import focused_text_policy as policy
 from pilot.models.cloud import CACHE_PREFIX
 from pilot.system import app_names, screen_guard
+from pilot.system.companion_speech import SpeechChannel, SpeechOutcome
 from pilot.system.screen_pace import ScreenPace, Signs
 from tests.test_conversation_code_answers_private import say, server_with
 from tests.test_execute_tracked import _FakeWs, _server_ready_for_handle_execute
@@ -70,6 +71,9 @@ def daemon(window):
     memory = MagicMock(get_context=AsyncMock(return_value=""), get_history=AsyncMock(return_value=[]))
     server._planner = Planner(SimpleNamespace(generate=generate), memory)
     server._speak_voice_response = AsyncMock(return_value=False)
+    server._speech_coordinator.speak = AsyncMock(  # what the conversation says on the way: no system voice in a test
+        side_effect=lambda text, channel, *_a, **_k: SpeechOutcome("spoken", SpeechChannel(str(channel)), "")
+    )
     server._voice_listener = None
     server._spawn_interaction_speech = MagicMock()
     return server
@@ -218,6 +222,34 @@ async def test_what_is_this_page_reaches_the_talk_model_with_the_app_and_other_q
     window.front = ("KeePassXC", "Jordan's vault")
     await say(server, "what is this page?")
     assert window.looks == 2 and "KeePassXC" not in sent[-1] and "vault" not in sent[-1]
+
+
+@pytest.mark.parametrize("how", ["typed", "voice"])
+@pytest.mark.parametrize("told", [True, False])
+async def test_a_question_the_talk_model_hands_over_keeps_its_one_look(daemon, window, how, told):
+    """ "What is this page?": the talk model gets the look, asks for the planner, and the planner reads the same look."""
+    from pilot.conversation import layer_for
+
+    sees(daemon, "")
+    if not told:
+        window.front = ("Unknown", "Unknown")
+    layer = layer_for(daemon)
+
+    async def hands_over(text, decided, result, started, model, messages):
+        from pilot.conversation.handover import HandoverIntent
+
+        assert ("The app in front of them: Word" in str(messages)) is told and TITLE not in str(messages)
+        return layer._hand_over(result, HandoverIntent("read", "this page", text, "Say what this page is", "model"))
+
+    layer._answer_from = hands_over
+    layer._model = lambda: SimpleNamespace(local=False, name="m", streams=True)
+    daemon._model_router = object()
+    if how == "voice":
+        await say(daemon, "what is this page?")
+    else:
+        await ask(daemon, "what is this page?", how)
+    assert window.looks == 1
+    assert daemon.sent[-1][-1]["content"].count(TITLE) == (1 if told else 0)
 
 
 async def test_no_answer_is_started_early_for_a_question_that_needs_a_look(window):

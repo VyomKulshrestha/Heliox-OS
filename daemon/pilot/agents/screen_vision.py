@@ -85,6 +85,13 @@ def _plain(words: str) -> str:
     return " ".join(re.sub(r"[^\w\s]", " ", str(words).casefold()).split())
 
 
+def front_line(app: str, title: str) -> str:
+    """The line about the window in front that a planner's model reads; "" when it could not be told. Pure."""
+    if not app:
+        return ""
+    return f'Currently viewing: {app} — "{title}"' if title else f"Currently viewing: {app}"
+
+
 def asks_which_app(words: str) -> bool:
     """Whether the whole request asks for the name of the app in front. Pure."""
     return bool(_WHICH_APP.match(_plain(words)))
@@ -709,10 +716,7 @@ class ScreenVisionAgent:
 
     async def look_for_request(self) -> str:
         """``front_for_request`` as the line a planner's model reads, "" when it cannot be told."""
-        app, title = await self.front_for_request()
-        if not app:
-            return ""
-        return f'Currently viewing: {app} — "{title}"' if title else f"Currently viewing: {app}"
+        return front_line(*await self.front_for_request())
 
     async def front_for_request(self) -> tuple[str, str]:
         """The app in front and its window's title, looked up now, for one request that means that window

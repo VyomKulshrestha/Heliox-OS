@@ -535,15 +535,17 @@ def layer_for(server: Any) -> Any:
             label=_app_label,
         )
 
-    async def asked_look() -> Screen | None:
+    async def asked_look() -> tuple[Screen | None, str]:
         """The app in front by its name, for one question the person asked about it: never its title, and nothing at all
-        of an app Heliox never reads, as always here."""
+        of an app Heliox never reads, as always here. And the line the planner reads if it is handed over."""
+        from pilot.agents.screen_vision import front_line
         from pilot.live.focused_text_policy import access_of
 
         app, title = await server._screen_vision.front_for_request()
+        line = front_line(app, title)
         if not app or access_of(server.config).never(app, title):
-            return None
-        return Screen(app=_app_label(app) or app)
+            return None, line
+        return Screen(app=_app_label(app) or app), line
 
     layer: Any = None
     sources = ContextSources(

@@ -449,6 +449,7 @@ class TurnResult:
     spoken: list[str] = field(default_factory=list)
     _layer: Any = None
     _company: asyncio.Task[None] | None = None
+    _look: str | None = None  # the one look this request was given, for the planner if it is handed over
 
     def keep_company(self, *, acknowledge: bool = True) -> asyncio.Task[None]:
         """Start the acknowledgement and progress speech; the server cancels it when the planner returns.
@@ -680,13 +681,15 @@ class ConversationLayer:
         except Exception:
             return False
 
-    async def _asked_look(self, text: str) -> Any:
+    async def _asked_look(self, text: str, result: TurnResult) -> Any:
         """The app in front for a question that means it, from one look; None for any other question, and when it could
-        not be told."""
+        not be told. The look stays with the request, so a hand-over takes no second one."""
         if not self._wants_a_look(text):
             return None
         try:
-            return await self.sources.asked_look()
+            result._look = ""
+            screen, result._look = await self.sources.asked_look()
+            return screen
         except Exception:
             logger.debug("No look for the question", exc_info=True)
             return None
@@ -1152,7 +1155,7 @@ class ConversationLayer:
             await self._fallback(result, "none", decided, started)
             return result
         reading = self._clock()
-        screen = await self._screen_for_turn(model) or await self._asked_look(text)
+        screen = await self._screen_for_turn(model) or await self._asked_look(text, result)
         if screen is not None and getattr(screen, "excerpt", ""):
             self._saw_screen_text = True
         sources = self.sources
@@ -2164,6 +2167,8 @@ class ConversationLayer:
                 heliox_saw_screen_text=self._saw_screen_text,
                 people=self._people(),
             )
+            if result._look is not None:
+                result.context = dataclasses.replace(result.context, look=result._look)
         except Exception:
             logger.debug("No conversation context for the planner", exc_info=True)
             result.context = None

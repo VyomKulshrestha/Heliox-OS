@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 CONVERSATION_MARKER = "[CONVERSATION BEFORE THIS REQUEST]"
@@ -49,6 +49,9 @@ class HandoverContext:
     lines: tuple[tuple[str, str], ...]  # (speaker, text): speaker "person" or "heliox", oldest first
     understood_as: str = ""  # the fast model's written-out request; for the planner only
     people: tuple[str, ...] = ()  # who the request means ("Their manager is Priya."), from what the person told Heliox
+    # The look at the window in front the talk model was given for this same request, as a planner reads it: "" when it
+    # could not be told, None when there was none. Never part of the texts below: the server gives it as its own look.
+    look: str | None = field(default=None, repr=False)
 
     def for_planner(self) -> str:
         if not self.lines and not self.understood_as and not self.people:

@@ -5199,7 +5199,10 @@ class PilotServer:
         # of turn and waits for them together, at most PLAN_PART_WAIT_SECONDS (pilot.system.late_start).
         await self._ensure_plan_parts("screen_vision", "subconscious", "strategy_evolution")
         await self._screen_ready_for_request()
-        front_look = await self._look_at_what_is_meant(task_request.words, interaction_source)
+        # One look for one request: the talk model's, when it had one before it handed the request over.
+        front_look = conversation_context.look if conversation_context is not None else None
+        if front_look is None:
+            front_look = await self._look_at_what_is_meant(task_request.words, interaction_source)
         improvement_ctx = await self._reflector.get_improvement_context(request_text)
         if self._strategy_evolution is not None and self._late_parts().ready("strategy_evolution"):
             promoted_strategy = await self._strategy_evolution.get_active_text("planner.primary")
