@@ -15,6 +15,11 @@ updates:
     # not allow, and a lower bound rises only by hand, when the code needs something newer.
     versioning-strategy: "increase-if-necessary"
     open-pull-requests-limit: 5
+    # PyTorch 2.16 has no torch.jit.script, which the voice still needs: the reason, and what lets the bound move, stand
+    # at "torch<2.16" in daemon/pyproject.toml. This rule goes when that bound does.
+    ignore:
+      - dependency-name: "torch"
+        versions: [">=2.16"]
     labels:
       - "dependencies"
       - "dependabot"
