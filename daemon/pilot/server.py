@@ -118,13 +118,14 @@ from pilot.reasoning.events import (
     VERIFICATION_PASSED,
     VERIFICATION_STARTED,
 )
+from pilot.security.log_redaction import filter_handlers
 from pilot.security.rpc_identity import (
     RpcClientRole,
     authenticate_rpc_client,
     derive_neural_signing_key,
     rpc_method_allowed,
 )
-from pilot.security.secret_urls import SecretUrlFilter, redact_text
+from pilot.security.secret_urls import redact_text
 from pilot.system import voice_words
 from pilot.system.companion_speech import (
     CompanionSpeechCoordinator,
@@ -4193,7 +4194,7 @@ class PilotServer:
             if ws is not None:
                 with contextlib.suppress(Exception):
                     await ws.send(_notification("conversation_response", {"explanation": said}))
-            logger.info("A request holding a password inside a web address was stopped before planning")
+            logger.info("A request with a sign-in inside a web address was stopped before planning")
             return {**params, "input": kept}, {
                 "status": "success",
                 "conversational": True,
@@ -19295,10 +19296,9 @@ class PilotServer:
 
         trace.begin()  # where this turn's time goes (pilot.conversation.trace): times only
         trace.mark("words received")
-        from pilot.conversation.withheld import withhold
+        from pilot.conversation.withheld import for_log
 
-        logged = withhold(command_text)  # the daemon's log never holds a secret said aloud
-        logger.info("Voice command received: '%s'", logged.text if logged is not None else command_text)
+        logger.info("Voice command received: '%s'", for_log(command_text))
         await self._reminder_heard()  # anything said to Heliox right after a reminder: it was heard
         from pilot.conversation import layer_for
 
@@ -19309,12 +19309,12 @@ class PilotServer:
             return
         repaired = resolve_repair(command_text)  # "open, no, close Spotify": only the repair is acted on, never both
         if repaired == "":
-            logger.info("The person took the request back as they said it: %r", command_text)
+            logger.info("The person took the request back as they said it: %r", for_log(command_text))
             await self._speak_voice_response(REQUEST_TAKEN_BACK, dedupe_key=f"voice-taken-back:{uuid.uuid4()}")
             await self._arm_voice_follow_up()
             return
         if repaired is not None:
-            logger.info("Repaired as it was said: %r -> %r", command_text, repaired)
+            logger.info("Repaired as it was said: %r -> %r", for_log(command_text), for_log(repaired))
             command_text = repaired
         voice_turn = self._voice_turns.begin(self._pending_confirms)
         self.last_voice_turn_id = voice_turn.turn_id
@@ -22015,9 +22015,8 @@ def _setup_logging() -> None:
     # API-key query parameter, so leaving this enabled writes credentials into
     # console/file logs and any pasted support transcript.
     logging.getLogger("httpx").setLevel(logging.WARNING)
-    # A webhook or token URL in any log line (a message, an exception) is written masked.
-    for handler in logging.getLogger().handlers:
-        handler.addFilter(SecretUrlFilter())
+    # Every line is written with secrets left out, and a webhook or token URL masked.
+    filter_handlers()
 
 
 def main() -> None:

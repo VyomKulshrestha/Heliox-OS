@@ -25,7 +25,7 @@ def get_token_count(text: str) -> int:
         try:
             return len(_ENCODING.encode(text))
         except Exception as e:
-            logger.warning(f"Token counting failed: {e}. Falling back to character count heuristic.")
+            logger.warning("Token counting failed: %s. Falling back to character count heuristic.", e)
     return len(text) // 4
 
 
@@ -103,7 +103,7 @@ def build_sliding_context(
     if current_tokens <= max_context_tokens:
         return messages.copy()
 
-    logger.info(f"Sliding window activated. Current tokens: {current_tokens} > Limit: {max_context_tokens}")
+    logger.info("Sliding window activated. Current tokens: %d > Limit: %d", current_tokens, max_context_tokens)
 
     # 1. Find system message dynamically
     system_msg = next((m for m in messages if m.get("role") == "system" and not m.get("is_summary")), None)

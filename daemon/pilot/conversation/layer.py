@@ -91,7 +91,7 @@ from pilot.conversation.style import (
     without_hedge_tail,
 )
 from pilot.conversation.withheld import SECRET_NOT_USED as SECRET_NOT_USED
-from pilot.conversation.withheld import asks_to_use, secret_not_used
+from pilot.conversation.withheld import asks_to_use, for_log, secret_not_used
 from pilot.timeouts import bounded
 
 logger = logging.getLogger("pilot.conversation")
@@ -951,7 +951,9 @@ class ConversationLayer:
         if source == "voice":
             fixed = misheard_command(text, addressed=self._how_addressed())
             if fixed is not None:
-                logger.info("Read %r, said right after the wake phrase, as the command %r", text, fixed)
+                logger.info(
+                    "Read %r, said right after the wake phrase, as the command %r", for_log(text), for_log(fixed)
+                )
                 text = fixed
         # A secret said aloud (a PIN, a password, a card number): from here on the turn holds it only as
         # "[left out: a PIN]". No model, store or planner gets it (pilot.conversation.withheld).

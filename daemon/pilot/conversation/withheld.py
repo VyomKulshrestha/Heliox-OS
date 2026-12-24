@@ -22,6 +22,7 @@ to recognise them, and are gone with "new conversation".
 from __future__ import annotations
 
 import re
+import time
 from dataclasses import dataclass
 
 # What each secret name is called in the marker. Checked in order; the first that matches the sentence wins.
@@ -324,8 +325,6 @@ def left_out(text: str, *, now: float | None = None) -> str:
     """The words as everything after the recogniser (or a typed box, or a phone) may see them: each secret replaced by
     "[left out: a PIN]", and any value taken out in the last RECENT_SECONDS too. Called once, where the words first
     exist, so logs, notices, stores, Live and every model read only this form."""
-    import time
-
     if not text:
         return text
     moment = time.monotonic() if now is None else now
@@ -338,6 +337,19 @@ def left_out(text: str, *, now: float | None = None) -> str:
             _recent[value] = moment
         text = found.text
     return without_values(text, set(_recent)) if _recent else text
+
+
+def for_log(text: str) -> str:
+    """The words as a log may hold them: ``left_out``, without remembering what was taken out, so a number in a log
+    line is never looked for in what the person says next."""
+    if not text:
+        return text
+    found = withhold(text)
+    if found is not None:
+        text = found.text
+    oldest = time.monotonic() - RECENT_SECONDS
+    # A copy in one step: a log line can come from any thread while a turn adds to it.
+    return without_values(text, {value for value, at in list(_recent.items()) if at >= oldest})
 
 
 def forget_recent() -> None:
@@ -402,6 +414,7 @@ __all__ = [
     "SECRET_NOT_USED",
     "Withheld",
     "asks_to_use",
+    "for_log",
     "forget_recent",
     "holds_left_out",
     "holds_secret",

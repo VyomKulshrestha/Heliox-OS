@@ -8,16 +8,33 @@ from datetime import datetime
 from pathlib import Path
 
 from pilot.config import CONFIG_FILE, LOG_FILE, STATE_DIR
+from pilot.security.log_redaction import logged_line
+from pilot.security.secret_urls import redact_text
 
 
 def _redact_config(config_text: str) -> str:
-    """Redact API keys and secrets from config before including in zip."""
-    return re.sub(
-        r'(api_key|secret|token|password)\s*=\s*"[^"]*"',
+    """Redact API keys, secrets and secret web addresses from config before including in zip."""
+    redacted = re.sub(
+        r"""(api_key|secret|token|password)\s*=\s*("[^"]*"|'[^']*')""",
         r'\1 = "[REDACTED]"',
         config_text,
         flags=re.IGNORECASE,
     )
+    return redact_text(redacted) or ""
+
+
+def _is_log(name: str) -> bool:
+    """pilot.log and the older ones it rolled over to (pilot.log.1 to .3)."""
+    return re.search(r"\.log(\.\d+)?$", name) is not None
+
+
+def _add_log(zf: zipfile.ZipFile, log_file: Path, arcname: str) -> None:
+    """A log file line by line, each with secrets left out: an older version may have written it."""
+    info = zipfile.ZipInfo.from_file(log_file, arcname)
+    info.compress_type = zf.compression
+    with open(log_file, encoding="utf-8", errors="replace") as lines, zf.open(info, "w", force_zip64=True) as kept:
+        for line in lines:
+            kept.write((logged_line(line.rstrip("\n")) + "\n").encode("utf-8"))
 
 
 def export_logs() -> Path:
@@ -38,7 +55,10 @@ def export_logs() -> Path:
             for log_file in sorted(log_dir.rglob("*")):
                 if log_file.is_file():
                     arcname = "logs/" + log_file.relative_to(log_dir).as_posix()
-                    zf.write(log_file, arcname=arcname)
+                    if _is_log(log_file.name):
+                        _add_log(zf, log_file, arcname)
+                    else:
+                        zf.write(log_file, arcname=arcname)
                     files_added += 1
         else:
             print(f"[warn] Log directory not found: {log_dir}")

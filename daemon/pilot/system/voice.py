@@ -4634,6 +4634,7 @@ class ContinuousVoiceListener:
     def _continuation(self, transcript: str) -> Any:
         """The Decision for an utterance that finishes the last dispatched turn ("remind me to | call the bank
         tomorrow"), or None. A stop word is not a continuation: it stops Heliox as always."""
+        from pilot.conversation.withheld import left_out
         from pilot.system.addressing import CONTROL, Decision, vocative_wake
 
         yielded, self._yielded = self._yielded, False
@@ -4649,12 +4650,16 @@ class ContinuousVoiceListener:
         _ended, previous, number = self._last_turn
         self._last_turn = None  # one continuation per turn
         rest = text.strip(" \t,.:;!?-")
+        # "my PIN is | 4471": neither half names a secret and holds it, the whole sentence does. Joined first, so
+        # its value is known when the rest is read alone.
+        joined = left_out(f"{previous.rstrip(' .,;:')} {rest[:1].lower() + rest[1:]}".strip())
+        rest = left_out(rest)
         self._continuation_of = (previous, number, rest)
         word_end = self._last_turn_word_end
         self._continuation_gap = (
             round(started - word_end, 3) if isinstance(started, float) and isinstance(word_end, float) else None
         )
-        return Decision(True, f"{previous.rstrip(' .,;:')} {rest[:1].lower() + rest[1:]}".strip(), "continuation")
+        return Decision(True, joined, "continuation")
 
     def _canonical_wake(self, text: str) -> str:
         """A configured wake phrase other than the name ("hey pilot") or a variant the person's own voice taught
@@ -5688,6 +5693,7 @@ class ContinuousVoiceListener:
         the whole sentence, so nothing is dispatched, acknowledged or answered for half of it. No rest: the words as
         they were. The rest is a new request ("Hey Heliox, ...") or a stop word: that, alone, since half a sentence
         is not a request."""
+        from pilot.conversation.withheld import left_out
         from pilot.system.addressing import CONTROL, vocative_wake
 
         if self._on_turn_hold is not None:
@@ -5708,7 +5714,7 @@ class ContinuousVoiceListener:
             " ".join(re.findall(r"[a-z']+", head.casefold()))
         ):
             head = head[:-1]  # "remind me too" was "remind me to": it goes on
-        joined = f"{head} {tail[:1].lower() + tail[1:]}".strip()
+        joined = left_out(f"{head} {tail[:1].lower() + tail[1:]}".strip())  # "my PIN is | 4471": only whole a secret
         logger.info("Joined a sentence the person finished after a pause: %r", joined)
         return joined
 

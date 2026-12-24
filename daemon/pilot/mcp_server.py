@@ -28,6 +28,7 @@ from pydantic import Field, StringConstraints
 
 from pilot import __version__
 from pilot.config import RUNTIME_DIR, PilotConfig
+from pilot.security.log_redaction import filter_handlers
 from pilot.timeouts import bounded
 
 logger = logging.getLogger("pilot.mcp")
@@ -406,6 +407,7 @@ def main(argv: list[str] | None = None, *, prog: str | None = None) -> None:
     parser.add_argument("--token-file", default=None, help="Override the rotated MCP token file")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.WARNING)
+    filter_handlers()
     server = create_mcp_server(HelioxDaemonClient(uri=args.daemon_url, token_file=args.token_file))
     server.run(transport="stdio")
 
