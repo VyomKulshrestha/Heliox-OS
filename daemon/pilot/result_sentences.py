@@ -679,10 +679,14 @@ def _process_list(step: Step) -> Said:
         busiest = sorted(load, key=load.get, reverse=True)[:3]
         if busiest:
             then = f"; then {_names(busiest[1:])}" if len(busiest) > 1 else ""
-            spoken = f"{busiest[0]} is using the most processor time, {load[busiest[0]]:.1f}%{then}."
-            return Said(shown=f"{spoken}\n{shown}", spoken=spoken)
-        spoken = "I have no reading of the processor yet; ask me again in a moment."
-        return Said(shown=f"{spoken}\n{shown}", spoken=spoken)
+            share = f"{min(load[busiest[0]], 100.0):.1f}% of the whole processor"
+            spoken = f"{busiest[0]} is using the most processor time, {share}{then}."
+            shares = "\n".join(
+                f"- {name}: {min(load[name], 100.0):.1f}% of the processor"
+                for name in sorted(load, key=load.get, reverse=True)[:20]
+            )
+            return Said(shown=f"{spoken}\n{shares}", spoken=spoken)
+        return _said("I have no reading of the processor yet; ask me again in a moment.")
     spoken = f"{plural(programs, 'program')} {'is' if programs == 1 else 'are'} running"
     spoken += f"; the biggest {'is' if len(biggest) == 1 else 'are'} {_names(biggest)}."
     return Said(shown=f"{spoken}\n{shown}", spoken=spoken)

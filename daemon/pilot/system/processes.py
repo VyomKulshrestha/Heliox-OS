@@ -32,7 +32,7 @@ _read_before: dict[int, Any] = {}
 class _Row:
     pid: int
     name: str
-    cpu: float | None  # None: not measured yet
+    cpu: float | None  # of the whole processor, every core together; None: not measured yet
     memory: float | None  # None: the system does not say
     status: str = ""
 
@@ -52,6 +52,7 @@ def _process_rows(psutil: Any, filter_name: str | None) -> list[_Row]:
     with_status = CURRENT_PLATFORM != Platform.WINDOWS
     wanted = ["pid", "name", "cpu_percent", "memory_percent", *(["status"] if with_status else [])]
     rows, read = [], {}
+    cores = psutil.cpu_count() or 1  # psutil counts one busy core as 100%
     for proc in psutil.process_iter(wanted):
         try:
             info = proc.info
@@ -59,7 +60,7 @@ def _process_rows(psutil: Any, filter_name: str | None) -> list[_Row]:
             read[pid] = proc
             if filter_name and filter_name.lower() not in name.lower():
                 continue
-            cpu = info["cpu_percent"] if _read_before.get(pid) is proc else None
+            cpu = (info["cpu_percent"] or 0.0) / cores if _read_before.get(pid) is proc else None
             rows.append(_Row(pid, name, cpu, info["memory_percent"], str(info.get("status") or "")))
         except (psutil.NoSuchProcess, psutil.AccessDenied):
             continue
@@ -89,7 +90,7 @@ def _program_lines(rows: list[_Row]) -> list[str]:
 
 
 async def process_list(filter_name: str | None = None) -> str:
-    """List running processes with PID, name, CPU%, memory% (and, but for Windows, their status), the biggest in
+    """List running processes with PID, name, CPU% (of the whole processor), memory% (and, but for Windows, their status), the biggest in
     memory first. Of more than ``PROCESS_LIST_LIMIT`` the rest is left out, after lines that count every one."""
     try:
         import psutil

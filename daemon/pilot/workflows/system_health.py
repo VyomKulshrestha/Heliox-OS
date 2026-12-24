@@ -26,6 +26,15 @@ MEMORY_QUESTION = re.compile(
     r"|^how much (?:memory|ram) (?:am i using|is (?:being )?used|is free|do i have(?: left| free)?)$"
 )
 CPU_QUESTION = re.compile(r"^what(?: s| is) (?:using|eating|hogging) (?:all )?(?:of )?my (?:cpu|processor)$")
+# "Which program is using the most processor time?", "what's using the most memory right now?"
+_BUSIEST = (
+    r"^(?:hey heliox |heliox )?(?:please )?(?:(?:tell|show) me )?"
+    r"(?:(?:(?:which|what) (?:program|programme|app|application|process|software)(?:e?s)?|what|whats)(?: s| is| are)? "
+    r"(?:currently )?(?:using|uses|use|taking|takes|eating|hogging|consuming)(?: up)? (?:the )?most(?: of)? |most )"
+    r"(?:the |my )?%s(?: right now| now| at the moment| currently)?$"
+)
+BUSIEST_QUESTION = re.compile(_BUSIEST % r"(?:cpu|processor)(?: time| power| usage| load)?")
+BIGGEST_QUESTION = re.compile(_BUSIEST % r"(?:memory|ram)(?: usage)?")
 DISK_QUESTION = re.compile(
     r"^how much (?:disk |hard drive |drive |storage )?(?:space|storage) (?:do i have|is) (?:left|free|there)$"
     r"|^how much (?:disk |hard drive |drive )?(?:space|storage) do i have$"
@@ -107,8 +116,15 @@ def read_snapshot(sample_seconds: float = 0.5) -> dict[str, Any]:
         "memory": {"total": memory.total, "used": memory.total - memory.available, "percent": memory.percent},
         "disks": disks,
         "battery": None if battery is None else {"percent": battery.percent, "plugged": bool(battery.power_plugged)},
-        "apps": sorted(apps.values(), key=lambda entry: entry["memory"], reverse=True)[:30],
+        "apps": _biggest_and_busiest(list(apps.values())),
     }
+
+
+def _biggest_and_busiest(apps: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The 30 biggest in memory, biggest first, and after them the busiest few that are not among them."""
+    by_memory = sorted(apps, key=lambda entry: entry["memory"], reverse=True)
+    busiest = sorted(by_memory[30:], key=lambda entry: entry["cpu"], reverse=True)[:5]
+    return by_memory[:30] + [entry for entry in busiest if entry["cpu"] >= 1]
 
 
 def _app_memory(entry: dict[str, Any]) -> str:
@@ -145,6 +161,31 @@ def describe_cpu(snapshot: dict[str, Any]) -> str:
     if not busy:
         return f"The processor is at {snapshot['cpu']:.0f}%, and no app is using much of it."
     return f"The processor is at {snapshot['cpu']:.0f}%. Busiest: {', '.join(busy)}."
+
+
+def describe_busiest(snapshot: dict[str, Any]) -> str:
+    """The program using the most processor time, as a share of the whole processor (every core together)."""
+    ranked = sorted(snapshot["apps"], key=lambda entry: entry["cpu"], reverse=True)
+    busy = [entry for entry in ranked if entry["cpu"] >= 1][:3]
+    if not busy:
+        return f"No program is using much of the processor; it is at {snapshot['cpu']:.0f}% in all."
+    rest = " and ".join(entry["app"] for entry in busy[1:])
+    return (
+        f"{busy[0]['app']} is using the most processor time, {min(busy[0]['cpu'], 100):.0f}% of the whole processor"
+        f"{f'; then {rest}' if rest else ''}."
+    )
+
+
+def describe_biggest(snapshot: dict[str, Any]) -> str:
+    """The program using the most memory, with how much that is."""
+    apps, total = snapshot["apps"][:3], snapshot["memory"]["total"]
+    if not apps:
+        return "I couldn't read what the programs use."
+    share = f" or {apps[0]['memory'] / total * 100:.0f}% of it" if total else ""
+    rest = " and ".join(entry["app"] for entry in apps[1:])
+    return (
+        f"{apps[0]['app']} is using the most memory, {_gb(apps[0]['memory'])}{share}{f'; then {rest}' if rest else ''}."
+    )
 
 
 def describe_health(snapshot: dict[str, Any]) -> str:
@@ -202,6 +243,10 @@ class SystemHealth:
             describe = describe_health
         elif MEMORY_QUESTION.match(normalized):
             describe = describe_memory
+        elif BUSIEST_QUESTION.match(normalized):
+            describe = describe_busiest
+        elif BIGGEST_QUESTION.match(normalized):
+            describe = describe_biggest
         elif CPU_QUESTION.match(normalized):
             describe = describe_cpu
         elif DISK_QUESTION.match(normalized):

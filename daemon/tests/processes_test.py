@@ -83,9 +83,10 @@ class BrokenInfoProcess:
         raise FakeAccessDenied()
 
 
-def install_fake_psutil(monkeypatch, *, process_iter=None, process_factory=None):
+def install_fake_psutil(monkeypatch, *, process_iter=None, process_factory=None, cores=1):
     fake_psutil = types.SimpleNamespace(
         process_iter=process_iter or (lambda attrs: []),
+        cpu_count=lambda: cores,
         Process=process_factory or (lambda pid: FakeManagedProcess(pid)),
         NoSuchProcess=FakeNoSuchProcess,
         AccessDenied=FakeAccessDenied,
@@ -170,6 +171,14 @@ async def test_the_processor_figure_is_given_only_for_a_process_that_was_read_be
     running[0].info["cpu_percent"] = 7.5
     running[1] = proc(2, 0.0)  # another program with the same number
     assert await processes_module.process_list() == "PID=     1  CPU=  7.5%  MEM=  1.0%  p1\nPID=     2  MEM=  1.0%  p2"
+
+
+async def test_a_processor_figure_is_a_share_of_the_whole_processor(processes_module, monkeypatch):
+    """Four busy cores of eight are half of the processor, not 400%."""
+    busy = FakePsutilProcess({"pid": 1, "name": "render", "cpu_percent": 400.0, "memory_percent": 1.0})
+    install_fake_psutil(monkeypatch, process_iter=lambda attrs: [busy], cores=8)
+    await processes_module.process_list()
+    assert await processes_module.process_list() == "PID=     1  CPU= 50.0%  MEM=  1.0%  render"
 
 
 async def test_a_list_cut_short_counts_and_ranks_every_process(processes_module, monkeypatch):

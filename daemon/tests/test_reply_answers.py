@@ -31,7 +31,7 @@ from pilot.actions import (
 from pilot.failure_sentences import FailureKind, classify, failure_sentence, is_final
 from pilot.reply_rules import ear_faults, screen_faults
 from pilot.response_contract import failure_reply, success_reply
-from pilot.result_sentences import step_said
+from pilot.result_sentences import plan_said, step_said
 from tests.test_execute_tracked import _FakePermissionChecker, _FakeWs, _server_ready_for_handle_execute
 
 W = r"C:\Users\me\work"
@@ -245,7 +245,7 @@ SYSTEM = (
         (_result(ActionType.PROCESS_LIST, ProcessParams(), CUT_PROCESSES), "what programs are running",
          "131 programs are running; the biggest are Svchost, Chrome and Code."),
         (_result(ActionType.PROCESS_LIST, ProcessParams(), CUT_PROCESSES), "what is using the CPU",
-         "Chrome is using the most processor time, forty-one point five percent; then Svchost."),
+         "Chrome is using the most processor time, forty-one point five percent of the whole processor; then Svchost."),
         (_result(ActionType.PROCESS_LIST, ProcessParams(), UNMEASURED), "what is using the CPU",
          "I have no reading of the processor yet; ask me again in a moment."),
         (_result(ActionType.PROCESS_LIST, ProcessParams(name="chrome"), PROCESSES), "is chrome running",
@@ -352,3 +352,19 @@ def test_nothing_matching_a_selector_and_a_service_not_connected() -> None:
         "Slack isn't connected yet. Connect it in Settings, Connections, Slack, then ask me again."
     )
     assert is_final(slack, error)
+
+
+def test_the_list_under_a_question_shows_what_was_asked_about():
+    """A question about the processor lists processor shares, one about memory lists memory."""
+
+    def shown(request: str, output: str = CUT_PROCESSES) -> str:
+        return plan_said([_result(ActionType.PROCESS_LIST, ProcessParams(), output)], request).shown
+
+    processor = shown("List the running programs by processor use")
+    assert "% of the processor" in processor and "of memory" not in processor
+    memory = shown("what is using the most memory")
+    assert "% of memory" in memory and "of the processor" not in memory
+    assert shown("which program uses the most CPU", UNMEASURED) == (
+        "I have no reading of the processor yet; ask me again in a moment."
+    )
+    assert "100.0% of the whole processor" in shown("cpu", "PID=     7  CPU=104.0%  MEM=  1.0%  render")

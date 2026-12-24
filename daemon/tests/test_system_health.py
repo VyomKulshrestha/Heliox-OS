@@ -115,3 +115,41 @@ async def test_system_health_rpc():
     assert result["status"] == "ok" and result["cpu"] == 12.0
     assert result["summary"].startswith("Nothing looks overloaded")
     assert (await server._control_reply("how is my computer doing")).startswith("Nothing looks overloaded")
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Which program is using the most processor time?",
+        "Which program is using the most CPU?",
+        "what app uses the most processor right now",
+        "What's using the most of my CPU?",
+        "tell me which process is taking up the most cpu time",
+        "Most CPU?",
+    ],
+)
+async def test_the_busiest_program_is_answered_from_a_reading_made_for_the_question(question):
+    from pilot.conversation.layer import SPOKEN_WORD_CAP
+
+    said = await SystemHealth(read=snapshot).answer_async(question)
+    assert said == "Chrome is using the most processor time, 40% of the whole processor; then Code."
+    assert len(said.split()) <= SPOKEN_WORD_CAP
+
+
+async def test_the_busiest_and_the_biggest_with_little_to_tell():
+    quiet = snapshot(cpu=3.0)
+    for app in quiet["apps"]:
+        app["cpu"] = 0.2
+    busiest = await SystemHealth(read=lambda: quiet).answer_async("which program is using the most cpu")
+    assert busiest == "No program is using much of the processor; it is at 3% in all."
+    biggest = await SystemHealth(read=snapshot).answer_async("Which program is using the most memory?")
+    assert biggest == "Chrome is using the most memory, 3.0 GB or 19% of it; then Code and Teams."
+
+
+def test_a_busy_program_with_little_memory_is_in_the_reading():
+    from pilot.workflows.system_health import _biggest_and_busiest
+
+    apps = [{"app": f"a{n}", "cpu": 0.0, "memory": 100 - n, "processes": 1} for n in range(40)]
+    apps.append({"app": "compiler", "cpu": 17.0, "memory": 1, "processes": 1})
+    kept = _biggest_and_busiest(apps)
+    assert [app["app"] for app in kept[:30]] == [f"a{n}" for n in range(30)] and kept[30:] == [apps[-1]]
