@@ -911,7 +911,39 @@ async fn extract_text_in_background(path: String) -> Result<String, String> {
         .map_err(|e| format!("Task join error: {}", e))?
 }
 
+/// The most text one dropped document may give, in bytes. The window sends it to the daemon in one message, and the
+/// daemon takes messages up to 1 MiB: this much fits even when every character needs a backslash before it. It is
+/// some 80,000 English words.
+const MAX_TEXT_BYTES: usize = 500_000;
+
+/// The most the XML of a Word document may expand to: its text and all of its formatting.
+const MAX_XML_BYTES: usize = 50 * 1024 * 1024;
+
+const TOO_LARGE: &str = "This document is too large to read here";
+
+/// The whole of `reader` as text, when it is no longer than `limit` bytes. No more than one byte past it is read.
+fn read_up_to(reader: impl std::io::Read, limit: usize) -> Result<String, String> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    reader
+        .take(limit as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() > limit {
+        return Err(TOO_LARGE.into());
+    }
+    String::from_utf8(bytes).map_err(|e| e.to_string())
+}
+
 fn extract_text_from_path(path: &str) -> Result<String, String> {
+    let text = document_text(path)?;
+    if text.len() > MAX_TEXT_BYTES {
+        return Err(TOO_LARGE.into());
+    }
+    Ok(text)
+}
+
+fn document_text(path: &str) -> Result<String, String> {
     let extension = std::path::Path::new(path)
         .extension()
         .and_then(|s| s.to_str())
@@ -927,12 +959,10 @@ fn extract_text_from_path(path: &str) -> Result<String, String> {
         let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
         let mut archive = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
 
-        let mut document_xml = archive
+        let document_xml = archive
             .by_name("word/document.xml")
             .map_err(|e| e.to_string())?;
-        let mut xml_content = String::new();
-        std::io::Read::read_to_string(&mut document_xml, &mut xml_content)
-            .map_err(|e| e.to_string())?;
+        let xml_content = read_up_to(document_xml, MAX_XML_BYTES)?;
 
         let mut text = String::new();
         let mut in_tag = false;
@@ -954,10 +984,8 @@ fn extract_text_from_path(path: &str) -> Result<String, String> {
         }
         Ok(text)
     } else {
-        match std::fs::read_to_string(path) {
-            Ok(text) => Ok(text),
-            Err(e) => Err(format!("Failed to read file: {}", e)),
-        }
+        let file = std::fs::File::open(path).map_err(|e| format!("Failed to read file: {}", e))?;
+        read_up_to(file, MAX_TEXT_BYTES)
     }
 }
 
@@ -1304,6 +1332,41 @@ mod tests {
             Ok(text) => assert_eq!(text.trim(), "a".repeat(200_000)),
             Err(error) => assert!(!error.is_empty()),
         }
+    }
+
+    #[test]
+    fn a_document_with_more_text_than_the_limit_is_refused() {
+        for name in ["too_much_text.docx", "too_much_text.pdf"] {
+            assert_eq!(text_of_fixture(name).unwrap_err(), TOO_LARGE, "{name}");
+        }
+    }
+
+    /// The file is under 1 KB and its XML is over 50 MB, nearly all of it blanks between the tags.
+    #[test]
+    fn a_word_document_that_expands_past_the_limit_is_refused() {
+        assert!(std::fs::metadata(fixture("expands.docx")).unwrap().len() < 1_000);
+        assert_eq!(text_of_fixture("expands.docx").unwrap_err(), TOO_LARGE);
+    }
+
+    #[test]
+    fn a_text_file_is_read_up_to_the_limit_and_refused_past_it() {
+        let path = std::env::temp_dir().join(format!("heliox-long-{}.txt", std::process::id()));
+        std::fs::write(&path, "a".repeat(MAX_TEXT_BYTES)).unwrap();
+        let at_the_limit = extract_text_from_path(&path.to_string_lossy());
+        std::fs::write(&path, "a".repeat(MAX_TEXT_BYTES + 1)).unwrap();
+        let past_it = extract_text_from_path(&path.to_string_lossy());
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(at_the_limit.unwrap().len(), MAX_TEXT_BYTES);
+        assert_eq!(past_it.unwrap_err(), TOO_LARGE);
+    }
+
+    /// Reading stops one byte past the limit, also when that byte is in the middle of a letter.
+    #[test]
+    fn reading_stops_one_byte_past_the_limit() {
+        assert_eq!(read_up_to("été".as_bytes(), 5).unwrap(), "été");
+        assert_eq!(read_up_to("été".as_bytes(), 3).unwrap_err(), TOO_LARGE);
+        let mut endless = std::io::repeat(b'a');
+        assert_eq!(read_up_to(&mut endless, 1_000).unwrap_err(), TOO_LARGE);
     }
 
     /// Both pages call their font /F1 and it is a different font on each: "#" is "#" on the first page and "é" on

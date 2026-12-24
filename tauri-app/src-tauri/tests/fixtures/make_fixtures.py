@@ -27,12 +27,12 @@ def document_xml(*paragraphs: str) -> bytes:
     ).encode()
 
 
-def archive(entries: dict[str, bytes]) -> bytes:
+def archive(entries: dict[str, bytes], method: int = zipfile.ZIP_DEFLATED) -> bytes:
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w") as target:
         for name, data in entries.items():
             info = zipfile.ZipInfo(name, date_time=(2026, 1, 1, 0, 0, 0))
-            info.compress_type = zipfile.ZIP_DEFLATED
+            info.compress_type = method
             info.create_system = 3  # the same bytes on every system
             target.writestr(info, data)
     return out.getvalue()
@@ -91,6 +91,20 @@ def without_page_size() -> bytes:
             b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
             b"<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>",
             stream(b""),
+        ]
+    )
+
+
+def too_much_text() -> bytes:
+    """One page that shows 510,000 letters, compressed."""
+    content = zlib.compress(lines(*[b"a" * 10_000] * 51), 9)
+    return pdf(
+        [
+            CATALOG,
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            page(4, 5),
+            stream(content, b"/Filter /FlateDecode "),
+            HELVETICA,
         ]
     )
 
@@ -190,6 +204,12 @@ def fixtures() -> dict[str, bytes]:
         "locked.docx": in_both_headers(plain, 6, 8, b"\x01\x00"),
         # Both headers say 64 bytes; the entry inflates to over 200,000.
         "larger_than_it_says.docx": in_both_headers(long, 22, 24, struct.pack("<I", 64)),
+        "too_much_text.docx": archive({DOCUMENT: document_xml("a" * 510_000)}),
+        # Over 50 MB of blanks between the tags. Bzip2 keeps the file small.
+        "expands.docx": archive(
+            {DOCUMENT: document_xml("Small.") + b" " * (50 * 1024 * 1024)}, zipfile.ZIP_BZIP2
+        ),
+        "too_much_text.pdf": too_much_text(),
         "two_pages.pdf": pages,
         "truncated.pdf": pages[: len(pages) // 2],
         "no_page_size.pdf": without_page_size(),
