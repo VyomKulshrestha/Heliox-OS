@@ -36,8 +36,8 @@ In this order:
    answer instead of guessing or stopping.
 3. **A consent record for the companion, and an "only these apps" mode.** The live companion keeps a record of what
    you agreed it may read, and can be limited to a list of apps instead of reading every app but the excluded ones.
-4. **Faster speech on Windows.** Audio output through WASAPI, with the slow end of the response time published beside
-   the median.
+4. **The slow end of the response time.** Published beside the median: the bench reports it
+   ([docs/CONVERSATION_BENCH.md](docs/CONVERSATION_BENCH.md)); a run on a quiet computer is still to come.
 
 Signing (Windows through SignPath, macOS notarisation) starts as soon as the certificates exist; what it needs is in
 [docs/RELEASE_SIGNING.md](docs/RELEASE_SIGNING.md). Then the winget manifest and the Homebrew cask can be submitted.

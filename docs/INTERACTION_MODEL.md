@@ -1173,13 +1173,18 @@ the machine had too little free memory to load Kokoro for the run, so the model 
 | First sentence to first audio (before: Kokoro, probe runs, load not recorded; now: measured live, below) | 0.15 to 0.63 s | Kokoro 0.30 to 0.33 s on a graphics card, 0.76 s on the processor; Pocket TTS 0.12 s (its first chunk) |
 | A request handed over: dispatch to its acknowledgement | stock phrase at 2.5 s | no model call; the sentence goes to speech at once (tested with fakes) |
 
-**From the last word to the answer's first sound, measured live end to end** (on one development laptop, 24 November 2026: synthetic questions played by the Conversation Bench's file pump through the real listener, server, conversation layer and voice, Claude Haiku 5.5 as the cloud talk model, silent playback, 24 model turns per run (12 and 8 in the two confirming runs on the final code)), median and worst:
+**From the last word to the answer's first sound, measured live end to end** (on one development laptop, 24 November 2026: synthetic questions played by the Conversation Bench's file pump through the real listener, server, conversation layer and voice, Claude Haiku 5.5 as the cloud talk model, silent playback, 24 model turns per run (12 and 8 in the two confirming runs on the final code)), median, p90 and worst:
 
-| Voice | Answer's first sound |
-|---|---|
-| Kokoro on a graphics card | 1.53 to 1.60 s (worst 2.14 to 2.69 s; 2 turns of 24 over 2.0 s) |
-| Kokoro on the processor | 2.10 s (worst 3.94 s) |
-| Pocket TTS on the processor, streaming | 1.48 to 1.59 s (worst 2.00 to 4.33 s) |
+| Voice | Median | p90 | Worst |
+|---|---|---|---|
+| Kokoro on a graphics card | 1.53 to 1.60 s | not recorded | 2.14 to 2.69 s (2 turns of 24 over 2.0 s) |
+| Kokoro on the processor | 2.10 s | not recorded | 3.94 s |
+| Pocket TTS on the processor, streaming | 1.48 to 1.59 s | not recorded | 2.00 to 4.33 s |
+
+p90 is the time nine turns in ten were no slower than. No result file with the single turns of those runs is in the
+repository, so it cannot be worked out for them. The bench now gives it beside every median from 20 turns up
+(docs/CONVERSATION_BENCH.md, "The slow end"). These figures stop where the samples are handed to the output line: the
+line's own latency (section 5) comes on top of them, and is included in runs from 24 December 2026 on.
 
 **Which voice a new install speaks with.** From these runs, a new install picks its voice by the computer and the
 language, from one small table in `daemon/pilot/system/speech_models.json` ("voice_rules") that the daemon
@@ -1933,18 +1938,32 @@ Heliox talked through the speakers, so these clips show the case where the micro
 | speaking to the gate firing (hold) | 0.45 s | 0.25 s | 0.25 s | yes |
 | gate polling | up to 20 ms | same | same | yes |
 | fade-out | 8 ms | same | same | yes |
-| audio already in the output device | not measured (silent sink) | | | partly: see below |
+| audio already in the output device | not measured (silent sink); the line's reported latency, see below | | | partly: see below |
 | first sound to stop decided | 0.53-0.54 s | 0.33-0.34 s | 0.33-0.34 s | |
 
 The open-speaker hold (0.4 s) is there because the microphone hears Heliox. When it does not, the gate now uses
 the headset's 0.25 s: the echo comparison still applies, and a microphone that hears Heliox at -50 dBFS or louder
 keeps the 0.4 s (from the code; no recording of a microphone that hears Heliox exists yet). A cough of about 0.15 s
-does not stop Heliox in the unit tests (generated tones, not a recorded cough). The output stream is opened with
-PortAudio's default host API, which on Windows is MME, whose low output latency is 90 ms (WASAPI 3 ms, DirectSound
-120 ms on the same Realtek speakers; PortAudio's reported figures, not measured): up to that much of Heliox's voice
-may already be in the device when the stop is decided. Moving the output to WASAPI on Windows is ours to do but
-needs an audible test before it ships. macOS (Core Audio) and Linux (PulseAudio or PipeWire through ALSA) report
-their own low latencies; not measured here.
+does not stop Heliox in the unit tests (generated tones, not a recorded cough). Up to the output line's latency of
+Heliox's voice may already be in the device when the stop is decided. On Windows the line opens through WASAPI in
+shared mode; at the voice's 24 kHz, with Windows converting to the speakers' own rate, PortAudio reports about 25 ms
+for that open stream on one laptop's Realtek speakers, against about 93 ms through MME, which carried the voice before
+(24 December 2026; reported by PortAudio, not measured at the speaker). macOS (Core Audio) and Linux (PulseAudio or
+PipeWire through ALSA) are opened at their own low latency as before; not measured here.
+
+**The way to the speakers.** `voice.output_interface` (Settings, Voice, "Sound output", on Windows only) is
+"Automatic", "WASAPI" or "Classic (MME)". Shared mode never takes the device from another program. The default output
+is looked up by its full name among the WASAPI devices and read again before a sentence, so a new default is
+followed. When WASAPI cannot open an output, or stops during a sentence (a headset that changes profile, a remote
+session, a device pulled out), the sentence goes on through MME from the first sample not yet heard, one line is
+logged, and that output stays on MME until Heliox restarts or the setting is chosen again. Everything that depends on
+the output's delay reads the open stream's reported latency: the time given to the window for the face's mouth, the
+time of the first sound in the speech trace, how much of a cut-off sentence was heard, and the moment Heliox counts
+itself as silent after a cut.
+
+This removes a fixed part of the wait before the first sound, under a tenth of a second. It does not close the gap to
+full-duplex systems, which listen and speak at the same time in one model: Heliox still waits for the end of the turn,
+the final words and the talk model's first text, and those are most of the time in section 3.
 
 **A headset in call mode.** On the owner's wake sentences (owner recording: five through one Bluetooth headset in
 call mode, four on the desk microphone, mostly the same sentence), word error rate with both recognisers merged as
@@ -2272,8 +2291,8 @@ Heliox speaking through the speakers): coughs, a door, typing and the owner's "W
 with a loopback of what the speakers played. It would show:
 - whether a cough or a door stops Heliox (shown only on generated tones);
 - the 0.4 s hold where the microphone hears Heliox, which no recording has yet;
-- the time from the stop being decided to the last sample at the speaker per host API (MME's 90 ms is PortAudio's
-  reported figure).
+- the time from the stop being decided to the last sample at the speaker per host API (the latencies in section 5 are
+  PortAudio's reported figures).
 
 **Other people.**
 - *Other speakers and accents*, on a desk microphone and a headset each: wake recall (the owner's nine sentences

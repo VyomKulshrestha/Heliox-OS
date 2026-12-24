@@ -67,9 +67,9 @@ def test_the_recorder_gets_the_choice_with_each_utterance(monkeypatch):
     for _ in range(3):
         item.note_pass(0.1, 3.0)
     item._loop = object()
+    monkeypatch.setattr(item, "_schedule", lambda *_args: None)  # nothing is loaded here
     item._turn_detector = None
     item._streaming = None
-    monkeypatch.setattr(asyncio, "ensure_future", lambda coro: coro.close())
     item._configure_turn_taking()
     assert item._recorder.speculate_frames == 2
 

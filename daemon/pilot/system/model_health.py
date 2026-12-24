@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import shutil
 import sys
+from datetime import datetime
 from typing import Any
 
 from pilot.system.storage_health import plain_reason
@@ -104,6 +105,14 @@ def recogniser_entries(stats: dict[str, Any] | None, whisper_devices: list[str])
     if not stats or not stats.get("running"):
         reason = "The voice listener is not running."
         return [_entry(name, "off", reason=reason) for name in ("Streaming recogniser", "Turn detector", "Final pass")]
+    recogniser = stats.get("recogniser") or {}
+    if recogniser.get("stopped"):
+        # They share one process (pilot.system.asr_process): one entry says that it stopped, why and what to try.
+        at = recogniser.get("at")
+        when = datetime.fromtimestamp(at).isoformat(timespec="seconds") if at else ""
+        fault = {"at": when, "message": f"{recogniser['detail']} {recogniser['advice']}"}
+        reason = recogniser["message"]
+        return [_entry("Speech recognition", "unavailable", reason=reason, process="worker", last_fault=fault)]
     entries = []
     for name, ready_key, error_key in (
         ("Streaming recogniser", "streaming_ready", "streaming_error"),
@@ -111,11 +120,11 @@ def recogniser_entries(stats: dict[str, Any] | None, whisper_devices: list[str])
     ):
         error = plain_reason(str(stats.get(error_key) or ""))
         if stats.get(ready_key):
-            entries.append(_entry(name, "loaded", device="cpu"))
+            entries.append(_entry(name, "loaded", device="cpu", process="worker"))
         elif error:
-            entries.append(_entry(name, "unavailable", reason=error))
+            entries.append(_entry(name, "unavailable", reason=error, process="worker"))
         else:
-            entries.append(_entry(name, "loading", reason="Loads when the listener starts."))
+            entries.append(_entry(name, "loading", reason="Loads when the listener starts.", process="worker"))
     final_pass = str(stats.get("final_pass") or "whisper")
     notice = plain_reason(str(stats.get("final_pass_notice") or ""))
     device = whisper_devices[0] if whisper_devices else None
@@ -129,17 +138,18 @@ def recogniser_entries(stats: dict[str, Any] | None, whisper_devices: list[str])
                 "loaded",
                 device=str(stats.get("parakeet_device") or "cpu"),
                 reason=str(stats.get("parakeet_device_reason") or ""),
+                process="worker",
             )
         )
         # Whisper still reads each utterance for the wake phrase alongside Parakeet.
-        entries.append(_entry("Wake check (Whisper)", state, reason=reason, device=device))
+        entries.append(_entry("Wake check (Whisper)", state, reason=reason, device=device, process="worker"))
     else:
-        entries.append(_entry("Final pass (Whisper)", state, reason=reason, device=device))
+        entries.append(_entry("Final pass (Whisper)", state, reason=reason, device=device, process="worker"))
     return entries
 
 
 def whisper_devices() -> list[str]:
-    """Devices of the Whisper models the voice module has loaded in this process (read-only)."""
+    """Devices of the Whisper models the voice module has loaded (read-only)."""
     voice = sys.modules.get("pilot.system.voice")
     cache = getattr(voice, "_faster_whisper_model_cache", None) if voice is not None else None
     if not isinstance(cache, dict):

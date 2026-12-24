@@ -395,7 +395,7 @@ def test_the_warm_up_and_synthesis_tables():
     assert warm["request sent"] == 0.55
 
     table = vl.synthesis_table(rows, 50.0)
-    assert table["1-4"] == {"n": 1, "median_s": 0.8, "min_s": 0.8, "max_s": 0.8}
+    assert table["1-4"] == {"n": 1, "median_s": 0.8, "p90_s": None, "min_s": 0.8, "max_s": 0.8}
     assert table["9-12"]["n"] == 1 and table["5-8"]["n"] == 0  # the loaded turn is left out
     assert vl.length_band(20) == "13+"
 

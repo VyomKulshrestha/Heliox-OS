@@ -32,7 +32,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import compare_settings, machine, report, scoring, stack, stages
+from . import compare_settings, machine, report, scoring, stack, stages, tail
 from . import timeline as tl
 from .models import KINDS
 from .scenarios import Scenario, load_all
@@ -69,7 +69,8 @@ def check_lines(rows: list[scoring.Row], note: str, owed: set[str]) -> list[str]
             continue
         value = None if r.value is None or r.value == float("inf") else round(float(r.value), 2)
         ok = r.ok if value is not None else False
-        out.append(stages.check_line(r.line, value, target_text(r.line), ok, f"{note}; {r.model} model; n={r.n}"))
+        slow = f"; p90 {tail.p90_text(r.p90, r.n)}" if BY_ID[r.line].statistic == "median" else ""
+        out.append(stages.check_line(r.line, value, target_text(r.line), ok, f"{note}; {r.model} model; n={r.n}{slow}"))
     return out
 
 

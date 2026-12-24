@@ -248,7 +248,7 @@ def test_closing_programs_and_windows_says_what_would_be_lost():
     assert _shown(ActionType.KEYBOARD_TYPE, typed) == "Type 11 characters into Notes."
 
 
-def test_a_trigger_and_a_schedule_name_what_each_fire_does_in_the_same_words():
+def test_a_trigger_names_what_each_fire_does():
     stored = _step(
         ActionType.FILE_WRITE,
         FileParams(path=W + "\\fired.log", content="seen a change", append=True),
@@ -258,9 +258,15 @@ def test_a_trigger_and_a_schedule_name_what_each_fire_does_in_the_same_words():
     shown = _shown(ActionType.TRIGGER_CREATE, trigger)
     job = steps_job([stored])
     assert shown == f"Watch watched.txt and {job} when it changes, without asking you each time."
-    schedule = ScheduleParams(name="nightly", command="echo done >> ran.log", schedule="0 2 * * *")
+
+
+def test_a_schedule_says_when_it_runs_and_what(monkeypatch):
+    from pilot.system import scheduler
+
+    monkeypatch.setattr(scheduler, "_has_crontab", lambda: True)
+    schedule = ScheduleParams(name="nightly", command="backup.cmd", schedule="0 2 * * *")
     assert _shown(ActionType.SCHEDULE_CREATE, schedule) == (
-        'Schedule nightly to add "done" to ran.log (0 2 * * *), without asking you each time.'
+        "Every day at 2:00, run backup.cmd, without asking you each time."
     )
 
 

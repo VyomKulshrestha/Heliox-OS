@@ -61,7 +61,7 @@ ROWS = (
     + [(p, "suggestions", {"offers": "off"}, said_as.OFFERS_OFF, {"offers": "auto"}) for p in _OFFERS_OFF]
     + [(p, "suggestions", {"offers": "on"}, said_as.OFFERS_ON, {"offers": "off"}) for p in _OFFERS_ON]
     + [(p, "live", {"enabled": False}, said_as.LIVE_OFF, {"enabled": True}) for p in _LIVE_OFF]
-    + [(p, "live", {"enabled": True}, said_as.LIVE_ON, {"enabled": False}) for p in _LIVE_ON]
+    + [(p, "live", {"enabled": True}, said_as.LIVE_ON, {"enabled": False, "app_mode": "except"}) for p in _LIVE_ON]
     + [(p, "live", {"level": "quiet"}, said_as.LIVE_LESS, {"enabled": True, "level": "balanced"}) for p in _LIVE_LESS]
     + [(p, "live", {"level": "balanced"}, said_as.LIVE_MORE, {"enabled": True, "level": "quiet"}) for p in _LIVE_MORE]
 )  # fmt: skip

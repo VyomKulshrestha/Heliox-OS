@@ -1191,7 +1191,7 @@
             "model": false,
             "config_saved_in_scratch": true,
             "has": [
-              "Okay, I'm with you."
+              "reads nothing until you choose which apps it may read"
             ],
             "not": [
               "approve it there"

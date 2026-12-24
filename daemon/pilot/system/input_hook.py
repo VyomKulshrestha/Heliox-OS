@@ -126,6 +126,14 @@ class InputSupervisionHook:
         with self._lock:
             self._click_count += 1
 
+    def discard(self) -> None:
+        """Throw away what was buffered since the last look, unread: nothing is matched and nothing is counted."""
+        with self._lock:
+            self._char_buffer.clear()
+            self._keystroke_count = 0
+            self._click_count = 0
+            self._last_snapshot_time = time.monotonic()
+
     def snapshot(self) -> InputActivitySnapshot:
         """Blocking -- call via asyncio.to_thread. Computes rates, matches
         the buffered text against the risk-pattern table, then immediately

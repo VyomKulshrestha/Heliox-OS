@@ -411,7 +411,16 @@ class AgentOrchestrator:
         from pilot.security.source_scope import config_of, source_scope
 
         scope_override = source_scope(config_of(self._agent_gateway), source, scope_override)
+        from pilot.agents.left_out import not_started, self_checked_types, steps_left_out, validator_of
         from pilot.security.source_scope import CREATING
+
+        # Judged as one plan before any specialist gets its part: a specialist sees only its own steps.
+        validators = (validator_of(getattr(agent, "_executor", None)) for agent in self._agents.values())
+        validator = next((found for found in validators if found is not None), None)
+        left = steps_left_out(validator, plan.actions, unjudged=self_checked_types(self))
+        if left:
+            logger.warning("The plan does not start: step %d cannot be done", min(left) + 1)
+            return not_started(plan.actions, left)
 
         creating_token = CREATING.set((source, scope_override))  # whoever asked: a trigger made here records it
         task_id = plan_id or str(uuid.uuid4())

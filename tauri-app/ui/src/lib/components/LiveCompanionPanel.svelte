@@ -1,11 +1,12 @@
 <script lang="ts">
   /** Settings for Heliox Live: on or off, how readily it speaks, what it may perceive, which catches it makes. */
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
+  import { _ } from "svelte-i18n";
   import { call } from "../api/daemon";
   import { settings } from "../stores/settings";
   import { NOT_CHANGED } from "../api/configSync";
   import LiveShellCheck from "./LiveShellCheck.svelte";
-  import ExcludedAppsList from "./ExcludedAppsList.svelte";
+  import AppAccess from "./AppAccess.svelte";
 
   type Kind = { kind: string; label: string };
   type Timing = {
@@ -119,6 +120,39 @@
       muted_kinds: [],
     },
   );
+  let mode = $derived(cfg.app_mode ?? "except");
+  // "Which apps may Heliox read?" is asked the first time Live is turned on, and when Live was turned on some other
+  // way (by voice, or in the settings file) before anyone chose. Until there is an answer Live reads nothing.
+  let asking = $state(false);
+  let toggleButton = $state<HTMLButtonElement | null>(null);
+  $effect(() => {
+    if (cfg.enabled && mode === "") asking = true;
+  });
+
+  async function toggleLive() {
+    if (!cfg.enabled && mode === "") {
+      asking = !asking;
+      if (asking) {
+        await tick();
+        document.getElementById("live-ask")?.focus();
+      }
+      return;
+    }
+    await save({ enabled: !cfg.enabled });
+    if (!cfg.enabled) asking = false;
+  }
+
+  /** The question is answered or put off: turn Live on with the choice, or leave it as it is. */
+  async function endAsking(turnOn: boolean) {
+    if (turnOn) {
+      await save({ enabled: true });
+      if (!cfg.enabled) return;
+    }
+    asking = false;
+    await tick();
+    toggleButton?.focus();
+  }
+
   let learnsTiming = $derived(cfg.personal_timing !== false);
   // What is listened to, in one plain sentence for the model this person chose (pilot.live, pilot.system.addressing).
   let listeningNote = $derived(
@@ -239,7 +273,8 @@
     <button
       class="toggle"
       class:active={cfg.enabled}
-      onclick={() => save({ enabled: !cfg.enabled })}
+      bind:this={toggleButton}
+      onclick={toggleLive}
       disabled={saving}
       aria-label="Live companion"
       aria-pressed={cfg.enabled}
@@ -255,6 +290,29 @@
     >
       {NOT_CHANGED}
     </div>{/if}
+
+  {#if asking}
+    <div class="block ask" data-testid="live-ask">
+      <h4 id="live-ask" tabindex="-1">{$_("live_access.question")}</h4>
+      <p>{$_(cfg.enabled ? "live_access.question_on" : "live_access.question_off")}</p>
+      <AppAccess place="live" askedBy="live-ask" />
+      <div class="ask-buttons">
+        {#if cfg.enabled}
+          <button type="button" class="plain primary" disabled={mode === ""} onclick={() => endAsking(false)}
+            >{$_("live_access.done")}</button
+          >
+        {:else}
+          <button
+            type="button"
+            class="plain primary"
+            disabled={saving || mode === ""}
+            onclick={() => void endAsking(true)}>{$_("live_access.turn_on")}</button
+          >
+          <button type="button" class="plain" onclick={() => endAsking(false)}>{$_("live_access.not_now")}</button>
+        {/if}
+      </div>
+    </div>
+  {/if}
 
   <div class="block">
     <span class="block-label" id="live-level">How readily it speaks</span>
@@ -306,10 +364,14 @@
         checked={cfg.read_focused_text}
         onchange={(e) => save({ read_focused_text: (e.currentTarget as HTMLInputElement).checked }, e)}
       />
-      <span
-        >The text field you're typing in{readsFocusedText ? "" : " (not available on this system)"}. Never password
-        fields, password managers, Heliox itself, or the apps listed below.</span
-      >
+      {#if mode === "only"}
+        <span>{$_("live_access.field_only")}</span>
+      {:else}
+        <span
+          >The text field you're typing in{readsFocusedText ? "" : " (not available on this system)"}. Never password
+          fields, password managers, Heliox itself, or the apps listed below.</span
+        >
+      {/if}
     </label>
     {#if cfg.read_focused_text && reader?.message}
       <p class="reader-note">
@@ -357,9 +419,11 @@
     </label>
   </div>
 
-  <div class="block">
-    <ExcludedAppsList place="live" liveOn={cfg.enabled} />
-  </div>
+  {#if !asking}
+    <div class="block">
+      <AppAccess place="live" />
+    </div>
+  {/if}
 
   <LiveShellCheck />
 
@@ -530,6 +594,55 @@
     font-size: var(--text-sm);
     font-weight: 600;
     color: var(--text-primary);
+  }
+
+  .ask {
+    border-left: 3px solid var(--accent);
+  }
+
+  h4 {
+    margin: 0;
+    font-size: var(--text-md, var(--text-sm));
+    color: var(--text-primary);
+  }
+
+  h4:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  .ask-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .plain {
+    height: 30px;
+    padding: 0 12px;
+    font-size: var(--text-xs);
+    font-weight: 600;
+    color: var(--text-primary);
+    background: var(--bg-tertiary);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+  }
+
+  .plain.primary {
+    color: var(--on-accent);
+    background: var(--accent);
+    border-color: transparent;
+  }
+
+  .plain:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  .plain:disabled {
+    cursor: default;
+    opacity: 0.6;
   }
 
   .levels {

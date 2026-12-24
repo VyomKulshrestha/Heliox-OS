@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import tomllib
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -40,6 +41,45 @@ def test_an_unreadable_config_file_is_kept_and_never_overwritten(config_dir):
     assert tomllib.loads((config_dir / "config.toml").read_text(encoding="utf-8"))
 
 
+@pytest.mark.parametrize("name", ["config.toml", "restrictions.toml"])
+def test_a_file_that_stays_broken_is_copied_once(config_dir, name):
+    PilotConfig().save()
+    path = config_dir / name
+    config = PilotConfig.load()
+    path.write_text("[[[ first", encoding="utf-8")
+    for _ in range(4):  # each attempted change reads the files again
+        assert config.reload_if_edited() is False
+        with pytest.raises(ConfigWriteBlocked):
+            config.save()
+        PilotConfig.load()
+    [copy] = config_dir.glob("*.unreadable-*")
+    assert copy.read_text(encoding="utf-8") == "[[[ first"
+    assert str(copy) in config.load_errors[0]
+    path.write_text("[[[ second", encoding="utf-8")
+    config.reload_if_edited()
+    path.write_text("[[[ first", encoding="utf-8")  # broken the first way again
+    config.reload_if_edited()
+    assert len(list(config_dir.glob("*.unreadable-*"))) == 2 and str(copy) in config.load_errors[0]
+
+
+def test_at_most_five_copies_are_kept_the_first_and_the_newest(config_dir, monkeypatch):
+    clock = iter(range(100))
+    stamps = SimpleNamespace(strftime=lambda _form: f"20261224-0000{next(clock) // 2:02d}")
+    monkeypatch.setattr(config_module, "time", stamps)
+    path = config_dir / "config.toml"
+    (config_dir / "restrictions.toml.unreadable-20250101-000000").write_text("another file's", encoding="utf-8")
+    for stamp in ("20250101-000000", "20250102-000000"):  # an earlier version made one for each attempt
+        (config_dir / f"config.toml.unreadable-{stamp}").write_text("[[[ old", encoding="utf-8")
+    for number in range(8):  # two of them in each second
+        path.write_text(f"[[[ {number}", encoding="utf-8")
+        PilotConfig.load()
+    copies = sorted(config_dir.glob("config.toml.unreadable-*"))
+    assert [copy.read_text(encoding="utf-8") for copy in copies] == ["[[[ old", "[[[ 4", "[[[ 5", "[[[ 6", "[[[ 7"]
+    assert copies[0].name.endswith("20250101-000000")
+    assert len(copies) == config_module.MAX_UNREADABLE_COPIES
+    assert len(list(config_dir.glob("restrictions.toml.unreadable-*"))) == 1
+
+
 def test_hand_edits_made_while_running_are_picked_up_and_overrides_survive(config_dir):
     config = PilotConfig()
     config.save()
@@ -54,6 +94,43 @@ def test_hand_edits_made_while_running_are_picked_up_and_overrides_survive(confi
     assert loaded.model.rate_limit_rpm == 42
     assert loaded.security.dry_run is True  # this run's --dry-run stays on
     assert loaded.reload_if_edited() is False
+
+
+@pytest.mark.parametrize("broken_at", ["start", "while running"])
+@pytest.mark.parametrize("name", ["config.toml", "restrictions.toml"])
+def test_a_file_repaired_while_heliox_runs_is_adopted_and_can_be_saved_again(config_dir, broken_at, name):
+    PilotConfig().save()
+    path = config_dir / name
+    good = path.read_text(encoding="utf-8") if path.exists() else ""
+    if broken_at == "start":
+        path.write_text(good + "\n[[[", encoding="utf-8")
+    loaded = PilotConfig.load()
+    if broken_at == "while running":
+        path.write_text(good + "\n[[[", encoding="utf-8")
+        assert loaded.reload_if_edited() is False
+    for _ in range(2):  # still broken
+        assert loaded.reload_if_edited() is False and loaded.load_errors
+        with pytest.raises(ConfigWriteBlocked, match="Fix the file, or use Reset to defaults"):
+            loaded.save()
+
+    path.write_text(good + "\n# repaired\n", encoding="utf-8")
+    assert loaded.reload_if_edited() is True and loaded.load_errors == []
+    loaded.model.rate_limit_rpm = 41
+    loaded.save()
+    assert PilotConfig.load().model.rate_limit_rpm == 41
+
+
+def test_putting_the_file_back_as_it_was_ends_the_block_too(config_dir):
+    PilotConfig().save()
+    path = config_dir / "config.toml"
+    loaded, good, stamp = PilotConfig.load(), path.read_bytes(), path.stat()
+    path.write_text("[[[", encoding="utf-8")
+    loaded.reload_if_edited()
+    assert loaded.load_errors
+    path.write_bytes(good)
+    os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))  # a copy put back keeps its time
+    loaded.reload_if_edited()
+    assert loaded.load_errors == []
 
 
 def test_runtime_overrides_are_never_saved_as_settings(config_dir):

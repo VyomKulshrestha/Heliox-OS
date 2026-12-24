@@ -29,6 +29,7 @@ from pilot.actions import (
     OpenUrlParams,
     PackageParams,
     RegistryParams,
+    ScheduleParams,
     ServiceParams,
     ShellCommandParams,
     ShellScriptParams,
@@ -334,6 +335,15 @@ class ActionValidator:
                 if "/" in params.log_path or "\\" in params.log_path or os.path.isabs(params.log_path):
                     self._sanitizer.validate_path(params.log_path, idx)
 
+        elif isinstance(params, ScheduleParams):
+            if action.action_type == ActionType.SCHEDULE_CREATE:
+                from pilot.system.scheduler import schedule_refusal
+
+                refused = schedule_refusal(params.name, params.command, params.schedule)
+                if refused:
+                    raise ValidationError(idx, refused)
+                self._validate_scheduled_command(action, idx)
+
         elif isinstance(params, SkillRunParams):
             if not params.skill_id or not params.skill_id.strip():
                 raise ValidationError(idx, "skill_run requires non-empty skill_id")
@@ -344,6 +354,26 @@ class ActionValidator:
         elif isinstance(params, WasmCallParams):
             if not params.tool and not action.target:
                 raise ValidationError(idx, "WASM call requires a tool name")
+
+    def _validate_scheduled_command(self, action: Action, idx: int) -> None:
+        """The rules of a shell command run now that hold for a command the system runs later: the person's blocked
+        commands, the flag an elevated command needs, and the dangerous arguments that mark a step irreversible."""
+        from pilot.security.sanitizer import ELEVATED_COMMANDS
+        from pilot.system.schedule_form import blocked_refusal, program_names, split_command
+        from pilot.system.scheduler import on_windows
+
+        command = action.parameters.command  # type: ignore[union-attr]
+        refused = blocked_refusal(command, self._config.restrictions.blocked_commands, windows=on_windows())
+        if refused:
+            raise ValidationError(idx, refused)
+        program, *args = split_command(command, windows=on_windows())
+        elevated = program_names(program) & ELEVATED_COMMANDS
+        if elevated and not action.destructive and not action.requires_root:
+            raise ValidationError(idx, f"Elevated command '{min(elevated)}' requires destructive or root flag")
+        words = [word for arg in args for word in arg.split()] if on_windows() else args
+        dangerous = self._sanitizer.check_dangerous_arguments(min(elevated, default=program), words)
+        if dangerous:
+            action.dangerous_flags.append(dangerous)
 
     def _validate_root_requirement(self, action: Action, idx: int) -> None:
         if action.requires_root and not self._config.security.root_enabled:

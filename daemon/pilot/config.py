@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import glob
 import logging
 import math
 import os
@@ -305,6 +306,10 @@ class VoiceConfig:
     # Where the local voice runs: "auto" (the GPU when CUDA works, else the CPU), "cpu" or "cuda". On the CPU a
     # long sentence takes about 3.5 s instead of 0.25 s, but no GPU memory is used.
     tts_device: str = "auto"
+    # Windows: how Heliox's voice reaches the speakers. "auto" plays through WASAPI in shared mode and keeps to Classic
+    # on an output where WASAPI failed; "wasapi" is tried even when the default output's name cannot be read;
+    # "classic" is MME (pilot.system.voice, OUTPUT_INTERFACES). macOS and Linux ignore it.
+    output_interface: str = "auto"
     # Per headset, the microphone to listen with instead (input_device "auto" only): a Bluetooth headset in call
     # mode sends narrowband sound that recognisers mishear (pilot.system.mic_quality). Filled only when the person
     # presses "Use <microphone> for input" in the voice bar; removed from Settings. {headset name: input id}.
@@ -593,7 +598,8 @@ class TimelineConfig:
     Heliox records which app and window title were in front, and when, so you can ask
     "what was I working on yesterday afternoon?". Never pixels or screen text. Windows
     whose app or title contains an ``excluded_apps`` entry, and private browsing
-    windows, are never recorded."""
+    windows, are never recorded. With ``live.app_mode`` "only", only the apps in
+    ``live.only_apps`` are."""
 
     enabled: bool = False
     retention_days: int = 7
@@ -625,6 +631,11 @@ class LiveConfig:
     grounded_checks: bool = False
     grounded_model: str = "qwen3.5:4b"
     muted_kinds: list[str] = field(default_factory=list)
+    # Which apps Heliox may read by itself (pilot.live.focused_text_policy.AppAccess): "except" is every app except
+    # ``timeline.excluded_apps``, "only" is only ``only_apps``, and "" is not chosen yet, when Live reads nothing.
+    # Any other value reads nothing. Each mode keeps its own list.
+    app_mode: str = ""
+    only_apps: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -1101,15 +1112,25 @@ class PilotConfig:
         """Adopt edits made to the config files while Heliox runs; True when something was reloaded.
 
         Only configs that were loaded from or saved to disk take part, so test configs
-        built in memory never pick up the person's real files.
+        built in memory never pick up the person's real files. Files broken while
+        Heliox runs keep the settings in use and block saving; repaired, they are
+        adopted and saving works again.
         """
         known = getattr(self, "_disk_signature", None)
-        if known is None or known == _disk_signature():
+        if known is None:
+            return False
+        if known == _disk_signature():
+            if getattr(self, "_broken_since_read", False):  # the files are again as they were when they were last read
+                self._broken_since_read = False
+                self._load_errors = []
             return False
         fresh = type(self).load()
         if fresh.load_errors:
             self._load_errors = fresh.load_errors
+            self._broken_since_read = True
             return False
+        self._broken_since_read = False
+        self._load_errors = []
         for item in fields(self):
             setattr(self, item.name, getattr(fresh, item.name))
         for (section, key), value in getattr(self, "_runtime_override_values", {}).items():
@@ -1127,7 +1148,7 @@ class PilotConfig:
             raise ConfigWriteBlocked(
                 "Heliox could not read your config file, so it will not overwrite it: "
                 + " ".join(self.load_errors)
-                + " Fix the file and restart Heliox, or use Reset to defaults."
+                + " Fix the file, or use Reset to defaults."
             )
         from pilot.real_folders import refuse_real_folders
 
@@ -1173,12 +1194,34 @@ def _disk_signature() -> tuple[tuple[int, int] | None, tuple[int, int] | None]:
     return (_file_signature(CONFIG_FILE), _file_signature(RESTRICTIONS_FILE))
 
 
+MAX_UNREADABLE_COPIES = 5
+
+
 def _keep_unreadable_copy(path: Path) -> Path:
-    """Copy an unreadable config file aside before anything can replace it."""
+    """Copy an unreadable config file aside before anything can replace it.
+
+    One copy of each content, the first: its name says when the file first broke that way, and the path a message
+    named stays right. Of more than MAX_UNREADABLE_COPIES the first is kept, since it is nearest to the file as it
+    was before it broke, and the newest ones."""
     stamp = time.strftime("%Y%m%d-%H%M%S")
     backup = path.with_name(f"{path.name}.unreadable-{stamp}")
     try:
+        content = path.read_bytes()
+        kept: dict[bytes, Path] = {}
+        for copy in sorted(path.parent.glob(f"{glob.escape(path.name)}.unreadable-*")):
+            with contextlib.suppress(OSError):  # one that cannot be read or removed is left alone
+                if kept.setdefault(copy.read_bytes(), copy) is not copy:
+                    copy.unlink()  # the same content again
+        if content in kept:
+            return kept[content]
+        number = 2
+        while backup.exists():  # another content broke in the same second
+            backup = path.with_name(f"{path.name}.unreadable-{stamp}-{number}")
+            number += 1
         shutil.copy2(path, backup)
+        for copy in list(kept.values())[1 : max(1, len(kept) + 2 - MAX_UNREADABLE_COPIES)]:
+            with contextlib.suppress(OSError):
+                copy.unlink()
     except OSError:
         logger.warning("Could not keep a copy of %s", path, exc_info=True)
     return backup
@@ -1405,6 +1448,7 @@ def _validate_config_types(raw: dict) -> None:
             "light_on_small_memory": bool,
             "headset_input_choices": dict,
             "tts_device": str,
+            "output_interface": str,
         },
         "screen_vision": {
             "capture_interval_seconds": (int, float),
@@ -1500,6 +1544,8 @@ def _validate_config_types(raw: dict) -> None:
             "grounded_checks": bool,
             "grounded_model": str,
             "muted_kinds": list,
+            "app_mode": str,
+            "only_apps": list,
         },
         "conversation": {
             "enabled": bool,
@@ -1884,7 +1930,9 @@ def _merge_config(config: PilotConfig, raw: dict[str, Any]) -> PilotConfig:
         if "retention_days" in t_raw:
             config.timeline.retention_days = min(max(int(t_raw["retention_days"]), 1), 90)
         if isinstance(t_raw.get("excluded_apps"), list):
-            config.timeline.excluded_apps = [str(name)[:80] for name in t_raw["excluded_apps"][:50]]
+            # Kept as written: a list past the limits is refused where it is used (access_of), never cut short, since a
+            # cut list would let Heliox read the apps that fell off its end.
+            config.timeline.excluded_apps = list(t_raw["excluded_apps"])
 
     if "brief" in raw and isinstance(raw["brief"], dict):
         b_raw = raw["brief"]
@@ -1922,6 +1970,14 @@ def _merge_config(config: PilotConfig, raw: dict[str, Any]) -> PilotConfig:
             from pilot.live.detectors import KINDS
 
             config.live.muted_kinds = [str(k) for k in l_raw["muted_kinds"] if str(k) in KINDS]
+        if isinstance(l_raw.get("only_apps"), list):
+            config.live.only_apps = list(l_raw["only_apps"])
+        if "app_mode" in l_raw:
+            config.live.app_mode = str(l_raw["app_mode"])  # an unknown value is kept and reads nothing (access_of)
+        elif config.live.enabled:
+            # Live was on in a file from before this setting existed: it goes on reading as it did.
+            config.live.app_mode = "except"
+            config._live_carried_over = True  # type: ignore[attr-defined]
 
     if "conversation" in raw and isinstance(raw["conversation"], dict):
         c_raw = raw["conversation"]

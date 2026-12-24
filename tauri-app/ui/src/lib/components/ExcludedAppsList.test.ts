@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { writable } from "svelte/store";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import "../../i18n";
 
 const mocks = vi.hoisted(() => ({ call: vi.fn(), updateSectionDetailed: vi.fn(), store: null as unknown }));
 
@@ -16,6 +17,7 @@ import ExcludedAppsList, { addProblem, appKey } from "./ExcludedAppsList.svelte"
 function setList(list: string[]) {
   (mocks.store as ReturnType<typeof writable>).set({
     timeline: { enabled: false, retention_days: 7, excluded_apps: list },
+    live: { app_mode: "only", only_apps: ["Notepad", "Code"] },
   });
 }
 
@@ -45,7 +47,7 @@ describe("ExcludedAppsList", () => {
   });
 
   it("shows the list with what is always excluded, and never says opt-in", () => {
-    render(ExcludedAppsList, { props: { place: "live", liveOn: true } });
+    render(ExcludedAppsList, { props: { place: "live" } });
     expect(screen.getByText("Apps Heliox never reads")).toBeTruthy();
     expect(screen.getByText("Slack")).toBeTruthy();
     expect(
@@ -57,7 +59,7 @@ describe("ExcludedAppsList", () => {
   });
 
   it("adds a typed name to the one timeline setting", async () => {
-    render(ExcludedAppsList, { props: { place: "live", liveOn: true } });
+    render(ExcludedAppsList, { props: { place: "live" } });
     await fireEvent.input(screen.getByLabelText("App name"), { target: { value: "  Notes  " } });
     await fireEvent.click(screen.getByRole("button", { name: "Add app" }));
     expect(mocks.updateSectionDetailed).toHaveBeenCalledWith("timeline", {
@@ -67,7 +69,7 @@ describe("ExcludedAppsList", () => {
   });
 
   it("does not save a duplicate", async () => {
-    render(ExcludedAppsList, { props: { place: "live", liveOn: true } });
+    render(ExcludedAppsList, { props: { place: "live" } });
     await fireEvent.input(screen.getByLabelText("App name"), { target: { value: "SLACK.exe" } });
     await fireEvent.click(screen.getByRole("button", { name: "Add app" }));
     expect((await screen.findByRole("alert")).textContent).toBe("Slack is already in the list.");
@@ -82,9 +84,9 @@ describe("ExcludedAppsList", () => {
 
   it("adds the app that was in front before Heliox, from live_status", async () => {
     mocks.call.mockResolvedValue({ status: "ok", last_app: "WINWORD" });
-    render(ExcludedAppsList, { props: { place: "live", liveOn: true } });
+    render(ExcludedAppsList, { props: { place: "live" } });
     await fireEvent.click(screen.getByRole("button", { name: "Add the app in front" }));
-    expect(mocks.call).toHaveBeenCalledWith("live_status");
+    expect(mocks.call).toHaveBeenCalledWith("live_status", { front: true });
     await waitFor(() =>
       expect(mocks.updateSectionDetailed).toHaveBeenCalledWith("timeline", {
         excluded_apps: ["1password", "Slack", "WINWORD"],
@@ -92,16 +94,48 @@ describe("ExcludedAppsList", () => {
     );
   });
 
-  it("says so when no other app has been seen, and needs Live on", async () => {
+  it("says so when no other app has been seen", async () => {
     mocks.call.mockResolvedValue({ status: "ok", last_app: "" });
-    const { unmount } = render(ExcludedAppsList, { props: { place: "live", liveOn: true } });
+    render(ExcludedAppsList, { props: { place: "live" } });
     await fireEvent.click(screen.getByRole("button", { name: "Add the app in front" }));
     expect((await screen.findByRole("alert")).textContent).toContain("has not seen another app in front yet");
     expect(mocks.updateSectionDetailed).not.toHaveBeenCalled();
-    unmount();
+  });
 
-    render(ExcludedAppsList, { props: { place: "live", liveOn: false } });
-    expect((screen.getByRole("button", { name: "Add the app in front" }) as HTMLButtonElement).disabled).toBe(true);
+  it("the only-these list saves to its own setting and says what each change does", async () => {
+    mocks.updateSectionDetailed.mockImplementation(async (_section: string, values: { only_apps: string[] }) => {
+      (mocks.store as ReturnType<typeof writable>).set({
+        timeline: { enabled: false, retention_days: 7, excluded_apps: ["Slack"] },
+        live: { app_mode: "only", only_apps: values.only_apps },
+      });
+      return { ok: true, message: "" };
+    });
+    render(ExcludedAppsList, { props: { place: "live", kind: "only" } });
+    expect(screen.getByRole("list", { name: "Apps Heliox may read" }).textContent).toContain("Notepad");
+    expect(screen.queryByText("Slack")).toBeNull();
+
+    const field = screen.getByLabelText("App name");
+    await fireEvent.input(field, { target: { value: "Notes" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Add app" }));
+    expect(mocks.updateSectionDetailed).toHaveBeenCalledWith("live", { only_apps: ["Notepad", "Code", "Notes"] });
+    expect((await screen.findByRole("status")).textContent).toBe("Added Notes. Heliox may read it from its next look.");
+    await waitFor(() => expect(document.activeElement).toBe(field));
+
+    await fireEvent.click(screen.getByRole("button", { name: "Remove Notepad" }));
+    await waitFor(() => expect(document.activeElement?.getAttribute("aria-label")).toBe("Remove Code"));
+    await fireEvent.click(screen.getByRole("button", { name: "Remove Code" }));
+    await waitFor(() => expect(document.activeElement?.getAttribute("aria-label")).toBe("Remove Notes"));
+    await fireEvent.click(screen.getByRole("button", { name: "Remove Notes" }));
+    await waitFor(() => expect(document.activeElement).toBe(field));
+    expect(screen.getByText("Your list is empty, so Heliox reads nothing.")).toBeTruthy();
+  });
+
+  it("does not list the frame many Store apps share", async () => {
+    mocks.call.mockResolvedValue({ status: "ok", last_app: "ApplicationFrameHost" });
+    render(ExcludedAppsList, { props: { place: "live", kind: "only" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Add the app in front" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("under a name many apps share");
+    expect(mocks.updateSectionDetailed).not.toHaveBeenCalled();
   });
 
   it("the timeline's copy says what exclusion means there and has no front-app button", () => {

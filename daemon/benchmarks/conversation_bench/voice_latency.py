@@ -7,7 +7,9 @@
 Each scenario's recording is played into the real listener on the audio clock; the server, the conversation layer and
 the local voice run as in the daemon, with silent output (bench_root and driver: the bench's own folders, the
 person's voice settings copied by name, the speech models read where they are). The time is taken on the audio clock
-from the last word of the recording to the moment Heliox's first audio of the turn would start playing.
+from the last word of the recording to the moment Heliox's first audio of the turn would be heard: the samples handed
+over, plus the output latency the output line reports (``--output-delay line``, the default: the line is opened once
+with silence and closed; ``none`` leaves the device out, as every run before 24 December did).
 
 A turn whose first sound came after the talk model began streaming is a "model answer"; any other (an
 acknowledgement, a code answer, a quick answer) is a "local answer". The person's own recordings hold few questions
@@ -82,7 +84,7 @@ from pathlib import Path
 from typing import Any
 
 from . import audio as audio_refs
-from . import bench_root, machine, stack, wavio
+from . import bench_root, machine, stack, tail, wavio
 from . import timeline as tl
 from .driver import acknowledgement, acknowledgement_text, is_hum
 
@@ -177,7 +179,10 @@ def stages(events: list[tl.Event]) -> dict[str, Any] | None:
     base_audio = end.data.get("audio_t", end.t)
 
     def stamp(e: tl.Event) -> dict[str, float]:
-        return {"audio": round(e.data.get("audio_t", e.t) - base_audio, 3), "wall": round(e.t - end.t, 3)}
+        # A sound is stamped when it is expected at the speaker, once the run knows the output line (--output-delay).
+        device = tl.output_delay(e) if e.event == tl.AUDIO_STARTS else 0.0
+        return {"audio": round(e.data.get("audio_t", e.t) + device - base_audio, 3),
+                "wall": round(e.t + device - end.t, 3)}  # fmt: skip
 
     out: dict[str, Any] = {name: None if e is None else stamp(e) for name, e in picked.items()}
     out["deferred"] = started is not None and not started.data.get("speculative")
@@ -229,7 +234,7 @@ def synthesis_table(rows: list[dict[str, Any]], threshold: float) -> dict[str, d
         values = [r["synthesis_s"] for r in rows if r.get("synthesis_s") is not None
                   and low <= r.get("first_sentence_words", 0) <= high
                   and not machine.is_busy(r.get("cpu_percent"), threshold)]  # fmt: skip
-        out[band] = {"n": len(values), "median_s": _median(values),
+        out[band] = {"n": len(values), "median_s": _median(values), "p90_s": tail.p90(values),
                      "min_s": min(values) if values else None, "max_s": max(values) if values else None}  # fmt: skip
     return out
 
@@ -653,6 +658,8 @@ def summary(rows: list[dict[str, Any]], threshold: float) -> dict[str, Any]:
                 "n": len(mine),
                 "quiet_n": len(quiet),
                 "quiet_median_s": _median([r["seconds"] for r in quiet]),
+                "quiet_p90_s": tail.p90([r["seconds"] for r in quiet]),
+                "answer": slow_end([r["answer sound"]["audio"] for r in quiet if r.get("answer sound")]),
                 "under_load_n": len(loaded),
                 "under_load_median_s": _median([r["seconds"] for r in loaded]),
                 "stages_quiet_median": {
@@ -660,6 +667,31 @@ def summary(rows: list[dict[str, Any]], threshold: float) -> dict[str, Any]:
                 },  # fmt: skip
             }
     return out
+
+
+def slow_end(values: list[float]) -> dict[str, Any]:
+    """Median, p90 (None under tail.P90_MIN_TURNS turns) and slowest of ``values``, with their count."""
+    return {"n": len(values), "median_s": _median(values), "p90_s": tail.p90(values),
+            "worst_s": max(values) if values else None}  # fmt: skip
+
+
+def lines_to_publish(found: dict[str, Any], voice: str, output: str) -> list[str]:
+    """The rows for docs/INTERACTION_MODEL.md and docs/CONVERSATION_BENCH.md and the README's sentence, from the quiet
+    synthetic model answers: the time to the answer's own first sound, never the hum's. No line for a run that cannot
+    be published, but the reason."""
+    entry = found.get("model answer, synthetic") or {}
+    answer = entry.get("answer") or {}
+    if answer.get("p90_s") is None:
+        return [f"Nothing to publish: {answer.get('n', 0)} quiet model answers, and p90 needs {tail.P90_MIN_TURNS}."]
+    if entry.get("under_load_n"):
+        return [f"Nothing to publish: {entry['under_load_n']} model answers were taken under load."]
+    median, slow, worst = (f"{answer[key]:.2f} s" for key in ("median_s", "p90_s", "worst_s"))
+    return [
+        f"Table row: | {voice} | {median} | {slow} | {worst} | {answer['n']} |",
+        f"README: From your last word to the first sound of its answer: {median} (median) and {slow} (p90) over "
+        f"{answer['n']} turns.",
+        f"Beside both: {output}.",
+    ]
 
 
 def hums_line(rows: list[dict[str, Any]]) -> str:
@@ -730,7 +762,7 @@ async def _main(args: argparse.Namespace) -> int:
     loading = args.mode == "first-utterance" and args.during_loading
     harness = Harness(audio_root=args.audio, data_dir=root, model=KINDS["cloud"], configure=configure,
                       owner_settings=True, wait_until_ready=not loading,
-                      made_ahead_wait_s=args.made_ahead_wait)  # fmt: skip
+                      made_ahead_wait_s=args.made_ahead_wait, output_delay=args.output_delay)  # fmt: skip
     own = [s for s in load_all() if not s.pending and any(s.id.startswith(p) for p in args.only.split(",") if p)]
     synthetic = model_turn_scenarios(args.model_turns)
     if args.mode == "first-utterance":
@@ -865,7 +897,9 @@ async def _main(args: argparse.Namespace) -> int:
     for line in at_start:  # again, beside the figures they qualify
         print(line)
     print(hums_line(rows))
-    result = {"setup": at_start, "mode": args.mode, "model": args.model, "threshold": args.threshold, "rows": rows,
+    print(harness.output_line)
+    result = {"setup": at_start, "output": {"line": harness.output_line, "delay_s": harness.output_delay_s},
+              "mode": args.mode, "model": args.model, "threshold": args.threshold, "rows": rows,
               "summary": summary(rows, args.threshold), "recognisers": recognisers,
               "warm_up": warm_up_table(rows), "synthesis_by_length": synthesis_table(rows, args.threshold),
               "voice_released": released_table(rows),
@@ -874,6 +908,9 @@ async def _main(args: argparse.Namespace) -> int:
                           "first-utterance": ("recognisers",), "warm-up": ("warm_up", "calls"),
                           "synthesis": ("synthesis_by_length",), "voice-released": ("voice_released",)}[args.mode]  # fmt: skip
     print(json.dumps({k: result[k] for k in shown}, indent=1))
+    if args.mode == "full":
+        voice = f"{server.config.voice.tts_engine} on {harness.setup.get('device')}"
+        print("\n".join(lines_to_publish(result["summary"], voice, harness.output_line)))
     if args.out:
         Path(args.out).write_text(json.dumps(result, indent=1), encoding="utf-8")
     return 0
@@ -925,6 +962,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--wait-quiet", type=float, default=0.0, help="minutes to wait for a quiet machine")
     parser.add_argument("--allow-busy", action="store_true", help="run on a busy machine, every number under load")
     parser.add_argument("--threshold", type=float, default=machine.BUSY_PERCENT)
+    parser.add_argument("--output-delay", choices=("line", "none"), default="line",
+                        help="line: open the output line once, with silence, and count its reported latency in every "
+                             "first sound; none: open no device")  # fmt: skip
     parser.add_argument("--made-ahead-wait", type=float, default=None,
                         help="seconds to wait after the voice loads for the hum's audio to be made ahead "
                              "(default: the bench's MADE_AHEAD_WAIT_S; 0: not waited for)")  # fmt: skip

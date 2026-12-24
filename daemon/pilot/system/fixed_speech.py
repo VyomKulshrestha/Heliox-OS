@@ -39,6 +39,7 @@ NOT_SPOKEN = frozenset(
         "live/focused_text_linux.py",
         "live/focused_text_macos.py",
         "live/focused_text_policy.py",
+        "live/consent_record.py",  # how the record's file words a change: shown in Your data, not spoken
         "live/terminal_text.py",
         "live/shell_line.py",
     }
