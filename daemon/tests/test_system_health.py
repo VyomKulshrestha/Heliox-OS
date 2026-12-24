@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
+import sys
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -94,11 +97,33 @@ async def test_read_failure_is_reported():
     )
 
 
-def test_real_reading_has_every_field():
+def test_a_reading_has_every_field_and_counts_every_core_together(monkeypatch):
+    """From a made-up psutil: no test reads what runs on the computer it runs on."""
+
+    class Gone(Exception):
+        pass
+
+    def process(pid, name, cpu):
+        return SimpleNamespace(
+            info={"pid": pid, "name": name}, cpu_percent=lambda _interval=None: cpu, oneshot=contextlib.nullcontext,
+            memory_info=lambda: SimpleNamespace(rss=GB),
+        )  # fmt: skip
+
+    made_up = SimpleNamespace(
+        NoSuchProcess=Gone, AccessDenied=Gone, cpu_count=lambda: 8,
+        process_iter=lambda _wanted: [process(10, "render.exe", 400.0), process(11, "render.exe", 80.0)],
+        cpu_percent=lambda interval: 61.0,
+        disk_partitions=lambda all: [SimpleNamespace(opts="rw", fstype="ntfs", mountpoint="C:\\")],
+        disk_usage=lambda _mount: SimpleNamespace(total=500 * GB, free=200 * GB),
+        virtual_memory=lambda: SimpleNamespace(total=16 * GB, available=8 * GB, percent=50.0),
+        sensors_battery=lambda: None,
+    )  # fmt: skip
+    monkeypatch.setitem(sys.modules, "psutil", made_up)
     reading = read_snapshot(sample_seconds=0.05)
     assert set(reading) == {"at", "cpu", "memory", "disks", "battery", "apps"}
-    assert reading["memory"]["total"] > 0
-    assert all({"app", "cpu", "memory", "processes"} <= set(app) for app in reading["apps"])
+    (render,) = reading["apps"]
+    assert (render["cpu"], render["memory"], render["processes"]) == (60.0, 2 * GB, 2)
+    assert (reading["cpu"], reading["memory"]["used"], reading["battery"]) == (61.0, 8 * GB, None)
 
 
 @pytest.mark.asyncio
