@@ -198,13 +198,27 @@ def cost_range(earlier: Sequence[float]) -> tuple[float, float] | None:
 # ---------------------------------------------------------------------- the words
 
 
+SMALLEST_SHOWN = 0.0001
+
+
 def usd_text(value: float) -> str:
     """Every amount this feature shows or says: "$0.50", "$0.035", "$1.25". Two or three decimals from a cent up, and
     a fourth below a cent, so a small charge does not read as nothing (``usdText`` in the window does the same)."""
-    if 0 < value < 0.0001:
+    if 0 < value < SMALLEST_SHOWN:
         return "less than $0.0001"
     whole, _, cents = f"{value:.{3 if value >= 0.01 else 4}f}".partition(".")
     return f"${whole}.{cents.rstrip('0').ljust(2, '0')}"
+
+
+def _range_text(low: float, high: float) -> str:
+    """A range of amounts, never with an end that reads as nothing: "$0.024 to $0.056", "about $0.024", "up to
+    $0.0003"."""
+    if high < SMALLEST_SHOWN:
+        return f"less than {usd_text(SMALLEST_SHOWN)}"
+    if low < SMALLEST_SHOWN:
+        return f"up to {usd_text(high)}"
+    low_text, high_text = usd_text(low), usd_text(high)
+    return f"about {high_text}" if low_text == high_text else f"{low_text} to {high_text}"
 
 
 def tokens_text(request: RequestCost) -> str:
@@ -285,12 +299,7 @@ def cost_view(
             else:
                 low, high = found
                 view["low_usd"], view["high_usd"] = round(low, 6), round(high, 6)
-                low_text, high_text = usd_text(low), usd_text(high)
-                line += (
-                    f" Earlier tasks like this cost about {high_text} to run."
-                    if low_text == high_text
-                    else f" Earlier tasks like this cost {low_text} to {high_text} to run."
-                )
+                line += f" Earlier tasks like this cost {_range_text(low, high)} to run."
                 steps = request.model_steps
                 details.append(
                     f"The range rests on {len(earlier)} earlier tasks on this computer that used the same models and "
@@ -329,8 +338,13 @@ def pause_sentence(request: RequestCost) -> str:
 
 
 def suggested_cap(request: RequestCost) -> float:
-    """The limit the question offers: as much again as the reached one, on top of what is spent, in whole cents."""
-    return math.ceil((request.usd + request.cap_usd) * 100 - 1e-9) / 100
+    """The limit the question offers: what is spent, and on top of it as much again as the limit just reached, or as
+    one more call like this task's own when that is more, so that going on gets somewhere. Rounded up to the last digit
+    ``usd_text`` shows for it (whole cents from ten cents up), so a limit of $0.0002 is not followed by one of $0.01."""
+    one_call = request.usd / request.calls if request.calls else 0.0
+    offered = request.usd + max(request.cap_usd, one_call)
+    parts = 100 if offered >= 0.1 else 1_000 if offered >= 0.01 else 10_000
+    return math.ceil(offered * parts - 1e-9) / parts
 
 
 def stopped_sentence(request: RequestCost) -> str:

@@ -614,3 +614,38 @@ async def test_the_spoken_request_hears_the_pause_after_its_approval() -> None:
     with pytest.raises(_Done):
         await keep_company(acknowledgement_text="", speak=speak, status=status, clock=lambda: 0.0, poll=0.0)
     assert said == ["Delete it. Press Approve.", pause]
+
+
+@pytest.mark.parametrize(
+    ("low", "high", "said"),
+    [
+        (0.0, 0.000299, "up to $0.0003"),
+        (0.00004, 0.0003, "up to $0.0003"),
+        (0.0001, 0.0003, "$0.0001 to $0.0003"),
+        (0.0, 0.00004, "less than $0.0001"),
+        (0.0, 0.0, "less than $0.0001"),
+        (0.024, 0.024, "about $0.024"),
+    ],
+)
+def test_a_range_never_starts_at_an_amount_that_reads_as_nothing(low: float, high: float, said: str) -> None:
+    request = tc.RequestCost("t", usd=0.0005, calls=1, plans=1)
+    earlier = [low] * 3 + [high] * 9
+    line = tc.cost_view(_config(), request, earlier)["line"]
+    assert line == f"Spent so far: $0.0005. Earlier tasks like this cost {said} to run."
+    assert "$0.00 " not in line
+
+
+@pytest.mark.parametrize(
+    ("spent", "calls", "limit", "offered"),
+    [
+        (0.07, 2, 0.07, 0.14),
+        (0.000665, 2, 0.0002, 0.001),  # one more call like its own: a limit of $0.0002 would stop the very next one
+        (0.0003, 3, 0.0002, 0.0005),
+        (0.021, 3, 0.02, 0.041),
+        (0.052, 4, 0.05, 0.11),
+        (1.004, 90, 1.0, 2.01),
+    ],
+)
+def test_the_offered_limit_fits_the_limit_just_reached(spent, calls, limit, offered) -> None:
+    request = tc.RequestCost("t", usd=spent, calls=calls, cap_usd=limit)
+    assert tc.suggested_cap(request) == offered > spent
