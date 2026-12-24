@@ -144,7 +144,12 @@
     "greeting_morning": "Good morning",
     "greeting_afternoon": "Good afternoon",
     "greeting_evening": "Good evening",
-    "greeting_night": "Working late"
+    "greeting_night": "Working late",
+    "file_unsupported": "Heliox can't read {name}. It reads Word documents (.docx), PDFs and plain text files.",
+    "file_too_large": "{name} is too large to read here. Try a shorter document or part of it.",
+    "file_locked": "{name} is protected with a password, so Heliox can't read it. Save a copy without the password and drop that.",
+    "file_damaged": "{name} looks damaged, so Heliox can't read it.",
+    "file_unreadable": "Heliox couldn't open {name}."
   },
   "companion": {
     "suggestion_label": "Adaptive suggestion",

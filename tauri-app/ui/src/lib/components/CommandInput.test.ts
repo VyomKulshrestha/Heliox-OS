@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/svelte";
+import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -6,12 +6,20 @@ const mocks = vi.hoisted(() => ({
   sendCommand: vi.fn(),
   abort: vi.fn(async () => {}),
   cancelQueuedTask: vi.fn(),
+  invoke: vi.fn(),
+  dropped: null as null | ((event: { payload: string[] }) => Promise<void>),
 }));
 
 vi.mock("@tauri-apps/api/webview", () => ({
   getCurrentWebview: () => ({ onDragDropEvent: async () => () => {} }),
 }));
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: async (_name: string, handler: (event: { payload: string[] }) => Promise<void>) => {
+    mocks.dropped = handler;
+    return () => {};
+  },
+}));
 vi.mock("../stores/session", async () => {
   const { writable } = await import("svelte/store");
   mocks.store = writable({ loading: false, queuedTasks: [], activeSessionId: "chat-1" });
@@ -25,11 +33,20 @@ vi.mock("../stores/session", async () => {
   };
 });
 
+import "../../i18n";
+import { locale } from "svelte-i18n";
+import en from "../../locales/en.json";
+import hi from "../../locales/hi.json";
 import CommandInput from "./CommandInput.svelte";
+
+const KINDS = ["unsupported", "too_large", "locked", "damaged", "unreadable"] as const;
 
 describe("CommandInput", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    locale.set("en");
+    mocks.dropped = null;
     mocks.store.set({ loading: false, queuedTasks: [], activeSessionId: "chat-1" });
   });
 
@@ -68,5 +85,45 @@ describe("CommandInput", () => {
     await fireEvent.keyDown(window, { key: "Escape" });
     expect(mocks.abort).not.toHaveBeenCalled();
     dialog.remove();
+  });
+
+  async function drop(...paths: string[]) {
+    await waitFor(() => expect(mocks.dropped).not.toBeNull());
+    await mocks.dropped!({ payload: paths });
+  }
+
+  it("says why a dropped file could not be read, by its name, in every language", async () => {
+    for (const [language, words] of [
+      ["en", en.chat],
+      ["hi", hi.chat],
+    ] as const) {
+      locale.set(language);
+      const { unmount } = render(CommandInput);
+      for (const kind of KINDS) {
+        mocks.invoke.mockRejectedValueOnce({ kind, detail: "" });
+        await drop("C:\\Papers\\plan.docx");
+        const sentence = words[`file_${kind}`].replace("{name}", "plan.docx");
+        await waitFor(() => expect(screen.getAllByRole("alert").map((e) => e.textContent)).toEqual([sentence]));
+      }
+      unmount();
+      mocks.dropped = null;
+    }
+  });
+
+  it("keeps the files that could be read, and a failure it does not know is still said", async () => {
+    render(CommandInput);
+    mocks.invoke.mockRejectedValueOnce("no such command").mockResolvedValueOnce("the text");
+    await drop("/home/sam/a.pdf", "/home/sam/b.txt");
+
+    expect((await screen.findByRole("alert")).textContent).toBe("Heliox couldn't open a.pdf.");
+    expect(await screen.findByRole("button", { name: "Remove b.txt" })).toBeTruthy();
+
+    await fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(mocks.sendCommand).toHaveBeenCalledWith(
+      "",
+      [{ name: "b.txt", type: "file", content: "the text" }],
+      "correct",
+    );
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
   });
 });

@@ -110,7 +110,12 @@
     "greeting_morning": "सुप्रभात",
     "greeting_afternoon": "नमस्कार",
     "greeting_evening": "शुभ संध्या",
-    "greeting_night": "देर रात तक काम"
+    "greeting_night": "देर रात तक काम",
+    "file_unsupported": "Heliox {name} को नहीं पढ़ सकता। यह Word दस्तावेज़ (.docx), PDF और सादी टेक्स्ट फ़ाइलें पढ़ता है।",
+    "file_too_large": "{name} यहाँ पढ़ने के लिए बहुत बड़ी है। कोई छोटा दस्तावेज़ या उसका एक हिस्सा आज़माएँ।",
+    "file_locked": "{name} पासवर्ड से सुरक्षित है, इसलिए Heliox इसे नहीं पढ़ सकता। बिना पासवर्ड की एक कॉपी सहेजें और उसे यहाँ छोड़ें।",
+    "file_damaged": "{name} खराब लगती है, इसलिए Heliox इसे नहीं पढ़ सकता।",
+    "file_unreadable": "Heliox {name} को नहीं खोल सका।"
   },
   "companion": {
     "suggestion_label": "अनुकूलित सुझाव",

@@ -4,6 +4,7 @@
   import { invoke } from "@tauri-apps/api/core";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { listen } from "@tauri-apps/api/event";
+  import { _ } from "svelte-i18n";
   import { ArrowUp, FileText, Square, X } from "@lucide/svelte";
 
   let input = $state("");
@@ -42,6 +43,16 @@
   let attachments = $state<Attachment[]>([]);
   let isDragging = $state(false);
 
+  /** The kinds src-tauri/src/commands.rs gives (ProblemKind), each with its sentence in the locale files. */
+  const FILE_PROBLEMS = ["unsupported", "too_large", "locked", "damaged", "unreadable"];
+  /** The dropped files that could not be read: shown until the next drop or the next message. */
+  let fileProblems = $state<{ name: string; kind: string }[]>([]);
+
+  function problemKind(err: unknown): string {
+    const kind = (err as { kind?: unknown } | null)?.kind;
+    return typeof kind === "string" && FILE_PROBLEMS.includes(kind) ? kind : "unreadable";
+  }
+
   $effect(() => {
     let unlisten: () => void;
     let unlistenGranted: (() => void) | undefined;
@@ -70,13 +81,15 @@
     async function listenForGrantedFiles() {
       try {
         unlistenGranted = await listen<string[]>("heliox://files-dropped", async (event) => {
+          fileProblems = [];
           for (const path of event.payload || []) {
+            const filename = path.split("\\").pop()?.split("/").pop() || "unknown";
             try {
-              const filename = path.split("\\").pop()?.split("/").pop() || "unknown";
               const content = await invoke("extract_file_text", { path });
               attachments = [...attachments, { name: filename, type: "file", content: content as string }];
             } catch (err) {
               console.warn(`Failed to extract text from ${path}:`, err);
+              fileProblems = [...fileProblems, { name: filename, kind: problemKind(err) }];
             }
           }
         });
@@ -104,6 +117,7 @@
     session.sendCommand(text, attachments, inTaskMode);
     input = "";
     attachments = [];
+    fileProblems = [];
   }
 
   function handleKeydown(e: KeyboardEvent) {
@@ -152,6 +166,10 @@
       {/each}
     </div>
   {/if}
+
+  {#each fileProblems as problem}
+    <p class="file-problem" role="alert">{$_(`chat.file_${problem.kind}`, { values: { name: problem.name } })}</p>
+  {/each}
 
   <div class="input-wrapper" class:dragging={isDragging} class:busy={$session.loading}>
     {#if $session.loading}
@@ -397,6 +415,13 @@
     color: var(--text-primary);
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
+  }
+
+  .file-problem {
+    margin: 0 0 8px;
+    font-size: var(--text-sm);
+    color: var(--danger);
+    overflow-wrap: anywhere;
   }
 
   .attachment-row {

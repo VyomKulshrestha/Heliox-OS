@@ -881,23 +881,66 @@ pub fn get_auth_token() -> String {
     String::new()
 }
 
+/// Why a dropped file gave no text. The window words its sentence from `kind` ("chat.file_..." in its locale files);
+/// `detail` goes to its console.
+#[derive(Debug, serde::Serialize)]
+pub struct FileProblem {
+    kind: ProblemKind,
+    detail: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+enum ProblemKind {
+    /// Not a Word document, a PDF or plain text.
+    Unsupported,
+    TooLarge,
+    /// Needs a password, or is encrypted in a way that is not read here.
+    Locked,
+    Damaged,
+    /// The file could not be opened.
+    Unreadable,
+}
+
+fn problem(kind: ProblemKind, detail: impl std::fmt::Display) -> FileProblem {
+    FileProblem {
+        kind,
+        detail: detail.to_string(),
+    }
+}
+
+fn too_large() -> FileProblem {
+    problem(
+        ProblemKind::TooLarge,
+        "This document is too large to read here",
+    )
+}
+
 #[tauri::command]
-pub async fn extract_file_text(app: AppHandle, path: String) -> Result<String, String> {
+pub async fn extract_file_text(app: AppHandle, path: String) -> Result<String, FileProblem> {
     // 1. Canonicalize ΓÇö resolves "..", symlinks, etc.
-    let canonical = std::fs::canonicalize(&path).map_err(|e| format!("Invalid path: {}", e))?;
+    let canonical = std::fs::canonicalize(&path)
+        .map_err(|e| problem(ProblemKind::Unreadable, format!("Invalid path: {}", e)))?;
 
     // 2. Check the user-consent allowlist
     // A grant is used once (file_access): the person dropped this file, and it is read now.
     let allowed = app.state::<crate::file_access::AllowedPaths>();
     if !allowed.take(&canonical) {
-        return Err("Access denied: file was not dropped on Heliox's window".into());
+        return Err(problem(
+            ProblemKind::Unreadable,
+            "Access denied: file was not dropped on Heliox's window",
+        ));
     }
 
     // 3. Enforce a 50 MB size cap to prevent memory exhaustion
     const MAX_FILE_BYTES: u64 = 50 * 1024 * 1024;
-    let metadata = std::fs::metadata(&canonical).map_err(|e| format!("Cannot stat file: {}", e))?;
+    let metadata = std::fs::metadata(&canonical)
+        .map_err(|e| problem(ProblemKind::Unreadable, format!("Cannot stat file: {}", e)))?;
+    if metadata.is_dir() {
+        return Err(problem(ProblemKind::Unsupported, "This is a folder"));
+    }
     if metadata.len() > MAX_FILE_BYTES {
-        return Err("File too large (>50 MB)".into());
+        return Err(too_large());
     }
 
     // 4. Offload blocking I/O to a background thread
@@ -905,10 +948,10 @@ pub async fn extract_file_text(app: AppHandle, path: String) -> Result<String, S
 }
 
 /// A panic while a file is read ends that read with an error; the app goes on.
-async fn extract_text_in_background(path: String) -> Result<String, String> {
+async fn extract_text_in_background(path: String) -> Result<String, FileProblem> {
     tokio::task::spawn_blocking(move || extract_text_from_path(&path))
         .await
-        .map_err(|e| format!("Task join error: {}", e))?
+        .map_err(|e| problem(ProblemKind::Damaged, format!("Task join error: {}", e)))?
 }
 
 /// The most text one dropped document may give, in bytes. The window sends it to the daemon in one message, and the
@@ -919,31 +962,61 @@ const MAX_TEXT_BYTES: usize = 500_000;
 /// The most the XML of a Word document may expand to: its text and all of its formatting.
 const MAX_XML_BYTES: usize = 50 * 1024 * 1024;
 
-const TOO_LARGE: &str = "This document is too large to read here";
-
 /// The whole of `reader` as text, when it is no longer than `limit` bytes. No more than one byte past it is read.
-fn read_up_to(reader: impl std::io::Read, limit: usize) -> Result<String, String> {
+/// `not_text` is what bytes that are not UTF-8 say about the file.
+fn read_up_to(
+    reader: impl std::io::Read,
+    limit: usize,
+    not_text: ProblemKind,
+) -> Result<String, FileProblem> {
     use std::io::Read;
     let mut bytes = Vec::new();
     reader
         .take(limit as u64 + 1)
         .read_to_end(&mut bytes)
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| problem(ProblemKind::Damaged, e))?;
     if bytes.len() > limit {
-        return Err(TOO_LARGE.into());
+        return Err(too_large());
     }
-    String::from_utf8(bytes).map_err(|e| e.to_string())
+    String::from_utf8(bytes).map_err(|e| problem(not_text, e))
 }
 
-fn extract_text_from_path(path: &str) -> Result<String, String> {
+fn extract_text_from_path(path: &str) -> Result<String, FileProblem> {
     let text = document_text(path)?;
     if text.len() > MAX_TEXT_BYTES {
-        return Err(TOO_LARGE.into());
+        return Err(too_large());
     }
     Ok(text)
 }
 
-fn document_text(path: &str) -> Result<String, String> {
+fn zip_problem(error: zip::result::ZipError) -> FileProblem {
+    use zip::result::ZipError;
+    let kind = match error {
+        ZipError::UnsupportedArchive(ZipError::PASSWORD_REQUIRED) => ProblemKind::Locked,
+        _ => ProblemKind::Damaged,
+    };
+    problem(kind, error)
+}
+
+fn pdf_problem(error: pdf_extract::OutputError) -> FileProblem {
+    use pdf_extract::{Error, OutputError};
+    let kind = match error {
+        OutputError::PdfError(Error::Decryption(_)) => ProblemKind::Locked,
+        _ => ProblemKind::Damaged,
+    };
+    problem(kind, format!("Failed to parse PDF: {}", error))
+}
+
+/// Word keeps a document with a password in an OLE file under the same .docx name.
+fn is_ole_file(file: &mut std::fs::File) -> std::io::Result<bool> {
+    use std::io::{Read, Seek};
+    let mut start = Vec::new();
+    file.by_ref().take(8).read_to_end(&mut start)?;
+    file.rewind()?;
+    Ok(start == *b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1")
+}
+
+fn document_text(path: &str) -> Result<String, FileProblem> {
     let extension = std::path::Path::new(path)
         .extension()
         .and_then(|s| s.to_str())
@@ -951,18 +1024,17 @@ fn document_text(path: &str) -> Result<String, String> {
         .to_lowercase();
 
     if extension == "pdf" {
-        match pdf_extract::extract_text(path) {
-            Ok(text) => Ok(text),
-            Err(e) => Err(format!("Failed to parse PDF: {}", e)),
-        }
+        pdf_extract::extract_text(path).map_err(pdf_problem)
     } else if extension == "docx" {
-        let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
-        let mut archive = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
+        let unreadable = |e| problem(ProblemKind::Unreadable, e);
+        let mut file = std::fs::File::open(path).map_err(unreadable)?;
+        if is_ole_file(&mut file).map_err(unreadable)? {
+            return Err(problem(ProblemKind::Locked, "An OLE file, not a zip"));
+        }
+        let mut archive = zip::ZipArchive::new(file).map_err(zip_problem)?;
 
-        let document_xml = archive
-            .by_name("word/document.xml")
-            .map_err(|e| e.to_string())?;
-        let xml_content = read_up_to(document_xml, MAX_XML_BYTES)?;
+        let document_xml = archive.by_name("word/document.xml").map_err(zip_problem)?;
+        let xml_content = read_up_to(document_xml, MAX_XML_BYTES, ProblemKind::Damaged)?;
 
         let mut text = String::new();
         let mut in_tag = false;
@@ -984,8 +1056,13 @@ fn document_text(path: &str) -> Result<String, String> {
         }
         Ok(text)
     } else {
-        let file = std::fs::File::open(path).map_err(|e| format!("Failed to read file: {}", e))?;
-        read_up_to(file, MAX_TEXT_BYTES)
+        let file = std::fs::File::open(path).map_err(|e| {
+            problem(
+                ProblemKind::Unreadable,
+                format!("Failed to read file: {}", e),
+            )
+        })?;
+        read_up_to(file, MAX_TEXT_BYTES, ProblemKind::Unsupported)
     }
 }
 
@@ -1257,7 +1334,7 @@ mod tests {
     }
 
     /// What the window gets for a document under tests/fixtures (make_fixtures.py there writes them).
-    fn text_of_fixture(name: &str) -> Result<String, String> {
+    fn text_of_fixture(name: &str) -> Result<String, FileProblem> {
         extract_text_from_path(&fixture(name).to_string_lossy())
     }
 
@@ -1284,19 +1361,49 @@ mod tests {
     }
 
     #[test]
-    fn a_word_document_that_cannot_be_read_is_an_error() {
-        for name in [
-            "truncated.docx",
-            "not_a_zip.docx",
-            "no_document.docx",
-            "locked.docx",
+    fn a_word_document_that_cannot_be_read_says_what_is_wrong() {
+        for (name, kind) in [
+            ("truncated.docx", ProblemKind::Damaged),
+            ("not_a_zip.docx", ProblemKind::Damaged),
+            ("no_document.docx", ProblemKind::Damaged),
+            ("locked.docx", ProblemKind::Locked),
+            ("locked_by_word.docx", ProblemKind::Locked),
         ] {
-            let error = text_of_fixture(name).unwrap_err();
-            assert!(!error.is_empty(), "{name}");
+            assert_eq!(text_of_fixture(name).unwrap_err().kind, kind, "{name}");
         }
-        assert!(text_of_fixture("locked.docx")
-            .unwrap_err()
-            .contains("Password required"));
+    }
+
+    #[test]
+    fn a_file_that_is_not_text_is_unsupported_and_a_missing_one_is_unreadable() {
+        let path = std::env::temp_dir().join(format!("heliox-image-{}.png", std::process::id()));
+        std::fs::write(&path, b"\x89PNG\r\n\x1a\n\xff\xfe").unwrap();
+        let image = extract_text_from_path(&path.to_string_lossy());
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(image.unwrap_err().kind, ProblemKind::Unsupported);
+        for name in ["missing.txt", "missing.docx"] {
+            let error = text_of_fixture(name).unwrap_err();
+            assert_eq!(error.kind, ProblemKind::Unreadable, "{name}");
+        }
+    }
+
+    /// The names the window's sentences are found by.
+    #[test]
+    fn a_problem_reaches_the_window_as_its_kind_and_detail() {
+        assert_eq!(
+            serde_json::to_value(too_large()).unwrap(),
+            serde_json::json!({
+                "kind": "too_large",
+                "detail": "This document is too large to read here"
+            })
+        );
+        for (kind, name) in [
+            (ProblemKind::Unsupported, "unsupported"),
+            (ProblemKind::Locked, "locked"),
+            (ProblemKind::Damaged, "damaged"),
+            (ProblemKind::Unreadable, "unreadable"),
+        ] {
+            assert_eq!(serde_json::to_value(kind).unwrap(), name);
+        }
     }
 
     /// The archive's entries are "../word/document.xml" and "../../heliox_escaped.txt". Neither is taken for the
@@ -1320,7 +1427,7 @@ mod tests {
         };
         let found = [names(&root), names(&root.join("one")), names(&folder)];
         std::fs::remove_dir_all(&root).unwrap();
-        assert!(!outcome.unwrap_err().is_empty());
+        assert_eq!(outcome.unwrap_err().kind, ProblemKind::Damaged);
         assert_eq!(found, [["one"], ["two"], ["climbs_out.docx"]]);
     }
 
@@ -1330,14 +1437,18 @@ mod tests {
     fn a_word_document_larger_than_it_says_is_never_cut_short() {
         match text_of_fixture("larger_than_it_says.docx") {
             Ok(text) => assert_eq!(text.trim(), "a".repeat(200_000)),
-            Err(error) => assert!(!error.is_empty()),
+            Err(error) => assert_eq!(error.kind, ProblemKind::Damaged),
         }
     }
 
     #[test]
     fn a_document_with_more_text_than_the_limit_is_refused() {
         for name in ["too_much_text.docx", "too_much_text.pdf"] {
-            assert_eq!(text_of_fixture(name).unwrap_err(), TOO_LARGE, "{name}");
+            assert_eq!(
+                text_of_fixture(name).unwrap_err().kind,
+                ProblemKind::TooLarge,
+                "{name}"
+            );
         }
     }
 
@@ -1345,7 +1456,10 @@ mod tests {
     #[test]
     fn a_word_document_that_expands_past_the_limit_is_refused() {
         assert!(std::fs::metadata(fixture("expands.docx")).unwrap().len() < 1_000);
-        assert_eq!(text_of_fixture("expands.docx").unwrap_err(), TOO_LARGE);
+        assert_eq!(
+            text_of_fixture("expands.docx").unwrap_err().kind,
+            ProblemKind::TooLarge
+        );
     }
 
     #[test]
@@ -1357,16 +1471,17 @@ mod tests {
         let past_it = extract_text_from_path(&path.to_string_lossy());
         std::fs::remove_file(&path).unwrap();
         assert_eq!(at_the_limit.unwrap().len(), MAX_TEXT_BYTES);
-        assert_eq!(past_it.unwrap_err(), TOO_LARGE);
+        assert_eq!(past_it.unwrap_err().kind, ProblemKind::TooLarge);
     }
 
     /// Reading stops one byte past the limit, also when that byte is in the middle of a letter.
     #[test]
     fn reading_stops_one_byte_past_the_limit() {
-        assert_eq!(read_up_to("été".as_bytes(), 5).unwrap(), "été");
-        assert_eq!(read_up_to("été".as_bytes(), 3).unwrap_err(), TOO_LARGE);
-        let mut endless = std::io::repeat(b'a');
-        assert_eq!(read_up_to(&mut endless, 1_000).unwrap_err(), TOO_LARGE);
+        let read = |text: &str, limit| read_up_to(text.as_bytes(), limit, ProblemKind::Damaged);
+        assert_eq!(read("été", 5).unwrap(), "été");
+        assert_eq!(read("été", 3).unwrap_err().kind, ProblemKind::TooLarge);
+        let endless = read_up_to(std::io::repeat(b'a'), 1_000, ProblemKind::Damaged);
+        assert_eq!(endless.unwrap_err().kind, ProblemKind::TooLarge);
     }
 
     /// Both pages call their font /F1 and it is a different font on each: "#" is "#" on the first page and "é" on
@@ -1396,12 +1511,16 @@ mod tests {
     }
 
     #[test]
-    fn a_pdf_that_is_cut_short_or_needs_a_password_is_an_error() {
-        for name in ["truncated.pdf", "locked.pdf"] {
+    fn a_pdf_that_is_cut_short_or_needs_a_password_says_which() {
+        for (name, kind) in [
+            ("truncated.pdf", ProblemKind::Damaged),
+            ("locked.pdf", ProblemKind::Locked),
+        ] {
             let error = text_of_fixture(name).unwrap_err();
+            assert_eq!(error.kind, kind, "{name}");
             assert!(
-                error.starts_with("Failed to parse PDF: "),
-                "{name}: {error}"
+                error.detail.starts_with("Failed to parse PDF: "),
+                "{error:?}"
             );
         }
     }
@@ -1413,8 +1532,9 @@ mod tests {
         let read =
             |name: &str| extract_text_in_background(fixture(name).to_string_lossy().into_owned());
         let error = read("no_page_size.pdf").await.unwrap_err();
-        assert!(error.starts_with("Task join error: "), "{error}");
-        assert!(error.contains("panicked"), "{error}");
+        assert_eq!(error.kind, ProblemKind::Damaged);
+        assert!(error.detail.starts_with("Task join error: "), "{error:?}");
+        assert!(error.detail.contains("panicked"), "{error:?}");
         assert!(read("two_pages.pdf")
             .await
             .unwrap()

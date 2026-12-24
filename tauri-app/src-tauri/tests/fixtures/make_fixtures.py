@@ -202,6 +202,8 @@ def fixtures() -> dict[str, bytes]:
         "not_a_zip.docx": b"Plain text under a Word document's name.\n",
         # Bit 0 of the flags: the entry needs a password.
         "locked.docx": in_both_headers(plain, 6, 8, b"\x01\x00"),
+        # What Word itself writes for a document with a password: not a zip but an OLE file.
+        "locked_by_word.docx": bytes.fromhex("d0cf11e0a1b11ae1") + bytes(504),
         # Both headers say 64 bytes; the entry inflates to over 200,000.
         "larger_than_it_says.docx": in_both_headers(long, 22, 24, struct.pack("<I", 64)),
         "too_much_text.docx": archive({DOCUMENT: document_xml("a" * 510_000)}),
