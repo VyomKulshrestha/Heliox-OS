@@ -276,6 +276,11 @@ jobs:
         with:
           workspaces: "tauri-app/src-tauri -> target"
 
+      # cargo repairs a lock file that does not match Cargo.toml without saying so; --locked makes that a failure.
+      - name: Cargo.lock matches Cargo.toml
+        working-directory: tauri-app/src-tauri
+        run: cargo metadata --locked --format-version 1 > /dev/null
+
       # Build frontend first (Tauri needs it)
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
