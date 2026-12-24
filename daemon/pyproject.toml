@@ -199,7 +199,7 @@ typed-decision = [
     "peft==0.19.1",
     "accelerate==1.13.0",
     "bitsandbytes==0.49.2",
-    "huggingface-hub>=1.33,<2",
+    "huggingface-hub>=1.33,<3",
 ]
 
 # Everything installable from PyPI.
