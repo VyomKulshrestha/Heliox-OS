@@ -32,7 +32,7 @@ import re
 import time
 import unicodedata
 from collections import deque
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -286,7 +286,8 @@ def _identical(paths: Sequence[str]) -> bool:
 class Clarifier:
     """Finds what a plan guessed at. ``roots``: the person's folders; ``triggers``: the stored triggers a request
     names, as (id, the words it is said with, the words it is shown with); ``protected``: the folders the person
-    protected (Settings), which a search of Heliox's own does not open. All are given, so nothing here knows where
+    protected (Settings), which a search of Heliox's own does not open; ``named``: the person's folders by the name a
+    request gives them, whatever they are called on disk. All are given, so nothing here knows where
     anything is kept."""
 
     roots: Callable[[], list[Path]]
@@ -294,6 +295,7 @@ class Clarifier:
     now: Callable[[], datetime] = datetime.now
     clock: Callable[[], float] = time.monotonic
     protected: Callable[[], Sequence[str]] = list
+    named: Callable[[], Mapping[str, Sequence[Path]]] = dict
 
     def find(
         self, request: str, plan: ActionPlan, *, settled_by: Sequence[str] = (), near: Sequence[str] = ()

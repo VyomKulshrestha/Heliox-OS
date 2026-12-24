@@ -149,34 +149,16 @@ def screenshot_folder() -> Path:
 
 
 def _is_account_home(home: Path) -> bool:
-    from pilot.real_folders import account_home
+    from pilot.system.person_folders import is_account_home
 
-    real = account_home()
-    try:
-        return real is not None and os.path.samefile(home, real)
-    except OSError:
-        return False
+    return is_account_home(home)
 
 
 def _windows_pictures() -> Path | None:
-    """The Pictures known folder (FOLDERID_Pictures), or None when Windows does not say."""
-    try:
-        import ctypes
-        import uuid
-        from ctypes import wintypes
+    """The Pictures known folder, or None when Windows does not say."""
+    from pilot.system.person_folders import windows_known_folder
 
-        folder_id = uuid.UUID("33E28130-4E1E-4676-835A-98395C3BC3BB")  # FOLDERID_Pictures
-        guid = (ctypes.c_byte * 16).from_buffer_copy(folder_id.bytes_le)
-        found = ctypes.c_wchar_p()
-        shell32 = ctypes.windll.shell32  # type: ignore[attr-defined]
-        if shell32.SHGetKnownFolderPath(ctypes.byref(guid), 0, wintypes.HANDLE(0), ctypes.byref(found)) != 0:
-            return None
-        try:
-            return Path(found.value) if found.value else None
-        finally:
-            ctypes.windll.ole32.CoTaskMemFree(found)  # type: ignore[attr-defined]
-    except (OSError, AttributeError, ValueError):
-        return None
+    return windows_known_folder("Pictures")
 
 
 def _mac_screencapture_location() -> Path | None:
@@ -201,25 +183,10 @@ def _mac_screencapture_location() -> Path | None:
 
 
 def xdg_pictures_dir(home: Path, config_home: str | None = None) -> Path | None:
-    """XDG_PICTURES_DIR from user-dirs.dirs ("$HOME/Bilder"), when it is set to a folder other than the home folder
-    itself (the spec's way of turning it off). Read as text, as xdg-user-dir does; no shell is run."""
-    base = Path(config_home) if config_home and os.path.isabs(config_home) else home / ".config"
-    try:
-        text = (base / "user-dirs.dirs").read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return None
-    for line in text.splitlines():
-        line = line.strip()
-        if not line.startswith("XDG_PICTURES_DIR="):
-            continue
-        value = line.split("=", 1)[1].strip().strip('"')
-        if value.startswith("$HOME"):
-            value = str(home) + value[len("$HOME") :]
-        elif not value.startswith("/"):
-            return None  # the spec allows only $HOME/... or an absolute path
-        folder = Path(value)
-        return None if folder == home else folder
-    return None
+    """XDG_PICTURES_DIR from the person's user-dirs.dirs, or None when it is not set or turned off."""
+    from pilot.system.person_folders import xdg_folder
+
+    return xdg_folder("PICTURES", home, config_home)
 
 
 async def screenshot(

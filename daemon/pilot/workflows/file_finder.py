@@ -20,6 +20,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from pilot.system.person_folders import person_folders, person_roots
+
 SEARCH_SECONDS = 3.0
 MAX_ENTRIES = 40_000
 MAX_DEPTH = 4
@@ -93,10 +95,12 @@ def _when(timestamp: float, now: datetime) -> str:
 
 
 def default_roots() -> list[Path]:
-    home = Path.home()
-    roots = [home / name for name in ("Desktop", "Documents", "Downloads", "Pictures", "Music", "Videos")]
-    roots += sorted(path for path in home.glob("OneDrive*") if path.is_dir())
-    return [root for root in roots if root.is_dir()]
+    """The person's own folders where this system keeps them (pilot.system.person_folders)."""
+    return person_roots()
+
+
+def default_downloads() -> Path:
+    return next(iter(person_folders()["Downloads"]), Path.home() / "Downloads")
 
 
 class FileFinder:
@@ -106,7 +110,7 @@ class FileFinder:
         self,
         *,
         roots: Callable[[], list[Path]] = default_roots,
-        downloads: Callable[[], Path] = lambda: Path.home() / "Downloads",
+        downloads: Callable[[], Path] = default_downloads,
         now: Callable[[], datetime] = datetime.now,
         budget_seconds: float = SEARCH_SECONDS,
     ) -> None:
@@ -118,6 +122,11 @@ class FileFinder:
     def roots(self) -> list[Path]:
         """The person's own folders, the ones searched."""
         return self._roots()
+
+    def named(self) -> dict[str, list[Path]]:
+        """The same folders by the name a request gives them ("Documents"), whatever they are called on disk. Empty when
+        this finder was given folders of its own."""
+        return person_folders() if self._roots is default_roots else {}
 
     def downloads(self, since: float) -> list[Path]:
         folder = self._downloads()
@@ -140,10 +149,15 @@ class FileFinder:
         found: list[Path] = []
         seen = 0
         complete = True
+        visited: set[str] = set()  # one of the folders may be inside another: Documents that OneDrive keeps
         for root in self._roots():
             stack = [(root, 0)]
             while stack:
                 folder, depth = stack.pop()
+                key = os.path.normcase(str(folder))
+                if key in visited:
+                    continue
+                visited.add(key)
                 if time.monotonic() > deadline:
                     complete = False
                     break

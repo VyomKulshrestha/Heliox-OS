@@ -4241,6 +4241,7 @@ class PilotServer:
             roots=finder.roots if finder is not None else list,
             triggers=candidates,
             protected=lambda: self.config.restrictions.protected_folders,
+            named=finder.named if finder is not None else dict,
         )
 
     def _question_counts(self) -> Any:

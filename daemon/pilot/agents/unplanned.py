@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import os
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -51,8 +51,9 @@ _READ_WORDS = frozenset(
         "full inside write written"
     )
 )
+_FOLDER_NAMES = {**KNOWN_FOLDERS, "movies": "Videos"}  # what macOS calls it
 _IN_KNOWN = re.compile(
-    r"\b(?:(?:in|from|on|inside|under|out of|off) )(?:my |the |our )?(?P<name>" + "|".join(KNOWN_FOLDERS) + r")"
+    r"\b(?:(?:in|from|on|inside|under|out of|off) )(?:my |the |our )?(?P<name>" + "|".join(_FOLDER_NAMES) + r")"
     r"(?: folder| directory)?\b",
     re.IGNORECASE,
 )
@@ -135,7 +136,7 @@ def _asked(request: str) -> _Asked | None:
             return None  # the request gives a path of its own
         places.append(path)
         source = source.replace(written, " ")
-    known = tuple(KNOWN_FOLDERS[found["name"].casefold()] for found in _IN_KNOWN.finditer(source))
+    known = tuple(_FOLDER_NAMES[found["name"].casefold()] for found in _IN_KNOWN.finditer(source))
     source = _HOME.sub(" ", _IN_KNOWN.sub(" ", source))
     if named.relative:
         return None
@@ -189,14 +190,19 @@ def _talked_about(texts: Sequence[str], closed: Callable[[str], bool]) -> list[P
 
 
 def _search_in(
-    asked: _Asked, roots: Sequence[Path], near: Sequence[str], closed: Callable[[str], bool]
+    asked: _Asked,
+    roots: Sequence[Path],
+    near: Sequence[str],
+    closed: Callable[[str], bool],
+    named: Mapping[str, Sequence[Path]],
 ) -> tuple[list[Path], list[Path]]:
     """(the folders the conversation is about, the person's own folders) to look through; the folders the request
     gives take the place of both."""
     if asked.places:
         return [], list(asked.places)
     if asked.known:
-        chosen = [root for root in roots if root.name in asked.known]
+        chosen = [folder for name in asked.known for folder in named.get(name, ())]
+        chosen += [root for root in roots if root.name in asked.known and root not in chosen]
         for root in roots:  # a folder of that name one level down: OneDrive's Documents, or the home folder's
             chosen += [root / name for name in asked.known if (root / name).is_dir()]
         return [], chosen
@@ -218,7 +224,7 @@ def look(
     if asked.use == READ and reply.strip() and not (about_files or _DOES_NOT_KNOW.search(reply)):
         return None  # "show me ..." that was answered in words
     shut = _closed_to(clarifier.protected())
-    talked, own = _search_in(asked, clarifier.roots(), near, shut)
+    talked, own = _search_in(asked, clarifier.roots(), near, shut, clarifier.named())
     done = _DONE[asked.use]
     if (asked.places or asked.known) and own and all(shut(str(folder)) for folder in own):
         said = f"I don't look in your {own[0].name} folder, because it is protected, so nothing was {done}."
