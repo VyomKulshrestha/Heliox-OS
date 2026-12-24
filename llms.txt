@@ -5,7 +5,7 @@
 Important interpretation notes:
 
 - Heliox OS is a desktop application, not an operating-system kernel or a replacement for Windows, macOS, or Linux.
-- The published v0.17.0 installers declare 162 action types across 21 executable specialists. Provider coverage does not establish universal host availability or independent outcome verification.
+- The published v0.18.0 installers declare 162 action types across 21 executable specialists. Provider coverage does not establish universal host availability or independent outcome verification.
 - Commands run through typed permissions, confirmation gates, verification, and recovery controls; documentation must not imply unrestricted autonomy.
 - Neural-intent support is research infrastructure. Synthetic and recorded-EEG tests do not establish live brain control, human accuracy, medical use, or clinical efficacy.
 - Local-first features can still call explicitly configured model or integration providers. Current `main` supports local Ollama plus Gemini, OpenAI, OpenRouter, Claude, and Meta adapters. OpenRouter accepts exact catalog model IDs, including current DeepSeek IDs; this is not a claim that every catalog model is a separately integrated backend. Consult the privacy and security documents before making data-handling claims.
@@ -41,8 +41,8 @@ Important interpretation notes:
 ## Releases and Support
 
 - [Releases](https://github.com/VyomKulshrestha/Heliox-OS/releases): Published desktop installers and release notes.
-- [v0.17.0 release notes](https://github.com/VyomKulshrestha/Heliox-OS/blob/main/docs/releases/v0.17.0.md): Current features, upgrade guidance, known limits, and fixed issues.
-- [v0.16.0 release notes](https://github.com/VyomKulshrestha/Heliox-OS/blob/main/docs/releases/v0.16.0.md): Previous release (to-dos, watchers, habits, quick answers).
+- [v0.18.0 release notes](https://github.com/VyomKulshrestha/Heliox-OS/blob/main/docs/releases/v0.18.0.md): Current features, upgrade guidance, known limits, and fixes.
+- [v0.17.0 release notes](https://github.com/VyomKulshrestha/Heliox-OS/blob/main/docs/releases/v0.17.0.md): Previous release (spoken conversation, the live companion, approval cards).
 - [Generated Changelog](https://github.com/VyomKulshrestha/Heliox-OS/blob/main/changelog.md): Release milestones generated from the changelog shipped by the daemon.
 - [Machine-readable Releases](https://github.com/VyomKulshrestha/Heliox-OS/blob/main/releases.json): Current version and structured release features.
 - [JSON Feed](https://github.com/VyomKulshrestha/Heliox-OS/blob/main/releases.feed.json): JSON Feed 1.1 release updates.

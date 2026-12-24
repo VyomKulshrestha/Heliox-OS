@@ -1,12 +1,31 @@
 ---
 title: Heliox OS changelog
 canonical_url: https://www.helioxos.dev/changelog.md
-last_updated: 2026-12-23
+last_updated: 2026-12-25
 ---
 
 # Heliox OS changelog
 
 This page is generated from the changelog shipped by the Heliox daemon. It distinguishes published installers from draft and source-only milestones; current limitations remain in the proof center.
+
+## 0.18.0 — A Choice of Apps, One Question and Task Costs
+
+Status: **Published**
+
+Released: **2026-12-25**
+
+A choice of which apps Heliox may read by itself, one question when a request fits several things, what each task has cost with a limit you set, dropped documents that say why they cannot be read, speech recognition in its own process, WASAPI sound on Windows, one form for system schedules, and steps that cannot be done named on the card
+
+- **Which Apps May Heliox Read?** — You choose what Heliox may read by itself: "Every app except these", "Only these apps" or "None for now". A new install reads no app by itself until you answer. Password fields, password managers and what is in Heliox's own window are never read, and every change is shown in Settings, Your data.
+- **Which One Do You Mean?** — When a request fits two to four files, folders or triggers equally well and a wrong pick would change something, Heliox asks one question and does nothing until you click, type or say the answer. An answer chooses and never approves. Settings, Security has the switch.
+- **What a Task Costs, and a Limit** — The plan and approval cards show what the request has spent on model calls and, once 5 earlier tasks like it have finished, what those cost to run. A limit in dollars, for one task or for every task, pauses the task before its next model call.
+- **Dropped Documents Say What Is Wrong** — A dropped file that cannot be read is named above the message field with the reason: a type Heliox does not read, too large, protected with a password, damaged, without text or too slow. Word text comes back as it reads in Word, and a PDF is read in a process of its own.
+- **Hearing in Its Own Process** — Speech recognition runs in a process of its own, so a crash in it does not end Heliox. It is started again once; after a second stop within a day, Heliox says so and offers Try again.
+- **Sound Through WASAPI on Windows** — Heliox's voice plays through WASAPI on Windows, which starts sooner, and goes on through MME when a device fails. Settings, Voice, Sound output has Automatic, WASAPI and Classic (MME).
+- **One Form for System Schedules** — Once, every so many minutes or hours, daily, on chosen weekdays or on a day of the month means the same on Windows, macOS and Linux. A schedule the system cannot run exactly is refused with what it can do, and a task Heliox did not make is never replaced.
+- **Steps Left Out Are Named** — A step that cannot be done is named on the approval card with the reason, and the result and the receipt count it as not done. A plan that shows no card does not start.
+
+[Release artifacts](https://github.com/VyomKulshrestha/Heliox-OS/releases/tag/v0.18.0)
 
 ## 0.17.0 — Conversation, the Live Companion and Plain Approval Cards
 

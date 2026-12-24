@@ -16,7 +16,7 @@ SPEC.loader.exec_module(check_release)
 
 
 def test_current_repository_release_versions_are_synchronized():
-    assert check_release.validate_release(ROOT, "v0.17.0") == "0.17.0"
+    assert check_release.validate_release(ROOT, "v0.18.0") == "0.18.0"
 
 
 def test_release_gate_rejects_version_mismatch(monkeypatch):

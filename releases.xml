@@ -6,6 +6,13 @@
     <description>Verified release milestones generated from the Heliox daemon changelog.</description>
     <language>en</language>
     <item>
+      <title>Heliox OS 0.18.0 — A Choice of Apps, One Question and Task Costs</title>
+      <link>https://github.com/VyomKulshrestha/Heliox-OS/releases/tag/v0.18.0</link>
+      <guid isPermaLink="false">heliox-0.18.0</guid>
+      <pubDate>Fri, 25 Dec 2026 00:00:00 +0000</pubDate>
+      <description>A choice of which apps Heliox may read by itself, one question when a request fits several things, what each task has cost with a limit you set, dropped documents that say why they cannot be read, speech recognition in its own process, WASAPI sound on Windows, one form for system schedules, and steps that cannot be done named on the card</description>
+    </item>
+    <item>
       <title>Heliox OS 0.17.0 — Conversation, the Live Companion and Plain Approval Cards</title>
       <link>https://github.com/VyomKulshrestha/Heliox-OS/releases/tag/v0.17.0</link>
       <guid isPermaLink="false">heliox-0.17.0</guid>

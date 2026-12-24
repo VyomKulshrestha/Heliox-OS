@@ -1,10 +1,53 @@
 {
   "schema_version": 2,
-  "current_version": "0.17.0",
-  "current_source_version": "0.17.0",
-  "latest_published_version": "0.17.0",
+  "current_version": "0.18.0",
+  "current_source_version": "0.18.0",
+  "latest_published_version": "0.18.0",
   "generated_from": "daemon/pilot/changelog.py",
   "releases": [
+    {
+      "version": "0.18.0",
+      "title": "A Choice of Apps, One Question and Task Costs",
+      "date": "2026-12-25",
+      "summary": "A choice of which apps Heliox may read by itself, one question when a request fits several things, what each task has cost with a limit you set, dropped documents that say why they cannot be read, speech recognition in its own process, WASAPI sound on Windows, one form for system schedules, and steps that cannot be done named on the card",
+      "features": [
+        {
+          "name": "Which Apps May Heliox Read?",
+          "description": "You choose what Heliox may read by itself: \"Every app except these\", \"Only these apps\" or \"None for now\". A new install reads no app by itself until you answer. Password fields, password managers and what is in Heliox's own window are never read, and every change is shown in Settings, Your data."
+        },
+        {
+          "name": "Which One Do You Mean?",
+          "description": "When a request fits two to four files, folders or triggers equally well and a wrong pick would change something, Heliox asks one question and does nothing until you click, type or say the answer. An answer chooses and never approves. Settings, Security has the switch."
+        },
+        {
+          "name": "What a Task Costs, and a Limit",
+          "description": "The plan and approval cards show what the request has spent on model calls and, once 5 earlier tasks like it have finished, what those cost to run. A limit in dollars, for one task or for every task, pauses the task before its next model call."
+        },
+        {
+          "name": "Dropped Documents Say What Is Wrong",
+          "description": "A dropped file that cannot be read is named above the message field with the reason: a type Heliox does not read, too large, protected with a password, damaged, without text or too slow. Word text comes back as it reads in Word, and a PDF is read in a process of its own."
+        },
+        {
+          "name": "Hearing in Its Own Process",
+          "description": "Speech recognition runs in a process of its own, so a crash in it does not end Heliox. It is started again once; after a second stop within a day, Heliox says so and offers Try again."
+        },
+        {
+          "name": "Sound Through WASAPI on Windows",
+          "description": "Heliox's voice plays through WASAPI on Windows, which starts sooner, and goes on through MME when a device fails. Settings, Voice, Sound output has Automatic, WASAPI and Classic (MME)."
+        },
+        {
+          "name": "One Form for System Schedules",
+          "description": "Once, every so many minutes or hours, daily, on chosen weekdays or on a day of the month means the same on Windows, macOS and Linux. A schedule the system cannot run exactly is refused with what it can do, and a task Heliox did not make is never replaced."
+        },
+        {
+          "name": "Steps Left Out Are Named",
+          "description": "A step that cannot be done is named on the approval card with the reason, and the result and the receipt count it as not done. A plan that shows no card does not start."
+        }
+      ],
+      "status": "published",
+      "release_url": "https://github.com/VyomKulshrestha/Heliox-OS/releases/tag/v0.18.0",
+      "source_url": "https://github.com/VyomKulshrestha/Heliox-OS/tree/main"
+    },
     {
       "version": "0.17.0",
       "title": "Conversation, the Live Companion and Plain Approval Cards",
