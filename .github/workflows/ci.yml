@@ -1589,3 +1589,29 @@ jobs:
             echo "--- the app started without the driver"; tail -40 "$RUNNER_TEMP/app-launch-app.log"
           fi
           exit $status
+
+  # ── What the real checks above said ──
+  # The jobs named here run checks that must not stop one another, so their steps, or the whole job, are allowed to
+  # fail, and the run stays green. This job reads their CHECK lines from their logs, puts every check (passed, failed
+  # or skipped) in the run's summary, and fails when one failed that daemon/tests/platform_real/known_gaps.json does
+  # not list with its reason and date. It is not one of the checks a push to main must pass.
+  platform-checks-report:
+    name: Platform checks (every failure said)
+    needs: [platform-readers, first-run, first-run-voice-linux, update-path, real-removal, rust-macos, real-faults, app-launch]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read # the logs of this run's jobs
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Every check on every system, and the failures no known gap covers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          python3 .github/scripts/platform_checks_report.py --repo "$GITHUB_REPOSITORY" --run "$GITHUB_RUN_ID"
+          --known-gaps daemon/tests/platform_real/known_gaps.json
+          --jobs "Platform readers" "First run" "Update path" "Real setup, repair and removal" "Rust check (macOS)"
+          "Real faults" "App launch"

@@ -1,0 +1,41 @@
+[
+  {
+    "check": "chrome-forced/window-shown",
+    "job": "Platform readers (ubuntu",
+    "detail": "exit None",
+    "sometimes": true,
+    "added": "2026-12-24",
+    "reason": "Google Chrome runs but shows no window within the time the check gives it; seen once in 17 runs of main (3e2bd32)."
+  },
+  {
+    "check": "chrome-forced-switch/window-shown",
+    "job": "Platform readers (ubuntu",
+    "detail": "exit None",
+    "sometimes": true,
+    "added": "2026-12-24",
+    "reason": "Google Chrome runs but shows no window within the time the check gives it; seen once in the runs of main since 13 November (b39462e)."
+  },
+  {
+    "check": "macos/live-error-on-screen-becomes-a-card",
+    "job": "Platform readers (macos",
+    "sometimes": true,
+    "added": "2026-12-24",
+    "reason": "The error window was shown and its line read, and no card came; seen once in 17 runs of main (242fb61). The cause is not known."
+  },
+  {
+    "check": "supervisor/stop-on-purpose-ends-cleanly",
+    "job": "Real setup, repair and removal (windows",
+    "detail": "MpDefenderCoreService.exe",
+    "sometimes": true,
+    "added": "2026-12-24",
+    "reason": "Windows gave an ended process's number to Defender's own service, which the check then counts as still running; seen in one of 17 runs of main (fa7b9de)."
+  },
+  {
+    "check": "supervisor/stop-on-purpose-ends-a-daemon-that-cannot-answer",
+    "job": "Real setup, repair and removal (windows",
+    "detail": "MpDefenderCoreService.exe",
+    "sometimes": true,
+    "added": "2026-12-24",
+    "reason": "Windows gave an ended process's number to Defender's own service, which the check then counts as still running; seen in one of 17 runs of main (fa7b9de)."
+  }
+]
