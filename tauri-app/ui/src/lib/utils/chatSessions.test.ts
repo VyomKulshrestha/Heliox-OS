@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ACTIVE_CHAT_SESSION_KEY,
   CHAT_SESSIONS_KEY,
@@ -176,5 +176,24 @@ describe("chat session persistence", () => {
       ["Delete the archive", "error"],
       ["Open the report", "success"],
     ]);
+  });
+});
+
+describe("chat ids", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("come from the browser's cryptographic generator where randomUUID is missing", () => {
+    const mathRandom = vi.spyOn(Math, "random");
+    let next = 0;
+    vi.stubGlobal("crypto", {
+      getRandomValues: (bytes: Uint8Array) => bytes.fill(next++),
+    });
+
+    expect(createChatSession().id).toBe(`chat-${"00".repeat(16)}`);
+    expect(createChatSession().id).toBe(`chat-${"01".repeat(16)}`);
+    expect(mathRandom).not.toHaveBeenCalled();
   });
 });
