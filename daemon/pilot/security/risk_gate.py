@@ -477,11 +477,20 @@ def _highest_risk_evidence(prediction: WorldPrediction) -> RiskEvidence | None:
 
 # While the online learner loads after start-up (pilot.server, after ready), every action with a source gets the
 # largest risk the learner can ever add (0.7, above the 0.3 approval threshold in destructive_critic), so the approval
-# it might have added is there; the reason says the learner was still loading.
+# it might have added is there; the reason says the learner is still loading. Usually it is not needed: what the saved
+# state says about steps is attached first, without the learner (pilot.intelligence.early_learner).
 LEARNER_LOADING_RISK = 0.7
-LEARNER_LOADING_REASON = (
-    "Heliox was still loading what it has learned from past outcomes, so it asks for your approval to be safe."
-)
+LEARNER_LOADING_REASON = "Heliox is still loading what it has learned, so it asks before this {step}."
+_STEP_WORDS = {
+    ActionType.FILE_WRITE: "write",
+    ActionType.FILE_DELETE: "delete",
+    ActionType.FILE_MOVE: "move",
+    ActionType.FILE_COPY: "copy",
+}
+
+
+def learner_loading_reason(action_type: ActionType) -> str:
+    return LEARNER_LOADING_REASON.format(step=_STEP_WORDS.get(action_type, "step"))
 
 
 class RiskGate:
@@ -786,7 +795,7 @@ class RiskGate:
                 # Still loading after start-up: absent means more careful, never neutral. Add the most the learner
                 # could ever add, which always asks for approval, and say why.
                 online_risk = LEARNER_LOADING_RISK
-                online_reason = LEARNER_LOADING_REASON
+                online_reason = learner_loading_reason(action.action_type)
             elif self._online_learner is not None and source:
                 adaptation = self._online_adaptation(action.action_type.value, source)
                 if adaptation.state == "promoted" and adaptation.probability < 0.42:

@@ -39,7 +39,7 @@ def gate(monkeypatch):
 
 
 async def test_a_saved_state_that_loads_during_the_wait_gives_the_normal_decision(gate, tmp_path):
-    from pilot.security.risk_gate import LEARNER_LOADING_REASON
+    from pilot.security.risk_gate import learner_loading_reason
 
     loading = LearnerLoading()
     loading.expect(0.6)  # a saved state with little after it
@@ -60,13 +60,15 @@ async def test_a_saved_state_that_loads_during_the_wait_gives_the_normal_decisio
     risk, reasons = await asyncio.wait_for(
         asyncio.to_thread(gate.evaluate_plan, _plan(), PilotConfig(), source="interactive"), LIMIT
     )
-    assert LEARNER_LOADING_REASON not in reasons  # the learner's own (empty) view: no extra approval
+    assert (
+        learner_loading_reason(ActionType.FILE_WRITE) not in reasons
+    )  # the learner's own (empty) view: no extra approval
     assert said == ["One moment, Heliox is still starting."]
 
 
 async def test_a_learner_still_loading_after_the_bounded_wait_adds_the_approval(gate, monkeypatch):
     from pilot.agents.destructive_critic import HEURISTIC_RISK_THRESHOLD
-    from pilot.security.risk_gate import LEARNER_LOADING_REASON
+    from pilot.security.risk_gate import learner_loading_reason
 
     monkeypatch.setattr(late_start, "LEARNER_WAIT_SECONDS", 0.2)  # the bound, shortened for the test
     loading = LearnerLoading()  # how long it needs is not known yet: wait the whole bound
@@ -76,14 +78,14 @@ async def test_a_learner_still_loading_after_the_bounded_wait_adds_the_approval(
     risk, reasons = await asyncio.wait_for(
         asyncio.to_thread(gate.evaluate_plan, _plan(), PilotConfig(), source="interactive"), LIMIT
     )
-    assert risk >= HEURISTIC_RISK_THRESHOLD and reasons == [LEARNER_LOADING_REASON]
+    assert risk >= HEURISTIC_RISK_THRESHOLD and reasons == [learner_loading_reason(ActionType.FILE_WRITE)]
     assert said == ["line"]  # said once while it waited
     await asyncio.to_thread(gate.evaluate_plan, _plan(), PilotConfig(), source="interactive")
     assert said == ["line"]  # and not again
 
 
 async def test_a_full_replay_that_cannot_finish_in_the_window_is_not_waited_for(gate):
-    from pilot.security.risk_gate import LEARNER_LOADING_REASON
+    from pilot.security.risk_gate import learner_loading_reason
 
     loading = LearnerLoading()
     loading.expect(3600.0)  # a whole ledger to replay
@@ -93,7 +95,9 @@ async def test_a_full_replay_that_cannot_finish_in_the_window_is_not_waited_for(
     risk, reasons = await asyncio.wait_for(
         asyncio.to_thread(gate.evaluate_plan, _plan(), PilotConfig(), source="interactive"), LIMIT
     )
-    assert reasons == [LEARNER_LOADING_REASON] and said == []  # straight to the approval, no pointless wait
+    assert (
+        reasons == [learner_loading_reason(ActionType.FILE_WRITE)] and said == []
+    )  # straight to the approval, no pointless wait
 
 
 async def test_on_the_event_loop_itself_the_gate_never_blocks():

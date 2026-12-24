@@ -143,21 +143,24 @@ def quiet_snapshot(monkeypatch):
 
 async def test_while_the_learner_loads_the_gate_adds_the_approval_and_says_why(quiet_snapshot, tmp_path):
     from pilot.agents.destructive_critic import HEURISTIC_RISK_THRESHOLD
-    from pilot.security.risk_gate import LEARNER_LOADING_REASON, RiskGate
+    from pilot.security.risk_gate import RiskGate, learner_loading_reason
+
+    loading = learner_loading_reason(ActionType.FILE_WRITE)
 
     gate = RiskGate(weights_path="/nonexistent.npz")
     gate.set_online_learner(LearnerLoading())
     risk, reasons = gate.evaluate_plan(_plan(), PilotConfig(), source="interactive")
     assert risk >= HEURISTIC_RISK_THRESHOLD  # an approval is asked for
-    assert reasons == [LEARNER_LOADING_REASON]
-    assert "still loading what it has learned" in reasons[0]
+    assert reasons == [loading]
+    assert loading == "Heliox is still loading what it has learned, so it asks before this write."
+    assert learner_loading_reason(ActionType.SHELL_COMMAND).endswith("so it asks before this step.")
     assert gate.status(enabled=True)["verified_online_transition"] is None
 
     # Loaded, with nothing learned: the learner adds nothing, as before.
     learner = VerifiedOnlineLearner(tmp_path / "state.json")
     gate.set_online_learner(learner)
     risk, reasons = gate.evaluate_plan(_plan(), PilotConfig(), source="interactive")
-    assert LEARNER_LOADING_REASON not in reasons
+    assert loading not in reasons
 
 
 async def test_proactive_holds_suggestions_until_the_learner_has_loaded():
@@ -203,7 +206,9 @@ class _SlowLedger:
     def subscribe(self, callback):
         self.subscribers.append(callback)
 
-    async def list_events(self, *, after_sequence=0, limit=200, **_filters):
+    async def list_events(self, *, after_sequence=0, limit=200, **filters):
+        if filters.get("event_type"):
+            return []  # what is read before the learner (pilot.intelligence.early_learner): no checked plan
         await self.release.wait()
         self.reads += 1
         return self.events[after_sequence : after_sequence + min(limit, 1000)]

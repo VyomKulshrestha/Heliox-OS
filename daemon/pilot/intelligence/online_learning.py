@@ -20,9 +20,16 @@ from typing import Any
 from river import drift, linear_model, optim
 
 from pilot.intelligence.experience import ExperienceEvent, ExperienceEventType, ExperienceLedger
+from pilot.intelligence.learned_score import (
+    MINIMUM_PROMOTION_LABELS,
+    MODEL_VERSION,
+    bounded_score,
+    parse_time,
+    safe_bucket,
+    step_features,
+    time_features,
+)
 
-MODEL_VERSION = "verified-online-v2"
-MINIMUM_PROMOTION_LABELS = 6
 REPLAY_CAPACITY = 256
 MAX_ROUTINES = 256
 MAX_PENDING_PLANS = 256
@@ -92,33 +99,6 @@ def _new_classifier() -> Any:
     )
 
 
-def _parse_time(value: str) -> datetime:
-    try:
-        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError:
-        parsed = datetime.now(timezone.utc)
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=timezone.utc)
-    return parsed.astimezone(timezone.utc)
-
-
-def _safe_bucket(value: object, *, fallback: str = "unknown") -> str:
-    normalized = re.sub(r"[^a-z0-9._-]+", "_", str(value).strip().lower()).strip("_")
-    return normalized[:64] or fallback
-
-
-def _time_features(occurred_at: str) -> dict[str, float]:
-    moment = _parse_time(occurred_at)
-    hour_angle = 2.0 * math.pi * moment.hour / 24.0
-    day_angle = 2.0 * math.pi * moment.weekday() / 7.0
-    return {
-        "hour_sin": math.sin(hour_angle),
-        "hour_cos": math.cos(hour_angle),
-        "day_sin": math.sin(day_angle),
-        "day_cos": math.cos(day_angle),
-    }
-
-
 class _VerifiedClassifier:
     """River classifier with bounded replay and ADWIN drift detection."""
 
@@ -147,12 +127,8 @@ class _VerifiedClassifier:
 
     def score(self, features: dict[str, float]) -> AdaptationScore:
         probability = float(self.model.predict_proba_one(features).get(True, 0.5))
-        if self.labels < MINIMUM_PROMOTION_LABELS:
-            return AdaptationScore(0.5, self.labels, "candidate")
-        support = min(1.0, self.labels / 10.0)
-        bounded = 0.5 + (probability - 0.5) * support
-        state = "promoted" if abs(bounded - 0.5) >= 0.08 else "candidate"
-        return AdaptationScore(max(0.05, min(0.95, bounded)), self.labels, state)
+        bounded, state = bounded_score(probability, self.labels)
+        return AdaptationScore(bounded, self.labels, state)
 
     def reset(self) -> None:
         self.model = _new_classifier()
@@ -296,7 +272,7 @@ class VerifiedOnlineLearner:
 
         import pickle
 
-        from pilot.intelligence import learner_snapshot
+        from pilot.intelligence import early_learner, learner_snapshot
 
         if not self._ready:
             return
@@ -305,6 +281,7 @@ class VerifiedOnlineLearner:
             # it held the daemon for about 0.2 s. The risk gate only reads the learner, from its own threads.
             state = {name: getattr(self, name) for name in STATE_FIELDS}
             payload = await asyncio.to_thread(pickle.dumps, state, protocol=5)
+            early = early_learner.summary(self._transitions)
             sequence, reset_before = self._cursor, self._reset_before_sequence
             self._consumed_since_snapshot = 0
         await asyncio.to_thread(
@@ -315,6 +292,7 @@ class VerifiedOnlineLearner:
             model_version=MODEL_VERSION,
             reset_before=reset_before,
             sequence=sequence,
+            early=early,
         )
 
     async def consume(self, event: ExperienceEvent, *, replaying: bool = False) -> None:
@@ -362,8 +340,8 @@ class VerifiedOnlineLearner:
             source=source,
             occurred_at=occurred_at or datetime.now(timezone.utc).isoformat(),
         )
-        action_key = f"action={_safe_bucket(action_type)}"
-        source_key = f"source={_safe_bucket(source)}"
+        action_key = f"action={safe_bucket(action_type)}"
+        source_key = f"source={safe_bucket(source)}"
         support = len(
             {
                 sample.group_id
@@ -473,7 +451,7 @@ class VerifiedOnlineLearner:
             ):
                 if event.plan_id not in self._plan_actions and len(self._plan_actions) >= MAX_PENDING_PLANS:
                     self._forget_plan(next(iter(self._plan_actions)))
-                self._plan_actions.setdefault(event.plan_id, {})[index] = (event.action_id, _safe_bucket(action_type))
+                self._plan_actions.setdefault(event.plan_id, {})[index] = (event.action_id, safe_bucket(action_type))
                 if event_type == ExperienceEventType.ACTION_STARTED:
                     self._action_features[event.action_id] = self._transition_vector(
                         action_type=action_type,
@@ -502,8 +480,8 @@ class VerifiedOnlineLearner:
                         payload.get("success") is True,
                     )
         elif event_type == ExperienceEventType.OBSERVATION:
-            observation_time = _parse_time(event.occurred_at)
-            active_app = _safe_bucket(payload.get("active_app"))
+            observation_time = parse_time(event.occurred_at)
+            active_app = safe_bucket(payload.get("active_app"))
             hour = observation_time.hour
             if observation_time > self._routine_epoch:
                 self._decay_routines(observation_time)
@@ -534,10 +512,10 @@ class VerifiedOnlineLearner:
         priority: str,
         occurred_at: str,
     ) -> dict[str, float]:
-        features = _time_features(occurred_at)
-        features[f"pattern={_safe_bucket(pattern_id)}"] = 1.0
-        features[f"app={_safe_bucket(app_name)}"] = 1.0
-        features[f"priority={_safe_bucket(priority)}"] = 1.0
+        features = time_features(occurred_at)
+        features[f"pattern={safe_bucket(pattern_id)}"] = 1.0
+        features[f"app={safe_bucket(app_name)}"] = 1.0
+        features[f"priority={safe_bucket(priority)}"] = 1.0
         return features
 
     @staticmethod
@@ -547,10 +525,7 @@ class VerifiedOnlineLearner:
         source: str,
         occurred_at: str,
     ) -> dict[str, float]:
-        features = _time_features(occurred_at)
-        features[f"action={_safe_bucket(action_type)}"] = 1.0
-        features[f"source={_safe_bucket(source)}"] = 1.0
-        return features
+        return step_features(action_type=action_type, source=source, occurred_at=occurred_at)
 
     def _learn_verified_plan(self, event: ExperienceEvent) -> None:
         plan_actions = self._plan_actions.get(event.plan_id, {})

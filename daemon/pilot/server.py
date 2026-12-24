@@ -14909,6 +14909,34 @@ class PilotServer:
             logger.warning("The learner's key file could not be used; replaying in full", exc_info=True)
         return None
 
+    async def _attach_early_learner(self, key: bytes | None) -> None:
+        """What the learner's saved state says about steps, for the risk gate, before the learner's model library is
+        imported (pilot.intelligence.early_learner). Without it the gate asks before every step until the learner has
+        loaded, as it does when anything here goes wrong."""
+        from pilot.intelligence import early_learner
+        from pilot.intelligence.learned_score import MODEL_VERSION
+        from pilot.security.risk_gate import get_risk_gate
+
+        try:
+            early = await early_learner.load(
+                self._experience_ledger,
+                state_path=DATA_DIR / "online_learning_state.json",
+                snapshot=DATA_DIR / LEARNER_SNAPSHOT_FILE,
+                key=key,
+                model_version=MODEL_VERSION,
+            )
+        except Exception:
+            logger.warning("What was learned could not be read early; Heliox asks until it is loaded", exc_info=True)
+            return
+        if early is None:
+            logger.info("What was learned needs the learner itself; Heliox asks until it is loaded")
+            return
+        get_risk_gate().set_online_learner(early)
+        placeholder_ready = getattr(self._online_learning, "set_ready", None)
+        if placeholder_ready is not None:
+            placeholder_ready()  # a decision held for the learner goes ahead with this
+        self._startup_timings().mark("learned_early")
+
     async def _save_learner_snapshot(self) -> None:
         learner = self._online_learning
         if learner is None or not learner.is_ready or not hasattr(learner, "save_snapshot"):
@@ -14927,6 +14955,8 @@ class PilotServer:
         late = self._late_parts()
         if self._experience_ledger is not None and not getattr(self._online_learning, "is_ready", True):
             try:
+                key = await self._learner_key()
+                await self._attach_early_learner(key)
                 # river, scipy, pandas and sklearn (about 1,400 modules) in a worker thread: on the loop this held the
                 # daemon for 1.6 s right after ready, when a person is most likely to speak first.
                 await import_off_loop("pilot.intelligence.online_learning")
@@ -14937,7 +14967,6 @@ class PilotServer:
                 learner = VerifiedOnlineLearner(DATA_DIR / "online_learning_state.json")
                 learner.begin_loading()  # events that arrive while it replays are held, then learned in order
                 self._experience_ledger.subscribe(learner.consume)
-                key = await self._learner_key()
                 loaded = await learner.initialize(
                     self._experience_ledger,
                     snapshot=DATA_DIR / LEARNER_SNAPSHOT_FILE,
@@ -14954,7 +14983,11 @@ class PilotServer:
                 if not loaded.get("from_snapshot"):
                     await self._save_learner_snapshot()
             except Exception as error:
-                # Still not ready: the gate keeps asking for approval where the learner could have.
+                # Still not ready: the gate keeps asking for approval where the learner could have. What was known
+                # early does not stand in for a learner that never comes.
+                from pilot.security.risk_gate import get_risk_gate
+
+                get_risk_gate().set_online_learner(self._online_learning)
                 late.mark("online_learning", "failed", f"{type(error).__name__}: {str(error)[:120]}")
                 logger.warning("The learner did not load after ready", exc_info=True)
         else:

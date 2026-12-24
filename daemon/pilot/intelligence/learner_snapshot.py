@@ -92,10 +92,18 @@ def _sign(key: bytes, header: dict[str, Any], payload: bytes) -> str:
 
 
 def write(
-    path: Path, key: bytes, state: dict[str, Any] | bytes, *, model_version: str, reset_before: int, sequence: int
+    path: Path,
+    key: bytes,
+    state: dict[str, Any] | bytes,
+    *,
+    model_version: str,
+    reset_before: int,
+    sequence: int,
+    early: dict[str, Any] | None = None,
 ) -> None:
     """Write the snapshot beside the old one and rename it over, so a crash leaves the old one or the new one.
-    ``state`` may already be pickled (the learner serialises it under its lock)."""
+    ``state`` may already be pickled (the learner serialises it under its lock). ``early``: plain numbers kept in the
+    header, which can be read before river is loaded (pilot.intelligence.early_learner)."""
     payload = state if isinstance(state, bytes) else pickle.dumps(state, protocol=5)
     header: dict[str, Any] = {
         "format": FORMAT,
@@ -103,6 +111,7 @@ def write(
         "reset_before_sequence": reset_before,
         "sequence": sequence,
         **_versions(),
+        **({"early": early} if early is not None else {}),
     }
     header["hmac"] = _sign(key, header, payload)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -130,8 +139,8 @@ def signed_by(path: Path, key: bytes) -> bool:
     return hmac.compare_digest(str(header.get("hmac", "")), _sign(key, header, payload))
 
 
-def read(path: Path, key: bytes, *, model_version: str, reset_before: int) -> tuple[int, dict[str, Any]]:
-    """The snapshot's sequence and state. Raises SnapshotRefused, with the reason, for anything it will not load."""
+def _opened(path: Path, key: bytes) -> tuple[dict[str, Any], bytes]:
+    """The snapshot's header and its pickle bytes, not unpickled, once its HMAC matches ``key``."""
     try:
         raw = path.read_bytes()
     except FileNotFoundError as error:
@@ -147,6 +156,17 @@ def read(path: Path, key: bytes, *, model_version: str, reset_before: int) -> tu
         raise SnapshotRefused("the saved learner state is not in a known format")
     if not hmac.compare_digest(str(header.get("hmac", "")), _sign(key, header, payload)):
         raise SnapshotRefused("the saved learner state does not match its key, so it was not trusted")
+    return header, payload
+
+
+def header_of(path: Path, key: bytes) -> dict[str, Any]:
+    """The header of a snapshot signed with ``key``; nothing is unpickled. Raises SnapshotRefused as ``read`` does."""
+    return _opened(path, key)[0]
+
+
+def read(path: Path, key: bytes, *, model_version: str, reset_before: int) -> tuple[int, dict[str, Any]]:
+    """The snapshot's sequence and state. Raises SnapshotRefused, with the reason, for anything it will not load."""
+    header, payload = _opened(path, key)
     expected = {"model_version": model_version, "reset_before_sequence": reset_before, **_versions()}
     for name, value in expected.items():
         if header.get(name) != value:
