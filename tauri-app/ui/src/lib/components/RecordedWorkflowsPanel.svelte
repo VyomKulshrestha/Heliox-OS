@@ -349,22 +349,22 @@
   {#if recording.active}
     <div class="active-box" role="status">
       <strong>{recording.name}</strong>
-      <span
-        >{recording.step_count} replayable steps · {recording.omitted_actions} omitted · {recording.sample_count} visual pairs
-        · {recording.visual_gaps ?? 0} visual gaps</span
-      >
-      <span
-        >{recording.capture_visual
+      <span>
+        {recording.step_count} replayable steps · {recording.omitted_actions} omitted · {recording.sample_count} visual pairs
+        · {recording.visual_gaps ?? 0} visual gaps
+      </span>
+      <span>
+        {recording.capture_visual
           ? recording.capture_manual
             ? "A rolling in-memory 16×16 feature supports manual clicks; unused frames are discarded. Eligible Heliox mouse actions also produce visual pairs."
             : "16×16 screen features are captured around eligible Heliox mouse actions only."
-          : "Visual feature capture is off."}</span
-      >
-      {#if recording.capture_manual}<span
-          >{recording.manual_hook_healthy
+          : "Visual feature capture is off."}
+      </span>
+      {#if recording.capture_manual}<span>
+          {recording.manual_hook_healthy
             ? "Manual desktop input is being observed."
-            : "Manual input hook is not healthy; stop and review this draft."}</span
-        >{/if}
+            : "Manual input hook is not healthy; stop and review this draft."}
+        </span>{/if}
       <div class="actions">
         <button disabled={busy} onclick={() => void stop(true)}>Stop and save draft</button>
         <button class="secondary" disabled={busy} onclick={() => void stop(false)}>Discard</button>
@@ -373,34 +373,30 @@
   {:else}
     <div class="setup">
       <label>Workflow name <input bind:value={name} maxlength="100" placeholder="e.g. Morning status review" /></label>
-      <label
-        >Task goal <input
-          bind:value={goal}
-          maxlength="2000"
-          placeholder="What should Heliox achieve when rerun?"
-        /></label
-      >
-      <label class="check"
-        ><input type="checkbox" bind:checked={consent} /> I want Heliox to record actions it executes until I stop it.</label
-      >
-      <label class="check"
-        ><input type="checkbox" bind:checked={captureManual} /> Also record my manual desktop actions.</label
-      >
+      <label>
+        Task goal <input bind:value={goal} maxlength="2000" placeholder="What should Heliox achieve when rerun?" />
+      </label>
+      <label class="check">
+        <input type="checkbox" bind:checked={consent} /> I want Heliox to record actions it executes until I stop it.
+      </label>
+      <label class="check">
+        <input type="checkbox" bind:checked={captureManual} /> Also record my manual desktop actions.
+      </label>
       {#if captureManual}
-        <label class="check"
-          ><input type="checkbox" bind:checked={manualConsent} /> I consent to a temporary desktop-wide mouse and keyboard
-          hook until I stop recording.</label
-        >
+        <label class="check">
+          <input type="checkbox" bind:checked={manualConsent} /> I consent to a temporary desktop-wide mouse and keyboard
+          hook until I stop recording.
+        </label>
         <p class="warning">
           Mouse coordinates, drag endpoints, and scrolls are saved locally. Typed characters are never saved; text entry
           becomes an editable placeholder. Shortcuts and unknown actions make the draft incomplete. Pause before opening
           sensitive screens.
         </p>
       {/if}
-      <label class="check"
-        ><input type="checkbox" bind:checked={captureVisual} /> Also capture local 16×16 before/after screen features for
-        world-model research.</label
-      >
+      <label class="check">
+        <input type="checkbox" bind:checked={captureVisual} /> Also capture local 16×16 before/after screen features for world-model
+        research.
+      </label>
       {#if captureVisual}
         <p class="warning">
           Eligible Heliox mouse actions create pairs. With manual recording also enabled, a rolling in-memory feature
@@ -410,8 +406,10 @@
       {/if}
       <button
         disabled={busy || !consent || !name.trim() || (captureManual && !manualConsent)}
-        onclick={() => void start()}>Start recording</button
+        onclick={() => void start()}
       >
+        Start recording
+      </button>
     </div>
   {/if}
 
@@ -428,15 +426,15 @@
     <div class="saved-list">
       {#each workflows as workflow (workflow.id)}
         <details class="workflow">
-          <summary
-            ><strong>{workflow.name}</strong><span
-              >{workflow.step_count} steps · {workflow.sample_count} private samples{workflow.feedback_count
+          <summary>
+            <strong>{workflow.name}</strong><span>
+              {workflow.step_count} steps · {workflow.sample_count} private samples{workflow.feedback_count
                 ? ` · ${workflow.feedback_count} goal ratings`
                 : ""}{workflow.feedback_visual_sample_count
                 ? ` · ${workflow.feedback_visual_sample_count} replay pairs`
-                : ""}</span
-            ></summary
-          >
+                : ""}
+            </span>
+          </summary>
           <p class="goal">Goal: {workflow.goal}</p>
           {#if workflow.visual_gaps}<p class="warning">
               {workflow.visual_gaps} manual clicks have no reliable visual pair. Their recipe steps remain, but they were
@@ -451,17 +449,17 @@
               steps carefully.
             </p>{/if}
           {#if workflow.needs_review && !workflow.incomplete}
-            <label class="check"
-              ><input
+            <label class="check">
+              <input
                 type="checkbox"
                 checked={reviewed[workflow.id] === true}
                 onchange={(event) => (reviewed[workflow.id] = event.currentTarget.checked)}
-              /> I reviewed these manual or coordinate-based steps and understand the current screen may differ.</label
-            >
+              /> I reviewed these manual or coordinate-based steps and understand the current screen may differ.
+            </label>
           {/if}
           {#each workflow.placeholders ?? [] as key}
-            <label
-              >Text for step {Number(key) + 1}
+            <label>
+              Text for step {Number(key) + 1}
               <input
                 type="text"
                 maxlength="2000"
@@ -472,8 +470,8 @@
                   textValues[workflow.id][key] = event.currentTarget.value;
                 }}
                 placeholder="Enter at run time; not saved"
-              /></label
-            >
+              />
+            </label>
           {/each}
           {#if (workflow.placeholders ?? []).length}<p class="warning">
               Text values are sent to the configured model and may appear in normal task history. Do not enter passwords
@@ -490,13 +488,13 @@
               {workflow.schedule.repeat_seconds ? `(every ${workflow.schedule.repeat_seconds / 3600} hours)` : "(once)"}
             </p>
           {/if}
-          <label class="check"
-            ><input
+          <label class="check">
+            <input
               type="checkbox"
               checked={captureReplayVisual[workflow.id] === true}
               onchange={(event) => (captureReplayVisual[workflow.id] = event.currentTarget.checked)}
-            /> Capture local 16×16 before/after features for this replay’s world-model research.</label
-          >
+            /> Capture local 16×16 before/after features for this replay’s world-model research.
+          </label>
           {#if captureReplayVisual[workflow.id]}
             <p class="warning">
               Only eligible Heliox mouse actions in this run are captured. Features can reveal screen content; they stay
@@ -511,20 +509,22 @@
                 workflow.incomplete ||
                 !textReady(workflow) ||
                 (workflow.needs_review && !reviewed[workflow.id])}
-              onclick={() => void run(workflow)}>Run with approvals</button
+              onclick={() => void run(workflow)}
             >
-            {#if workflow.schedule}<button class="secondary" disabled={busy} onclick={() => void unschedule(workflow)}
-                >Remove schedule</button
-              >{/if}
+              Run with approvals
+            </button>
+            {#if workflow.schedule}<button class="secondary" disabled={busy} onclick={() => void unschedule(workflow)}>
+                Remove schedule
+              </button>{/if}
             <button class="danger" disabled={busy} onclick={() => askToRemove(workflow)}>Delete</button>
           </div>
           {#if lastRun?.workflowId === workflow.id}
             <div class="run-feedback">
               <p>Executor status: {lastRun.status}. This does not prove your goal was achieved.</p>
               {#if !runFinished(lastRun.status)}
-                <button class="secondary" disabled={busy} onclick={() => void refreshRunStatus()}
-                  >Check run status</button
-                >
+                <button class="secondary" disabled={busy} onclick={() => void refreshRunStatus()}>
+                  Check run status
+                </button>
               {:else if lastRun.feedbackSaved}
                 <p>
                   {lastRun.captureVisual
@@ -534,15 +534,15 @@
               {:else}
                 <p>Did this run achieve your goal? Your answer is optional and stored locally with this workflow.</p>
                 <div class="actions" role="group" aria-label="Rate this run's goal outcome">
-                  <button class="secondary" disabled={busy} onclick={() => void saveFeedback(workflow, "achieved")}
-                    >Achieved</button
-                  >
-                  <button class="secondary" disabled={busy} onclick={() => void saveFeedback(workflow, "partial")}
-                    >Partly achieved</button
-                  >
-                  <button class="secondary" disabled={busy} onclick={() => void saveFeedback(workflow, "not_achieved")}
-                    >Not achieved</button
-                  >
+                  <button class="secondary" disabled={busy} onclick={() => void saveFeedback(workflow, "achieved")}>
+                    Achieved
+                  </button>
+                  <button class="secondary" disabled={busy} onclick={() => void saveFeedback(workflow, "partial")}>
+                    Partly achieved
+                  </button>
+                  <button class="secondary" disabled={busy} onclick={() => void saveFeedback(workflow, "not_achieved")}>
+                    Not achieved
+                  </button>
                 </div>
               {/if}
             </div>
@@ -550,30 +550,33 @@
           {#if !workflow.schedule && !(workflow.placeholders ?? []).length}
             <div class="schedule-form">
               <p>Times use your local timezone. The daemon must be running to dispatch a scheduled task.</p>
-              <label
-                >First run <input
+              <label>
+                First run <input
                   type="datetime-local"
                   value={runAt[workflow.id] ?? ""}
                   onchange={(event) => (runAt[workflow.id] = event.currentTarget.value)}
-                /></label
-              >
-              <label
-                >Repeat <select
+                />
+              </label>
+              <label>
+                Repeat <select
                   value={repeat[workflow.id] ?? "0"}
                   onchange={(event) => (repeat[workflow.id] = event.currentTarget.value)}
-                  ><option value="0">Once</option><option value="86400">Daily</option><option value="604800"
-                    >Weekly</option
-                  ></select
-                ></label
-              >
+                >
+                  <option value="0">Once</option><option value="86400">Daily</option><option value="604800">
+                    Weekly
+                  </option>
+                </select>
+              </label>
               <button
                 class="secondary"
                 disabled={busy ||
                   workflow.incomplete ||
                   !runAt[workflow.id] ||
                   (workflow.needs_review && !reviewed[workflow.id])}
-                onclick={() => void schedule(workflow)}>Schedule with approvals</button
+                onclick={() => void schedule(workflow)}
               >
+                Schedule with approvals
+              </button>
             </div>
           {/if}
         </details>

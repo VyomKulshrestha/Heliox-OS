@@ -47,9 +47,9 @@
     {/each}
   </ul>
   {#if !all && entries.length > FEW}
-    <button type="button" onclick={() => (all = true)}
-      >{$_("live_access.record_all", { values: { count: entries.length } })}</button
-    >
+    <button type="button" onclick={() => (all = true)}>
+      {$_("live_access.record_all", { values: { count: entries.length } })}
+    </button>
   {:else if all && total > entries.length}
     <p>{$_("live_access.record_more", { values: { count: total - entries.length } })}</p>
   {/if}

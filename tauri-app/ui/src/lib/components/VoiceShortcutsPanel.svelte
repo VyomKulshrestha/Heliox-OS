@@ -81,8 +81,10 @@
           <button
             type="button"
             aria-label={`Remove ${shortcut.phrase}`}
-            onclick={() => request("shortcut_remove", { phrase: shortcut.phrase })}>Remove</button
+            onclick={() => request("shortcut_remove", { phrase: shortcut.phrase })}
           >
+            Remove
+          </button>
         </li>
       {/each}
     </ul>

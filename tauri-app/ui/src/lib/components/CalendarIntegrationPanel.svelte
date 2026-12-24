@@ -157,8 +157,10 @@
       onclick={() => {
         enabled = !enabled;
         markEdited();
-      }}><span></span></button
+      }}
     >
+      <span></span>
+    </button>
   </div>
 
   <div class="security-note">
@@ -217,17 +219,17 @@
         icsFiles = event.currentTarget.value;
         markEdited();
       }}></textarea>
-    <small
-      >Local files remain available when CalDAV is off. Invalid or unreadable sources are reported without suppressing
-      other calendars.</small
-    >
+    <small>
+      Local files remain available when CalDAV is off. Invalid or unreadable sources are reported without suppressing
+      other calendars.
+    </small>
   </label>
 
   <div class="actions">
     <button class="primary" type="button" disabled={busy} onclick={save}>{busy ? "Working…" : "Save"}</button>
-    <button class="secondary" type="button" disabled={busy || !enabled || edited} onclick={testConnection}
-      >Test connection</button
-    >
+    <button class="secondary" type="button" disabled={busy || !enabled || edited} onclick={testConnection}>
+      Test connection
+    </button>
   </div>
   {#if message}<p class:ok={messageType === "ok"} class:error={messageType === "error"} class="message">
       {message}

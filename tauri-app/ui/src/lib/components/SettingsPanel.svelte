@@ -1615,9 +1615,9 @@
     <div class="setting-row">
       <div class="setting-info">
         <span class="setting-label">{$_("settings.undo_enabled")}</span>
-        <span class="setting-desc"
-          >{$_("settings.undo_enabled_desc", { values: { days: $settings.undo?.retention_days ?? 7 } })}</span
-        >
+        <span class="setting-desc">
+          {$_("settings.undo_enabled_desc", { values: { days: $settings.undo?.retention_days ?? 7 } })}
+        </span>
       </div>
       <button
         class="toggle"
@@ -1862,9 +1862,9 @@
           {/if}
         </span>
       </div>
-      <button class="btn-save" onclick={resetVoiceCalibration} disabled={!voiceVariantsAvailable}
-        >{$_("settings.voice_calibration_reset")}</button
-      >
+      <button class="btn-save" onclick={resetVoiceCalibration} disabled={!voiceVariantsAvailable}>
+        {$_("settings.voice_calibration_reset")}
+      </button>
     </div>
     <WakeTeach />
     <FollowUpCounts />
@@ -1917,10 +1917,10 @@
       <div class="setting-row">
         <div class="setting-info">
           <span class="setting-label">With {headset}</span>
-          <span class="setting-desc"
-            >Heliox listens with {input.split("::").pop()}, because this headset sends call-quality sound. It still
-            speaks through the headset.</span
-          >
+          <span class="setting-desc">
+            Heliox listens with {input.split("::").pop()}, because this headset sends call-quality sound. It still
+            speaks through the headset.
+          </span>
         </div>
         <button
           type="button"
@@ -1928,8 +1928,10 @@
           onclick={(event) => {
             const { [headset]: _removed, ...rest } = $settings.voice?.headset_input_choices ?? {};
             void saveSetting("voice", { headset_input_choices: rest }, { event });
-          }}>Use the headset microphone again</button
+          }}
         >
+          Use the headset microphone again
+        </button>
       </div>
     {/each}
 
@@ -1938,9 +1940,9 @@
     <div class="setting-row">
       <div class="setting-info">
         <span class="setting-label">Speech recognition engine</span>
-        <span class="setting-desc"
-          >Automatic prefers faster local recognition and falls back safely when unavailable.</span
-        >
+        <span class="setting-desc">
+          Automatic prefers faster local recognition and falls back safely when unavailable.
+        </span>
       </div>
       <select
         class="input-md"
@@ -1959,10 +1961,10 @@
     <div class="setting-row">
       <div class="setting-info">
         <span class="setting-label">End of turn</span>
-        <span class="setting-desc"
-          >Smart listens to how your sentence ends: it answers as soon as you finish and waits while you pause to think.
-          Silence only waits out a fixed pause.</span
-        >
+        <span class="setting-desc">
+          Smart listens to how your sentence ends: it answers as soon as you finish and waits while you pause to think.
+          Silence only waits out a fixed pause.
+        </span>
       </div>
       <select
         class="input-md"
@@ -1979,9 +1981,9 @@
     <div class="setting-row">
       <div class="setting-info">
         <span class="setting-label">Recognition quality</span>
-        <span class="setting-desc"
-          >Small is the recommended accuracy/speed balance; larger models need more memory.</span
-        >
+        <span class="setting-desc">
+          Small is the recommended accuracy/speed balance; larger models need more memory.
+        </span>
       </div>
       <select
         class="input-md"
@@ -2001,11 +2003,11 @@
     <div class="setting-row">
       <div class="setting-info">
         <span class="setting-label">Recognition language</span>
-        <span class="setting-desc"
-          >Automatic supports multilingual speech; selecting a language can improve speed and accuracy. "Hey Heliox" and
+        <span class="setting-desc">
+          Automatic supports multilingual speech; selecting a language can improve speed and accuracy. "Hey Heliox" and
           the microphone button work in every language. Replies without the wake phrase are read in English; in another
-          language Heliox takes a short answer right after its own question, otherwise say "Hey Heliox" again.</span
-        >
+          language Heliox takes a short answer right after its own question, otherwise say "Hey Heliox" again.
+        </span>
       </div>
       <select
         class="input-md"
@@ -2041,10 +2043,10 @@
     <div class="setting-row">
       <div class="setting-info">
         <span class="setting-label">Speak aloud</span>
-        <span class="setting-desc"
-          >Heliox says its replies, approval reasons, warnings, suggestions and reminders out loud, and with the
-          companion on, each step. Off: everything stays on screen as text, and the local voice is not loaded.</span
-        >
+        <span class="setting-desc">
+          Heliox says its replies, approval reasons, warnings, suggestions and reminders out loud, and with the
+          companion on, each step. Off: everything stays on screen as text, and the local voice is not loaded.
+        </span>
       </div>
       <button
         class="toggle"
@@ -2098,10 +2100,10 @@
       <div class="setting-row">
         <div class="setting-info">
           <span class="setting-label">Sound output</span>
-          <span class="setting-desc"
-            >How Heliox's own voices reach your speakers. Automatic uses WASAPI, which starts sooner, and changes to
-            Classic on a device where WASAPI fails. Choose Classic if the voice crackles or cuts out.</span
-          >
+          <span class="setting-desc">
+            How Heliox's own voices reach your speakers. Automatic uses WASAPI, which starts sooner, and changes to
+            Classic on a device where WASAPI fails. Choose Classic if the voice crackles or cuts out.
+          </span>
         </div>
         <select
           class="input-md"
@@ -2120,10 +2122,10 @@
     <div class="setting-row">
       <div class="setting-info">
         <span class="setting-label">Use the system voice on computers with little memory</span>
-        <span class="setting-desc"
-          >Heliox's own voice needs about 2 GB of memory. On a computer with less than 10 GB in all, Heliox speaks with
-          the system voice instead, so your other programs keep their room.</span
-        >
+        <span class="setting-desc">
+          Heliox's own voice needs about 2 GB of memory. On a computer with less than 10 GB in all, Heliox speaks with
+          the system voice instead, so your other programs keep their room.
+        </span>
       </div>
       <button
         class="toggle"
@@ -2141,10 +2143,10 @@
     <div class="setting-row">
       <div class="setting-info">
         <span class="setting-label">Test configured voice</span>
-        <span class="setting-desc"
-          >Speaks one short sentence through the selected engine and voice. It plays with Speak aloud off too, and may
-          load the voice to do it.</span
-        >
+        <span class="setting-desc">
+          Speaks one short sentence through the selected engine and voice. It plays with Speak aloud off too, and may
+          load the voice to do it.
+        </span>
       </div>
       {#if speechTesting}
         <button class="btn-save" onclick={stopConfiguredVoice}>Stop test</button>
@@ -2169,14 +2171,18 @@
       <div class="btn-group">
         <button
           class:active={$settings.model.provider === "ollama" || $settings.model.provider === "local"}
-          onclick={() => setProvider("ollama")}>Ollama</button
+          onclick={() => setProvider("ollama")}
         >
+          Ollama
+        </button>
         <button class:active={$settings.model.provider === "cloud"} onclick={() => setProvider("cloud")}>Cloud</button>
         <button
           class:active={$settings.model.provider === "subscription"}
           onclick={() => setProvider("subscription")}
-          title="Use the signed-in Codex or Claude CLI chosen under Existing AI subscription">Subscription</button
+          title="Use the signed-in Codex or Claude CLI chosen under Existing AI subscription"
         >
+          Subscription
+        </button>
       </div>
     </div>
 
@@ -2186,12 +2192,12 @@
         <span class="setting-desc">{$_("settings.reasoning_mode_desc")}</span>
       </div>
       <div class="btn-group">
-        <button class:active={$settings.model.mode === "lightweight"} onclick={() => setMode("lightweight")}
-          >{$_("settings.light")}</button
-        >
-        <button class:active={$settings.model.mode === "full"} onclick={() => setMode("full")}
-          >{$_("settings.full")}</button
-        >
+        <button class:active={$settings.model.mode === "lightweight"} onclick={() => setMode("lightweight")}>
+          {$_("settings.light")}
+        </button>
+        <button class:active={$settings.model.mode === "full"} onclick={() => setMode("full")}>
+          {$_("settings.full")}
+        </button>
       </div>
     </div>
 
@@ -2236,9 +2242,9 @@
       <div class="setting-row">
         <div class="setting-info">
           <span class="setting-label">Idle model unload</span>
-          <span class="setting-desc"
-            >Seconds to keep a local model in memory after its last request; 0 unloads immediately.</span
-          >
+          <span class="setting-desc">
+            Seconds to keep a local model in memory after its last request; 0 unloads immediately.
+          </span>
         </div>
         <input
           type="number"
@@ -2283,22 +2289,24 @@
         <span class="setting-desc">{$_("settings.cloud_provider_desc")}</span>
       </div>
       <div class="btn-group">
-        <button class:active={$settings.model.cloud_provider === "gemini"} onclick={() => setCloudProvider("gemini")}
-          >Gemini</button
-        >
-        <button class:active={$settings.model.cloud_provider === "openai"} onclick={() => setCloudProvider("openai")}
-          >OpenAI</button
-        >
+        <button class:active={$settings.model.cloud_provider === "gemini"} onclick={() => setCloudProvider("gemini")}>
+          Gemini
+        </button>
+        <button class:active={$settings.model.cloud_provider === "openai"} onclick={() => setCloudProvider("openai")}>
+          OpenAI
+        </button>
         <button
           class:active={$settings.model.cloud_provider === "openrouter"}
-          onclick={() => setCloudProvider("openrouter")}>OpenRouter</button
+          onclick={() => setCloudProvider("openrouter")}
         >
-        <button class:active={$settings.model.cloud_provider === "claude"} onclick={() => setCloudProvider("claude")}
-          >Claude</button
-        >
-        <button class:active={$settings.model.cloud_provider === "meta"} onclick={() => setCloudProvider("meta")}
-          >Meta</button
-        >
+          OpenRouter
+        </button>
+        <button class:active={$settings.model.cloud_provider === "claude"} onclick={() => setCloudProvider("claude")}>
+          Claude
+        </button>
+        <button class:active={$settings.model.cloud_provider === "meta"} onclick={() => setCloudProvider("meta")}>
+          Meta
+        </button>
       </div>
     </div>
 
@@ -2353,8 +2361,10 @@
                 class="chip-remove"
                 title="Remove"
                 disabled={restrictionSaving}
-                onclick={() => removeRestrictionEntry(field.key, entry)}>&times;</button
+                onclick={() => removeRestrictionEntry(field.key, entry)}
               >
+                &times;
+              </button>
             </span>
           {:else}
             <span class="restriction-empty">{$_("settings.configured")}: 0</span>
@@ -2370,9 +2380,9 @@
               if (e.key === "Enter") addRestrictionEntry(field.key);
             }}
           />
-          <button class="btn-save" disabled={restrictionSaving} onclick={() => addRestrictionEntry(field.key)}
-            >Add</button
-          >
+          <button class="btn-save" disabled={restrictionSaving} onclick={() => addRestrictionEntry(field.key)}>
+            Add
+          </button>
         </div>
       </div>
     {/each}
@@ -2393,12 +2403,16 @@
       <div class="btn-group">
         <button
           class:active={$settings.model.subscription_provider === "codex"}
-          onclick={() => setSubscriptionProvider("codex")}>Codex</button
+          onclick={() => setSubscriptionProvider("codex")}
         >
+          Codex
+        </button>
         <button
           class:active={$settings.model.subscription_provider === "claude"}
-          onclick={() => setSubscriptionProvider("claude")}>Claude Code</button
+          onclick={() => setSubscriptionProvider("claude")}
         >
+          Claude Code
+        </button>
       </div>
     </div>
 
@@ -2427,8 +2441,10 @@
         <button
           class="btn-secondary"
           onclick={() => refreshSubscriptionStatus($settings.model.subscription_provider, true)}
-          disabled={subscriptionStatusLoading}>Refresh</button
+          disabled={subscriptionStatusLoading}
         >
+          Refresh
+        </button>
       </div>
     </div>
     {#if subscriptionActionMessage}
@@ -2467,10 +2483,10 @@
     <div class="setting-row">
       <div class="setting-info">
         <span class="setting-label">Prompt context cap</span>
-        <span class="setting-desc"
-          >Limits Heliox context before each request. Lower values reduce usage; 48,000 characters is the balanced
-          default.</span
-        >
+        <span class="setting-desc">
+          Limits Heliox context before each request. Lower values reduce usage; 48,000 characters is the balanced
+          default.
+        </span>
       </div>
       <input
         type="number"
@@ -2590,19 +2606,23 @@
     <div class="setting-row">
       <div class="setting-info">
         <span class="setting-label">Request rate limit</span>
-        <span class="setting-desc"
-          >Throttle LLM calls across providers to prevent bursts and accidental quota exhaustion.</span
-        >
+        <span class="setting-desc">
+          Throttle LLM calls across providers to prevent bursts and accidental quota exhaustion.
+        </span>
       </div>
       <div class="btn-group">
         <button
           class:active={$settings.model.rate_limit_enabled}
-          onclick={() => saveSetting("model", { rate_limit_enabled: true })}>On</button
+          onclick={() => saveSetting("model", { rate_limit_enabled: true })}
         >
+          On
+        </button>
         <button
           class:active={!$settings.model.rate_limit_enabled}
-          onclick={() => saveSetting("model", { rate_limit_enabled: false })}>Off</button
+          onclick={() => saveSetting("model", { rate_limit_enabled: false })}
         >
+          Off
+        </button>
       </div>
     </div>
 
@@ -2655,19 +2675,23 @@
     <div class="setting-row">
       <div class="setting-info">
         <span class="setting-label">Budget enforcement</span>
-        <span class="setting-desc"
-          >Master switch for all budget checks. When off, none of the limits below are enforced.</span
-        >
+        <span class="setting-desc">
+          Master switch for all budget checks. When off, none of the limits below are enforced.
+        </span>
       </div>
       <div class="btn-group">
         <button
           class:active={$settings.model.budget_enabled}
-          onclick={() => saveSetting("model", { budget_enabled: true })}>On</button
+          onclick={() => saveSetting("model", { budget_enabled: true })}
         >
+          On
+        </button>
         <button
           class:active={!$settings.model.budget_enabled}
-          onclick={() => saveSetting("model", { budget_enabled: false })}>Off</button
+          onclick={() => saveSetting("model", { budget_enabled: false })}
         >
+          Off
+        </button>
       </div>
     </div>
 
@@ -2698,9 +2722,9 @@
     <div class="setting-row">
       <div class="setting-info">
         <span class="setting-label">Per-action token cap</span>
-        <span class="setting-desc"
-          >Maximum estimated input tokens for a single LLM call. Oversized prompts are blocked before being sent.</span
-        >
+        <span class="setting-desc">
+          Maximum estimated input tokens for a single LLM call. Oversized prompts are blocked before being sent.
+        </span>
       </div>
       <input
         type="number"
@@ -2722,9 +2746,9 @@
     <div class="setting-row">
       <div class="setting-info">
         <span class="setting-label">Per-task token cap</span>
-        <span class="setting-desc"
-          >Cumulative token budget for a single user task. Halts the task cleanly when exceeded.</span
-        >
+        <span class="setting-desc">
+          Cumulative token budget for a single user task. Halts the task cleanly when exceeded.
+        </span>
       </div>
       <input
         type="number"
@@ -2746,9 +2770,9 @@
     <div class="setting-row">
       <div class="setting-info">
         <span class="setting-label">Per-task USD cap</span>
-        <span class="setting-desc"
-          >Cumulative USD cap per task. Useful for bounding cloud spend on autonomous loops.</span
-        >
+        <span class="setting-desc">
+          Cumulative USD cap per task. Useful for bounding cloud spend on autonomous loops.
+        </span>
       </div>
       <input
         type="number"
@@ -2768,11 +2792,11 @@
     <div class="setting-row">
       <div class="setting-info">
         <label class="setting-label" for="default-task-cap">Ask before a task costs more than (USD)</label>
-        <span class="setting-desc"
-          >At this amount a task pauses before its next model call and asks you to set a new limit or stop. A background
+        <span class="setting-desc">
+          At this amount a task pauses before its next model call and asks you to set a new limit or stop. A background
           job stops and says so. 0 turns it off. You can change it for one task on its plan. The per-task cap above
-          still stops a task's steps on its own, unless you set a limit on that task.</span
-        >
+          still stops a task's steps on its own, unless you set a limit on that task.
+        </span>
       </div>
       <input
         id="default-task-cap"

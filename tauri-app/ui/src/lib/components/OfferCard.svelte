@@ -23,9 +23,9 @@
     <GettingToKnowForm ondone={() => offers.answer(card, "not_today")} />
   {:else}
     <div class="actions">
-      <button type="button" class="primary" onclick={() => offers.answer(card, "yes")}
-        >{intro ? "Ask me in the chat" : "Yes"}</button
-      >
+      <button type="button" class="primary" onclick={() => offers.answer(card, "yes")}>
+        {intro ? "Ask me in the chat" : "Yes"}
+      </button>
       {#if intro}
         <button type="button" onclick={() => (form = true)}>Use a form</button>
       {/if}
@@ -33,9 +33,9 @@
       {#if !why}
         <button type="button" onclick={() => offers.answer(card, "why")}>Why?</button>
       {/if}
-      <button type="button" class="quiet" onclick={() => offers.answer(card, "silence")}
-        >{intro ? "Don't ask again" : "Don't offer this"}</button
-      >
+      <button type="button" class="quiet" onclick={() => offers.answer(card, "silence")}>
+        {intro ? "Don't ask again" : "Don't offer this"}
+      </button>
     </div>
   {/if}
 </article>

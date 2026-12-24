@@ -112,14 +112,14 @@
       <div class="row"><button class="btn" onclick={look}>Show what Heliox stores</button></div>
     {:else if !finished}
       <fieldset class="choice">
-        <label
-          ><input type="radio" name="scope" checked={!removeData} onchange={() => (removeData = false)} /> Remove the app's
-          files, keep my data</label
-        >
-        <label
-          ><input type="radio" name="scope" checked={removeData} onchange={() => (removeData = true)} /> Remove everything,
-          including my settings, memory, timeline, receipts and the keys saved in this computer's credential store</label
-        >
+        <label>
+          <input type="radio" name="scope" checked={!removeData} onchange={() => (removeData = false)} /> Remove the app's
+          files, keep my data
+        </label>
+        <label>
+          <input type="radio" name="scope" checked={removeData} onchange={() => (removeData = true)} /> Remove everything,
+          including my settings, memory, timeline, receipts and the keys saved in this computer's credential store
+        </label>
       </fieldset>
       <ul class="list" aria-label="What will be removed">
         {#each shown as location (location.path)}
@@ -135,9 +135,9 @@
           ? "Heliox's saved keys (API keys, SSH keys, paired devices) are removed from the credential store first."
           : "Your saved keys stay in the credential store."}
       </p>
-      <label class="confirm"
-        ><input type="checkbox" bind:checked={confirmed} /> I understand these files will be deleted</label
-      >
+      <label class="confirm">
+        <input type="checkbox" bind:checked={confirmed} /> I understand these files will be deleted
+      </label>
       <div class="row">
         <button class="btn danger" onclick={removeFiles} disabled={!confirmed || busy}>
           {busy ? "Removing…" : removeData ? "Remove everything" : "Remove the app's files"}

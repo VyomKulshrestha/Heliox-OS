@@ -432,8 +432,10 @@
           title={costPause ? $_("cost.stop") : $_("confirm.deny")}
           disabled={submitting}
           bind:this={denyButton}
-          onclick={handleDeny}>{costPause ? $_("cost.stop") : $_("confirm.deny")}</button
+          onclick={handleDeny}
         >
+          {costPause ? $_("cost.stop") : $_("confirm.deny")}
+        </button>
         <button
           class="btn-confirm"
           title={approveLabel}

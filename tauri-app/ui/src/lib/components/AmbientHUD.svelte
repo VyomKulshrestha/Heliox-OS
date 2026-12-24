@@ -190,9 +190,9 @@
       <div class="stat-section">
         <div class="stat-header">
           <span class="stat-label">CPU</span>
-          <span class="stat-value" style="color: {getStatusColor(cpuPercent)}"
-            >{telemetryAvailable ? `${cpuPercent}%` : "Unavailable"}</span
-          >
+          <span class="stat-value" style="color: {getStatusColor(cpuPercent)}">
+            {telemetryAvailable ? `${cpuPercent}%` : "Unavailable"}
+          </span>
         </div>
         <div class="cpu-graph">
           <svg viewBox="0 0 200 40" preserveAspectRatio="none">

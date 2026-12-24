@@ -123,19 +123,19 @@
   {/if}
 
   <div class="line">
-    <label
-      >Tell me when it passes <input type="number" min="1" step="1" bind:value={limit} aria-label="Size limit in GB" /> GB</label
-    >
+    <label>
+      Tell me when it passes <input type="number" min="1" step="1" bind:value={limit} aria-label="Size limit in GB" /> GB
+    </label>
     <button type="button" onclick={saveLimit}>Save</button>
   </div>
   <div class="line">
-    <label
-      >Archive audit entries older than <input
+    <label>
+      Archive audit entries older than <input
         type="date"
         bind:value={olderThan}
         aria-label="Archive entries older than"
-      /></label
-    >
+      />
+    </label>
     <button type="button" onclick={archive} disabled={busy}>
       {armed ? "Click again to archive" : "Archive"}
     </button>

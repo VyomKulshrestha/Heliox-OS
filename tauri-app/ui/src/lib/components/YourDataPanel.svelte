@@ -115,21 +115,19 @@
       <li>
         <span class="row-text">
           <strong>{store.label}</strong>
-          <small
-            >{store.about}
-            {store.items ?? 0} item{store.items === 1 ? "" : "s"} · {store.memory_only
-              ? "in memory only"
-              : store.size}</small
-          >
+          <small>
+            {store.about}
+            {store.items ?? 0} item{store.items === 1 ? "" : "s"} · {store.memory_only ? "in memory only" : store.size}
+          </small>
         </span>
         {#if store.key === "clipboard"}
-          <label class="inline-toggle"
-            ><input
+          <label class="inline-toggle">
+            <input
               type="checkbox"
               checked={Boolean($settings.clipboard?.history)}
               onchange={(event) => setClipboardHistory((event.currentTarget as HTMLInputElement).checked)}
-            /> Keep</label
-          >
+            /> Keep
+          </label>
         {/if}
         {#if store.key === "timeline"}
           <button type="button" onclick={forgetLastHour}>Forget last hour</button>
@@ -150,9 +148,9 @@
     <ul class="rows">
       {#each backups as item (item.name)}
         <li>
-          <span class="row-text"
-            ><strong>{item.name}</strong> <small>{new Date(item.at * 1000).toLocaleString()} · {item.size}</small></span
-          >
+          <span class="row-text">
+            <strong>{item.name}</strong> <small>{new Date(item.at * 1000).toLocaleString()} · {item.size}</small>
+          </span>
           <button type="button" aria-label={`Restore ${item.name}`} disabled={busy} onclick={() => restore(item)}>
             Restore
           </button>

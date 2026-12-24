@@ -252,14 +252,14 @@
                     <option value={m}>{m}</option>
                   {/each}
                 </select>
-                <span class="hint"
-                  >{ollamaModels.length} model{ollamaModels.length === 1 ? "" : "s"} detected from Ollama</span
-                >
+                <span class="hint">
+                  {ollamaModels.length} model{ollamaModels.length === 1 ? "" : "s"} detected from Ollama
+                </span>
               {:else if ollamaAvailable}
                 <input id="ollama-model-input" type="text" bind:value={ollamaModel} placeholder="llama3.1:8b" />
-                <span class="hint warning"
-                  >Ollama is running but no models found. Run <code>ollama pull qwen2.5:7b</code></span
-                >
+                <span class="hint warning">
+                  Ollama is running but no models found. Run <code>ollama pull qwen2.5:7b</code>
+                </span>
               {:else}
                 <input id="ollama-model-input-2" type="text" bind:value={ollamaModel} placeholder="llama3.1:8b" />
                 <span class="hint warning">Ollama is not running. Start it first, or choose Cloud.</span>
@@ -306,9 +306,9 @@
                   bind:value={cloudApiKey}
                   placeholder={cloudProvider === "openrouter" ? "sk-or-v1-..." : "sk-..."}
                 />
-                <span class="hint"
-                  >Stored only in Windows Credential Manager, macOS Keychain, or Linux Secret Service.</span
-                >
+                <span class="hint">
+                  Stored only in Windows Credential Manager, macOS Keychain, or Linux Secret Service.
+                </span>
               </div>
             {/if}
           {:else}
@@ -356,9 +356,9 @@
               <span>{subscriptionChecking ? "Checking the official CLI..." : subscriptionMessage}</span>
               <div class="subscription-buttons">
                 <button type="button" class="btn-inline" onclick={startSubscriptionLogin}>Connect</button>
-                <button type="button" class="btn-inline secondary" onclick={() => refreshSubscriptionStatus(true)}
-                  >Refresh</button
-                >
+                <button type="button" class="btn-inline secondary" onclick={() => refreshSubscriptionStatus(true)}>
+                  Refresh
+                </button>
               </div>
             </div>
             <p class="note">
@@ -384,9 +384,9 @@
           <div class="field">
             <label for="protected-packages">Protected Packages</label>
             <input id="protected-packages" type="text" bind:value={protectedPackages} placeholder={packageExample} />
-            <span class="hint"
-              >Comma-separated, as your package manager names them. Heliox OS will refuse to uninstall these.</span
-            >
+            <span class="hint">
+              Comma-separated, as your package manager names them. Heliox OS will refuse to uninstall these.
+            </span>
           </div>
 
           <div class="field">
@@ -403,23 +403,23 @@
           <div class="summary">
             <div class="summary-item">
               <span class="summary-label">Provider</span>
-              <span
-                >{modelProvider === "ollama"
+              <span>
+                {modelProvider === "ollama"
                   ? "Ollama"
                   : modelProvider === "cloud"
                     ? `Cloud (${cloudProvider})`
-                    : `Subscription (${subscriptionProvider === "codex" ? "Codex" : "Claude Code"})`}</span
-              >
+                    : `Subscription (${subscriptionProvider === "codex" ? "Codex" : "Claude Code"})`}
+              </span>
             </div>
             <div class="summary-item">
               <span class="summary-label">Model</span>
-              <span
-                >{modelProvider === "ollama"
+              <span>
+                {modelProvider === "ollama"
                   ? ollamaModel
                   : modelProvider === "cloud"
                     ? cloudModel || cloudProvider
-                    : subscriptionModel || "Provider default"}</span
-              >
+                    : subscriptionModel || "Provider default"}
+              </span>
             </div>
             <div class="summary-item">
               <span class="summary-label">Protected Folders</span>

@@ -89,9 +89,9 @@
     <div class="history-panel">
       <div class="history-header">
         <span class="history-title">Command History</span>
-        <button class="close-btn" aria-label="Close command history" onclick={() => (isOpen = false)}
-          ><X size={14} /></button
-        >
+        <button class="close-btn" aria-label="Close command history" onclick={() => (isOpen = false)}>
+          <X size={14} />
+        </button>
       </div>
 
       {#if loading}

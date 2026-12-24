@@ -277,17 +277,21 @@
     <button
       onclick={() => neural.beginCalibration()}
       disabled={!$neural.connected || $neural.state !== "connected_uncalibrated" || $neural.busy}
-      >{$_("neural.calibrate")}</button
     >
+      {$_("neural.calibrate")}
+    </button>
     <button
       onclick={() => neural.arm("navigate")}
-      disabled={!$neural.calibrated || $neural.state !== "observe_only" || $neural.busy}>{$_("neural.arm_ui")}</button
+      disabled={!$neural.calibrated || $neural.state !== "observe_only" || $neural.busy}
     >
+      {$_("neural.arm_ui")}
+    </button>
     <button
       onclick={() => neural.arm("safe_desktop")}
       disabled={!$neural.calibrated || $neural.state !== "observe_only" || $neural.busy}
-      >{$_("neural.arm_desktop")}</button
     >
+      {$_("neural.arm_desktop")}
+    </button>
     <button class="danger" onclick={() => neural.disarm()} disabled={!$neural.connected}>{$_("neural.disarm")}</button>
   </div>
 

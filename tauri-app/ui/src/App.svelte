@@ -358,45 +358,59 @@
         class="tab"
         class:active={activeTab === "chat"}
         title="Open Command Panel"
-        onclick={() => (activeTab = "chat")}>{$_("app.tab_command")}</button
+        onclick={() => (activeTab = "chat")}
       >
+        {$_("app.tab_command")}
+      </button>
       <button
         class="tab"
         class:active={activeTab === "log"}
         title="Open activity log"
-        onclick={() => (activeTab = "log")}>{$_("app.tab_activity")}</button
+        onclick={() => (activeTab = "log")}
       >
+        {$_("app.tab_activity")}
+      </button>
       <button
         class="tab"
         class:active={activeTab === "today"}
         title="What Heliox did today and where your time went"
-        onclick={() => (activeTab = "today")}>{$_("app.tab_today")}</button
+        onclick={() => (activeTab = "today")}
       >
+        {$_("app.tab_today")}
+      </button>
       <button
         class="tab"
         class:active={activeTab === "dashboard"}
         title="Open Dashboard"
-        onclick={() => (activeTab = "dashboard")}>Dashboard</button
+        onclick={() => (activeTab = "dashboard")}
       >
+        Dashboard
+      </button>
       <button
         class="tab"
         class:active={activeTab === "plugins"}
         title="Browse plugin marketplace"
-        onclick={() => (activeTab = "plugins")}>{$_("app.tab_plugins")}</button
+        onclick={() => (activeTab = "plugins")}
       >
+        {$_("app.tab_plugins")}
+      </button>
       <button
         class="tab"
         class:active={activeTab === "settings"}
         title="Open Settings"
-        onclick={() => (activeTab = "settings")}>{$_("app.tab_settings")}</button
+        onclick={() => (activeTab = "settings")}
       >
+        {$_("app.tab_settings")}
+      </button>
       {#if $studyActive}
         <button
           class="tab"
           class:active={activeTab === "study"}
           title="Open the selection study"
-          onclick={() => (activeTab = "study")}>{$_("app.tab_study")}</button
+          onclick={() => (activeTab = "study")}
         >
+          {$_("app.tab_study")}
+        </button>
       {/if}
     </nav>
     <div class="titlebar-right">
@@ -438,9 +452,9 @@
             <span>{$_("undo.banner", { values: { count: $session.undoOffer.undoable } })}</span>
             <span class="undo-banner-actions">
               <button class="undo-btn" onclick={() => session.openUndoPreview()}>{$_("undo.banner_open")}</button>
-              <button class="undo-dismiss" aria-label={$_("undo.dismiss")} onclick={() => session.dismissUndoOffer()}
-                >&times;</button
-              >
+              <button class="undo-dismiss" aria-label={$_("undo.dismiss")} onclick={() => session.dismissUndoOffer()}>
+                &times;
+              </button>
             </span>
           </div>
         {/if}
@@ -454,8 +468,10 @@
               <button
                 class="undo-dismiss"
                 aria-label="Dismiss"
-                onclick={() => void airHandoff.dismissRequest(request.request_id)}>&times;</button
+                onclick={() => void airHandoff.dismissRequest(request.request_id)}
               >
+                &times;
+              </button>
             </span>
           </div>
         {/each}
@@ -475,19 +491,19 @@
                 />
                 {$session.routineOffer.weekdays?.length ? $_("routine.on_some_days") : $_("routine.every_day")}
               {/if}
-              <small class="routine-actions"
-                >{$_("routine.allowed", {
+              <small class="routine-actions">
+                {$_("routine.allowed", {
                   values: { actions: $session.routineOffer.allowed_actions.join(", ") },
-                })}</small
-              >
+                })}
+              </small>
             </span>
             <span class="undo-banner-actions">
-              <button class="undo-btn" disabled={$session.routineSaving} onclick={() => session.createRoutine()}
-                >{$_("routine.create")}</button
-              >
-              <button class="undo-dismiss" aria-label={$_("routine.dismiss")} onclick={() => session.dismissRoutine()}
-                >&times;</button
-              >
+              <button class="undo-btn" disabled={$session.routineSaving} onclick={() => session.createRoutine()}>
+                {$_("routine.create")}
+              </button>
+              <button class="undo-dismiss" aria-label={$_("routine.dismiss")} onclick={() => session.dismissRoutine()}>
+                &times;
+              </button>
             </span>
           </div>
         {/if}
@@ -559,8 +575,10 @@
                       <button
                         type="button"
                         disabled={!$session.daemonConnected}
-                        onclick={() => session.remindAgain(reminder.id)}>Remind me again</button
+                        onclick={() => session.remindAgain(reminder.id)}
                       >
+                        Remind me again
+                      </button>
                     </span>
                   </li>
                 {/each}
@@ -609,12 +627,12 @@
               <h2>{greeting()}</h2>
               <p>{$_("chat.empty_subtitle")}</p>
               <div class="suggestions">
-                <button class="suggestion" onclick={() => session.sendCommand("What should I do now?")}
-                  >{$_("chat.suggestion_next")}</button
-                >
-                <button class="suggestion" onclick={() => session.sendCommand("Show system information")}
-                  >{$_("chat.suggestion_sysinfo")}</button
-                >
+                <button class="suggestion" onclick={() => session.sendCommand("What should I do now?")}>
+                  {$_("chat.suggestion_next")}
+                </button>
+                <button class="suggestion" onclick={() => session.sendCommand("Show system information")}>
+                  {$_("chat.suggestion_sysinfo")}
+                </button>
                 <button class="suggestion" onclick={openPalette}>{$_("chat.suggestion_help")}</button>
               </div>
               <p class="empty-hint"><kbd>Ctrl</kbd> <kbd>K</kbd> {$_("chat.palette_hint")}</p>
@@ -789,11 +807,11 @@
                     {/if}
                   </span>
                   <span class="step-text">
-                    <span class="step-title"
-                      >{actionLabel(action, Boolean(msg.plan.dry_run))}{#if step}<span class="sr-only"
-                          >, {stepStatusText(step.status)}</span
-                        >{/if}</span
-                    >
+                    <span class="step-title">
+                      {actionLabel(action, Boolean(msg.plan.dry_run))}{#if step}<span class="sr-only">
+                          , {stepStatusText(step.status)}
+                        </span>{/if}
+                    </span>
                     {#if action.target}
                       <span class="step-target">{action.target}</span>
                     {/if}
@@ -822,9 +840,9 @@
             aria-label={$_("result.label")}
           >
             <header class="card-head">
-              <span class="card-title result-title"
-                ><CircleCheck size={14} aria-hidden="true" />{$_("result.label")}</span
-              >
+              <span class="card-title result-title">
+                <CircleCheck size={14} aria-hidden="true" />{$_("result.label")}
+              </span>
               {#if msg.verification}
                 <span class="check-mark" class:ok={msg.verification.passed} data-testid="verification-mark">
                   {#if msg.verification.passed}
@@ -847,11 +865,11 @@
                       <span class="outcome-icon" aria-hidden="true">
                         {#if ar.success}<CircleCheck size={15} />{:else}<CircleX size={15} />{/if}
                       </span>
-                      <span class="outcome-title"
-                        >{actionTitle(ar.action_type)}<span class="sr-only"
-                          >, {ar.success ? $_("result.ok") : $_("result.failed")}</span
-                        ></span
-                      >
+                      <span class="outcome-title">
+                        {actionTitle(ar.action_type)}<span class="sr-only">
+                          , {ar.success ? $_("result.ok") : $_("result.failed")}
+                        </span>
+                      </span>
                       {#if ar.target}
                         <code class="outcome-target">{ar.target}</code>
                       {/if}
@@ -895,9 +913,9 @@
                     {$_("task_footer.undo", { values: { count: msg.task.undo.undoable } })}
                   </button>
                 {:else if msg.task.undo?.undone}
-                  <span class="task-note undone"
-                    ><CircleCheck size={13} aria-hidden="true" />{$_("task_footer.undone")}</span
-                  >
+                  <span class="task-note undone">
+                    <CircleCheck size={13} aria-hidden="true" />{$_("task_footer.undone")}
+                  </span>
                 {/if}
                 {#if msg.task.receiptId}
                   <button

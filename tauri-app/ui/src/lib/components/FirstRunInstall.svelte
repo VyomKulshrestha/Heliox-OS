@@ -261,23 +261,21 @@
                           onchange={() => (pickedVoice = voice.engine)}
                         />
                         <span class="group-text">
-                          <span class="group-name"
-                            >Heliox's voice: {voice.title} ({voice.default_voice}), {voiceWhere(voice, machine)}
-                            <span class="size">{formatMb(voice.download_bytes / 1_000_000)}</span></span
-                          >
-                          <span class="group-gives"
-                            >{voice.engine === tablePick.voice.engine
+                          <span class="group-name">
+                            Heliox's voice: {voice.title} ({voice.default_voice}), {voiceWhere(voice, machine)}
+                            <span class="size">{formatMb(voice.download_bytes / 1_000_000)}</span>
+                          </span>
+                          <span class="group-gives">
+                            {voice.engine === tablePick.voice.engine
                               ? `Picked for this computer. ${tablePick.why}`
                               : "You can pick this voice instead."}
-                            {voice.size_note}</span
-                          >
-                          <span class="group-source"
-                            >From {voice.source}. Licence {licenceName(voice.licence)}.{voice.attribution
+                            {voice.size_note}
+                          </span>
+                          <span class="group-source">
+                            From {voice.source}. Licence {licenceName(voice.licence)}.{voice.attribution
                               ? ` ${voice.attribution}`
-                              : ""}{voice.engine === "pocket_tts"
-                              ? ` ${pocketVoiceCredit(voice.default_voice)}`
-                              : ""}</span
-                          >
+                              : ""}{voice.engine === "pocket_tts" ? ` ${pocketVoiceCredit(voice.default_voice)}` : ""}
+                          </span>
                         </span>
                       </label>
                     </li>
@@ -296,9 +294,9 @@
                           onchange={(e) => toggleModel(model.id, (e.currentTarget as HTMLInputElement).checked)}
                         />
                         <span class="group-text">
-                          <span class="group-name"
-                            >{model.title} <span class="size">{formatMb(model.size_bytes / 1_000_000)}</span></span
-                          >
+                          <span class="group-name">
+                            {model.title} <span class="size">{formatMb(model.size_bytes / 1_000_000)}</span>
+                          </span>
                           <span class="group-gives">{model.purpose} {languageNote(model)}.</span>
                           <span class="group-source">From {model.source}. Licence {model.licence}.</span>
                         </span>
@@ -311,9 +309,9 @@
           {/each}
         </ul>
         <div class="actions sticky">
-          <span class="total"
-            >Download: {formatMb(totalMb(groups, chosen, setupState?.python, platform, models, chosenModels))} in all</span
-          >
+          <span class="total">
+            Download: {formatMb(totalMb(groups, chosen, setupState?.python, platform, models, chosenModels))} in all
+          </span>
           <button
             class="primary"
             onclick={() => start(chosen)}

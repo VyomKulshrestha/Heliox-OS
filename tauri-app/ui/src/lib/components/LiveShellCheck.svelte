@@ -109,9 +109,9 @@
         {#if state.installed}
           <button type="button" disabled={busy} onclick={() => void run({ action: "uninstall", shell })}>Remove</button>
         {:else if shown === shell && ready[shell]?.ok}
-          <button type="button" class="primary" disabled={busy} onclick={() => void run({ action: "install", shell })}
-            >Add</button
-          >
+          <button type="button" class="primary" disabled={busy} onclick={() => void run({ action: "install", shell })}>
+            Add
+          </button>
         {:else if shown !== shell}
           <button type="button" disabled={busy} onclick={() => show(shell)}>Show what Add does</button>
         {/if}

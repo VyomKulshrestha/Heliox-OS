@@ -35,11 +35,11 @@
 
 {#if focus?.active && focus.until}
   <div class="focus-banner" data-testid="focus-banner" role="status">
-    <span
-      >Focusing until {until(focus.until)}. Reminders and the daily brief wait{focus.held
+    <span>
+      Focusing until {until(focus.until)}. Reminders and the daily brief wait{focus.held
         ? ` (${focus.held} held)`
-        : ""}; approvals still come through.</span
-    >
+        : ""}; approvals still come through.
+    </span>
     <button type="button" onclick={stop}>Stop</button>
   </div>
 {/if}

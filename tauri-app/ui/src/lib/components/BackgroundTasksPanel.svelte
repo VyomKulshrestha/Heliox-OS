@@ -94,15 +94,17 @@
                 type="button"
                 class="primary"
                 disabled={busyJob === job.job_id}
-                onclick={() => act(job, "autonomous_resume")}>Resume</button
+                onclick={() => act(job, "autonomous_resume")}
               >
-              <button type="button" disabled={busyJob === job.job_id} onclick={() => act(job, "autonomous_cancel")}
-                >Dismiss</button
-              >
+                Resume
+              </button>
+              <button type="button" disabled={busyJob === job.job_id} onclick={() => act(job, "autonomous_cancel")}>
+                Dismiss
+              </button>
             {:else}
-              <button type="button" disabled={busyJob === job.job_id} onclick={() => act(job, "autonomous_cancel")}
-                >Cancel</button
-              >
+              <button type="button" disabled={busyJob === job.job_id} onclick={() => act(job, "autonomous_cancel")}>
+                Cancel
+              </button>
             {/if}
           </div>
         </li>

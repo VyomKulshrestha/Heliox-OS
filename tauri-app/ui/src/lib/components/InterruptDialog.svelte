@@ -78,12 +78,12 @@
       {/if}
 
       <div class="interrupt-actions">
-        <button class="btn-deny" disabled={$narration.responsePending} onclick={() => narration.respond(false)}
-          >{$_("interrupt.stop")}</button
-        >
-        <button class="btn-confirm" disabled={$narration.responsePending} onclick={() => narration.respond(true)}
-          >{$_("interrupt.continue")}</button
-        >
+        <button class="btn-deny" disabled={$narration.responsePending} onclick={() => narration.respond(false)}>
+          {$_("interrupt.stop")}
+        </button>
+        <button class="btn-confirm" disabled={$narration.responsePending} onclick={() => narration.respond(true)}>
+          {$_("interrupt.continue")}
+        </button>
       </div>
     </div>
   </div>

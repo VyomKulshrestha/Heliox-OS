@@ -65,9 +65,9 @@
       </span>
     </button>
     {#if $airHandoff.gestureArmed}
-      <button class="cancel" type="button" aria-label="Cancel Air Handoff" onclick={() => void cancelHandoff()}
-        >×</button
-      >
+      <button class="cancel" type="button" aria-label="Cancel Air Handoff" onclick={() => void cancelHandoff()}>
+        ×
+      </button>
     {/if}
   </div>
 {/if}

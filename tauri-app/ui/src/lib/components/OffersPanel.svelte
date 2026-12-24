@@ -88,10 +88,10 @@
         disabled={busy || !status}
         onchange={(event) => void run(() => setIntroOffer(event.currentTarget.checked))}
       />
-      <span
-        >Ask a few questions to get to know me while Heliox knows nothing about me (three, each one skippable; the
-        answers stay on this computer)</span
-      >
+      <span>
+        Ask a few questions to get to know me while Heliox knows nothing about me (three, each one skippable; the
+        answers stay on this computer)
+      </span>
     </label>
   </div>
 
@@ -102,9 +102,9 @@
         {#each status.silenced as item (item.key)}
           <li>
             <span>{item.label}</span>
-            <button type="button" disabled={busy} onclick={() => void run(() => unsilenceOffer(item.key))}
-              >Offer again</button
-            >
+            <button type="button" disabled={busy} onclick={() => void run(() => unsilenceOffer(item.key))}>
+              Offer again
+            </button>
           </li>
         {/each}
       </ul>

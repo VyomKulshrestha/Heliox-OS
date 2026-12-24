@@ -1764,9 +1764,9 @@
         <div class="conflict" role="alert">
           <span>{freezeConflict.message}</span>
           {#if freezeConflict.conflicting.length}
-            <button onclick={removeConflicting} disabled={freezeHold}
-              >{t("study.pause_adapting.remove_that_rule")}</button
-            >
+            <button onclick={removeConflicting} disabled={freezeHold}>
+              {t("study.pause_adapting.remove_that_rule")}
+            </button>
           {/if}
           <button onclick={() => (freezeConflict = null)}>{t("study.pause_adapting.keep_it")}</button>
         </div>

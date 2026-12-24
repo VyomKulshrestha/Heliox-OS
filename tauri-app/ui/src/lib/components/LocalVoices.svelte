@@ -137,8 +137,9 @@
         class="btn-secondary"
         disabled={busy || !item.download_ok || item.downloading}
         onclick={() => download(item)}
-        >{item.downloading ? "Downloading…" : `Download ${item.voice} (${sizeWords(item.download_bytes)})`}</button
       >
+        {item.downloading ? "Downloading…" : `Download ${item.voice} (${sizeWords(item.download_bytes)})`}
+      </button>
     {/if}
   </div>
 {/each}
@@ -172,11 +173,11 @@
   <div class="setting-info">
     <span class="setting-label">Voice models</span>
     {#each voices as voice (voice.engine)}
-      <span class="setting-desc"
-        >{voice.title} ({voice.model}): licence {licenceName(voice.licence)}, from {voice.source}.{voice.attribution
+      <span class="setting-desc">
+        {voice.title} ({voice.model}): licence {licenceName(voice.licence)}, from {voice.source}.{voice.attribution
           ? ` ${voice.attribution}`
-          : ""} Fetched the first time it speaks, about {Math.round(voice.download_bytes / 1_000_000)} MB.</span
-      >
+          : ""} Fetched the first time it speaks, about {Math.round(voice.download_bytes / 1_000_000)} MB.
+      </span>
     {/each}
     {#if voiceCredit}<span class="setting-desc" data-testid="voice-credit">{voiceCredit}</span>{/if}
   </div>

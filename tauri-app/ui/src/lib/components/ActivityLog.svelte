@@ -75,9 +75,9 @@
     <h2>Activity log</h2>
     <div class="header-right">
       <span class="count">{entries.length} entries</span>
-      <button class="open-logs-btn" onclick={openLogsFolder} title="Open the logs folder"
-        ><FolderOpen size={14} aria-hidden="true" /> Open logs</button
-      >
+      <button class="open-logs-btn" onclick={openLogsFolder} title="Open the logs folder">
+        <FolderOpen size={14} aria-hidden="true" /> Open logs
+      </button>
     </div>
   </div>
 

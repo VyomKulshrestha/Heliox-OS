@@ -101,11 +101,11 @@
           .timeline?.retention_days ?? 7} days.
       </p>
       {#if enabled && status}
-        <small
-          >{status.span_count ?? 0} entries{status.paused_until
+        <small>
+          {status.span_count ?? 0} entries{status.paused_until
             ? ` · paused until ${new Date(status.paused_until * 1000).toLocaleTimeString()}`
-            : ""}</small
-        >
+            : ""}
+        </small>
       {/if}
     </div>
     <button

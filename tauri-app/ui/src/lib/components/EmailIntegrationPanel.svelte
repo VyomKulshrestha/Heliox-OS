@@ -154,8 +154,10 @@
       onclick={() => {
         enabled = !enabled;
         change();
-      }}><span></span></button
+      }}
     >
+      <span></span>
+    </button>
   </div>
   <div class="security-note">
     <strong>Use an app password</strong>
@@ -164,25 +166,25 @@
   <div class="fields">
     <label><span>IMAP host</span><input bind:value={imapHost} oninput={change} placeholder="imap.example.com" /></label>
     <label><span>SMTP host</span><input bind:value={smtpHost} oninput={change} placeholder="smtp.example.com" /></label>
-    <label
-      ><span>SMTP port</span><input type="number" min="1" max="65535" bind:value={smtpPort} oninput={change} /></label
-    >
+    <label>
+      <span>SMTP port</span><input type="number" min="1" max="65535" bind:value={smtpPort} oninput={change} />
+    </label>
     <label><span>Username</span><input bind:value={username} oninput={change} autocomplete="username" /></label>
-    <label class="password"
-      ><span>App password {passwordSaved ? "(saved)" : ""}</span><input
+    <label class="password">
+      <span>App password {passwordSaved ? "(saved)" : ""}</span><input
         type="password"
         bind:value={password}
         oninput={change}
         autocomplete="new-password"
         placeholder={passwordSaved ? "Leave blank to keep saved password" : "Required"}
-      /></label
-    >
+      />
+    </label>
   </div>
   <div class="actions">
     <button class="primary" type="button" disabled={busy} onclick={save}>{busy ? "Working…" : "Save"}</button>
-    <button class="secondary" type="button" disabled={busy || !enabled || edited} onclick={testConnection}
-      >Test IMAP</button
-    >
+    <button class="secondary" type="button" disabled={busy || !enabled || edited} onclick={testConnection}>
+      Test IMAP
+    </button>
   </div>
   {#if message}<p class:error={failed} class:ok={!failed && !quiet} class="message">{message}</p>{/if}
 </section>

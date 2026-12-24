@@ -162,9 +162,9 @@
       {#each apps as app, index (index)}
         <li>
           <span class="app">{app}</span>
-          <button type="button" disabled={busy} onclick={() => remove(app, index)} aria-label={`Remove ${app}`}
-            >Remove</button
-          >
+          <button type="button" disabled={busy} onclick={() => remove(app, index)} aria-label={`Remove ${app}`}>
+            Remove
+          </button>
         </li>
       {/each}
     </ul>

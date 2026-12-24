@@ -160,56 +160,56 @@
         </p>
       {:else if service === "slack"}
         <div class="fields">
-          <label
-            ><span>Webhook address</span><input
+          <label>
+            <span>Webhook address</span><input
               type="password"
               autocomplete="off"
               bind:value={slackWebhook}
               placeholder={connection?.source === "settings"
                 ? "Leave blank to keep the saved one"
                 : "https://hooks.slack.com/services/…"}
-            /></label
-          >
-          <label
-            ><span>Bot token, to read messages back (optional)</span><input
+            />
+          </label>
+          <label>
+            <span>Bot token, to read messages back (optional)</span><input
               type="password"
               autocomplete="off"
               bind:value={slackToken}
               placeholder={connection?.bot_token ? "Saved; leave blank to keep it" : "xoxb-…"}
-            /></label
-          >
-          <label
-            ><span>Channel ID (optional)</span><input
+            />
+          </label>
+          <label>
+            <span>Channel ID (optional)</span><input
               bind:value={slackChannel}
               placeholder={connection?.channel_id || "C0123ABCD"}
-            /></label
-          >
+            />
+          </label>
         </div>
       {:else if service === "discord"}
         <div class="fields">
-          <label
-            ><span>Webhook address</span><input
+          <label>
+            <span>Webhook address</span><input
               type="password"
               autocomplete="off"
               bind:value={discordWebhook}
               placeholder={connection?.source === "settings"
                 ? "Leave blank to keep the saved one"
                 : "https://discord.com/api/webhooks/…"}
-            /></label
-          >
+            />
+          </label>
         </div>
       {:else}
         <div class="fields">
-          <label
-            ><span>Personal access token</span><input
+          <label>
+            <span>Personal access token</span><input
               type="password"
               autocomplete="off"
               bind:value={githubToken}
               placeholder={connection?.source === "settings"
                 ? "Leave blank to keep the saved one"
                 : "github_pat_… or ghp_…"}
-            /></label
-          >
+            />
+          </label>
         </div>
       {/if}
 
@@ -222,43 +222,49 @@
             onclick={() =>
               save("slack", { webhook_url: slackWebhook, bot_token: slackToken, channel_id: slackChannel }, () => {
                 slackWebhook = slackToken = slackChannel = "";
-              })}>Save</button
+              })}
           >
+            Save
+          </button>
         {:else if service === "discord"}
           <button
             class="primary"
             type="button"
             disabled={!!busy || !available}
-            onclick={() => save("discord", { webhook_url: discordWebhook }, () => (discordWebhook = ""))}>Save</button
+            onclick={() => save("discord", { webhook_url: discordWebhook }, () => (discordWebhook = ""))}
           >
+            Save
+          </button>
         {:else if service === "github"}
           <button
             class="primary"
             type="button"
             disabled={!!busy || !available}
-            onclick={() => save("github", { token: githubToken }, () => (githubToken = ""))}>Save</button
+            onclick={() => save("github", { token: githubToken }, () => (githubToken = ""))}
           >
+            Save
+          </button>
         {/if}
         {#if connection?.source === "settings"}
-          <button class="secondary" type="button" disabled={!!busy} onclick={() => remove(service)}
-            >{service === "mail" ? "Remove saved app password" : "Remove"}</button
-          >
+          <button class="secondary" type="button" disabled={!!busy} onclick={() => remove(service)}>
+            {service === "mail" ? "Remove saved app password" : "Remove"}
+          </button>
         {/if}
         {#if connection?.connected && (service === "slack" || service === "discord")}
           {#if confirming === service}
-            <button class="secondary" type="button" disabled={!!busy} onclick={() => test(service)}
-              >Yes, post a test message to the connected {titles[service]} channel</button
-            >
+            <button class="secondary" type="button" disabled={!!busy} onclick={() => test(service)}>
+              Yes, post a test message to the connected {titles[service]} channel
+            </button>
             <button class="secondary" type="button" onclick={() => (confirming = "")}>Cancel</button>
           {:else}
-            <button class="secondary" type="button" disabled={!!busy} onclick={() => (confirming = service)}
-              >Post a test message…</button
-            >
+            <button class="secondary" type="button" disabled={!!busy} onclick={() => (confirming = service)}>
+              Post a test message…
+            </button>
           {/if}
         {:else if connection?.connected && service === "github"}
-          <button class="secondary" type="button" disabled={!!busy} onclick={() => test("github")}
-            >Check the token (reads its own user)</button
-          >
+          <button class="secondary" type="button" disabled={!!busy} onclick={() => test("github")}>
+            Check the token (reads its own user)
+          </button>
         {/if}
       </div>
       {#if notes[service]}

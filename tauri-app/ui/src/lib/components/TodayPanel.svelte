@@ -653,9 +653,9 @@
                 <span class="time">{clock(task.finished_at)}</span>
                 <span class="row-text">
                   <strong>{task.request || task.summary || "Task"}</strong>
-                  <small class:bad={task.status !== "success" && task.status !== "completed"}
-                    >{task.status} · {task.action_count} action{task.action_count === 1 ? "" : "s"}</small
-                  >
+                  <small class:bad={task.status !== "success" && task.status !== "completed"}>
+                    {task.status} · {task.action_count} action{task.action_count === 1 ? "" : "s"}
+                  </small>
                 </span>
               </li>
             {/each}
@@ -711,12 +711,12 @@
           {#each openTodos as item (item.id)}
             <li>
               <span class="row-text"><strong>{item.text}</strong></span>
-              <button type="button" aria-label={`Mark ${item.text} done`} onclick={() => setTodoDone(item.id, true)}
-                >Done</button
-              >
-              <button type="button" aria-label={`Delete to-do ${item.text}`} onclick={() => deleteTodo(item.id)}
-                >Delete</button
-              >
+              <button type="button" aria-label={`Mark ${item.text} done`} onclick={() => setTodoDone(item.id, true)}>
+                Done
+              </button>
+              <button type="button" aria-label={`Delete to-do ${item.text}`} onclick={() => deleteTodo(item.id)}>
+                Delete
+              </button>
             </li>
           {/each}
         </ul>
@@ -729,8 +729,10 @@
               <button
                 type="button"
                 aria-label={`Mark ${item.text} not done`}
-                onclick={() => setTodoDone(item.id, false)}>Undo</button
+                onclick={() => setTodoDone(item.id, false)}
               >
+                Undo
+              </button>
             </li>
           {/each}
         </ul>
@@ -754,8 +756,10 @@
               <button
                 type="button"
                 aria-label={`Stop watching until ${watcher.label}`}
-                onclick={() => cancelWatcher(watcher.id)}>Stop</button
+                onclick={() => cancelWatcher(watcher.id)}
               >
+                Stop
+              </button>
             </li>
           {/each}
         </ul>
@@ -782,14 +786,16 @@
           <ul class="rows">
             {#each copied.slice(0, 8) as item (item.id)}
               <li>
-                <span class="row-text"
-                  ><strong>{item.text.length > 80 ? `${item.text.slice(0, 79)}…` : item.text}</strong></span
-                >
+                <span class="row-text">
+                  <strong>{item.text.length > 80 ? `${item.text.slice(0, 79)}…` : item.text}</strong>
+                </span>
                 <button
                   type="button"
                   aria-label={`Copy again: ${item.text.slice(0, 40)}`}
-                  onclick={() => copyAgain(item.id)}>Copy</button
+                  onclick={() => copyAgain(item.id)}
                 >
+                  Copy
+                </button>
               </li>
             {/each}
           </ul>
@@ -805,23 +811,23 @@
         <ul class="rows">
           {#each health.apps.slice(0, 5) as app (app.app)}
             <li>
-              <span class="row-text"
-                ><strong>{app.app}</strong>
-                <small
-                  >{(app.memory / 1024 ** 3).toFixed(1)} GB · {Math.round(app.cpu)}% processor{app.processes > 1
+              <span class="row-text">
+                <strong>{app.app}</strong>
+                <small>
+                  {(app.memory / 1024 ** 3).toFixed(1)} GB · {Math.round(app.cpu)}% processor{app.processes > 1
                     ? ` · ${app.processes} processes`
-                    : ""}</small
-                ></span
-              >
+                    : ""}
+                </small>
+              </span>
             </li>
           {/each}
         </ul>
       {:else}
         <p class="empty">See what is using your processor, memory and disks. Or ask "why is my computer slow?"</p>
       {/if}
-      <button type="button" class="quiet" onclick={checkComputer} disabled={checking}
-        >{checking ? "Checking…" : "Check now"}</button
-      >
+      <button type="button" class="quiet" onclick={checkComputer} disabled={checking}>
+        {checking ? "Checking…" : "Check now"}
+      </button>
     </section>
 
     <section aria-labelledby="today-suggestions">
@@ -838,14 +844,14 @@
       {/if}
       <div class="brief-controls">
         <button type="button" class="quiet" onclick={whatNow}>What now?</button>
-        <label class="inline-toggle"
-          ><input
+        <label class="inline-toggle">
+          <input
             type="checkbox"
             checked={suggestionsOn}
             onchange={(e) => setSuggestions((e.currentTarget as HTMLInputElement).checked)}
           />
-          Offer gentle check-ins</label
-        >
+          Offer gentle check-ins
+        </label>
       </div>
     </section>
 
@@ -866,8 +872,8 @@
           <button type="submit">Save assistant</button>
         </form>
         <div class="brief-controls" role="group" aria-label="Assistant tone">
-          <label
-            >Tone
+          <label>
+            Tone
             <select
               value={companion.persona}
               onchange={(e) => setCompanionPersona((e.currentTarget as HTMLSelectElement).value)}
@@ -897,9 +903,9 @@
                     : "no next step yet"}{goal.stale ? " · not touched in a while" : ""}
                 </small>
               </span>
-              <button type="button" aria-label={`Mark ${goal.title} done`} onclick={() => completeGoal(goal.id)}
-                >Done</button
-              >
+              <button type="button" aria-label={`Mark ${goal.title} done`} onclick={() => completeGoal(goal.id)}>
+                Done
+              </button>
             </li>
           {/each}
         </ul>
@@ -945,9 +951,9 @@
             <li>
               <span class="row-text"><strong>{entry.text}</strong><small>{entry.kind}</small></span>
               {#if entry.id !== "call_me" && !entry.id.startsWith("style:")}
-                <button type="button" aria-label={`Forget ${entry.text}`} onclick={() => deleteProfileEntry(entry.id)}
-                  >Forget</button
-                >
+                <button type="button" aria-label={`Forget ${entry.text}`} onclick={() => deleteProfileEntry(entry.id)}>
+                  Forget
+                </button>
               {/if}
             </li>
           {/each}
@@ -989,14 +995,14 @@
         <ul class="rows">
           {#each habits as habit (habit.name)}
             <li>
-              <span class="row-text"
-                ><strong>{habit.name}</strong>
-                <small>{habit.today} today · {habit.week} this week · {habit.streak}-day streak</small></span
-              >
+              <span class="row-text">
+                <strong>{habit.name}</strong>
+                <small>{habit.today} today · {habit.week} this week · {habit.streak}-day streak</small>
+              </span>
               <button type="button" aria-label={`Log ${habit.name}`} onclick={() => logHabit(habit.name)}>+1</button>
-              <button type="button" aria-label={`Stop tracking ${habit.name}`} onclick={() => deleteHabit(habit.name)}
-                >Remove</button
-              >
+              <button type="button" aria-label={`Stop tracking ${habit.name}`} onclick={() => deleteHabit(habit.name)}>
+                Remove
+              </button>
             </li>
           {/each}
         </ul>
@@ -1023,21 +1029,25 @@
         <ul class="rows">
           {#each snippets as snippet (snippet.name)}
             <li>
-              <span class="row-text"
-                ><strong>{snippet.name}</strong><small
-                  >{snippet.text.length > 60 ? `${snippet.text.slice(0, 59)}…` : snippet.text}</small
-                ></span
-              >
+              <span class="row-text">
+                <strong>{snippet.name}</strong><small>
+                  {snippet.text.length > 60 ? `${snippet.text.slice(0, 59)}…` : snippet.text}
+                </small>
+              </span>
               <button
                 type="button"
                 aria-label={`Copy snippet ${snippet.name}`}
-                onclick={() => copySnippet(snippet.name)}>Copy</button
+                onclick={() => copySnippet(snippet.name)}
               >
+                Copy
+              </button>
               <button
                 type="button"
                 aria-label={`Delete snippet ${snippet.name}`}
-                onclick={() => deleteSnippet(snippet.name)}>Delete</button
+                onclick={() => deleteSnippet(snippet.name)}
               >
+                Delete
+              </button>
             </li>
           {/each}
         </ul>
@@ -1065,9 +1075,9 @@
           {#each notes.slice(0, 8) as note (note.id)}
             <li>
               <span class="row-text"><strong>{note.text}</strong></span>
-              <button type="button" aria-label={`Delete note ${note.text}`} onclick={() => deleteNote(note.id)}
-                >Delete</button
-              >
+              <button type="button" aria-label={`Delete note ${note.text}`} onclick={() => deleteNote(note.id)}>
+                Delete
+              </button>
             </li>
           {/each}
         </ul>
@@ -1088,26 +1098,27 @@
         <ul class="rows">
           {#each nudges as nudge (nudge.id)}
             <li>
-              <span class="row-text"><strong>{nudge.match}</strong> <small>after {nudge.minutes} min a day</small></span
-              >
-              <button type="button" aria-label={`Remove nudge ${nudge.match}`} onclick={() => deleteNudge(nudge.id)}
-                >Remove</button
-              >
+              <span class="row-text">
+                <strong>{nudge.match}</strong> <small>after {nudge.minutes} min a day</small>
+              </span>
+              <button type="button" aria-label={`Remove nudge ${nudge.match}`} onclick={() => deleteNudge(nudge.id)}>
+                Remove
+              </button>
             </li>
           {/each}
         </ul>
       {/if}
       <form class="brief-controls" onsubmit={addNudge}>
-        <label
-          >Tell me after <input
+        <label>
+          Tell me after <input
             class="minutes"
             type="number"
             min="1"
             max="1440"
             bind:value={nudgeMinutes}
             aria-label="Nudge minutes"
-          /> min on</label
-        >
+          /> min on
+        </label>
         <input
           class="reminder-text"
           bind:value={nudgeMatch}
@@ -1138,8 +1149,10 @@
               <button
                 type="button"
                 aria-label={`Delete ${workspace.name}`}
-                onclick={() => deleteWorkspace(workspace.name)}>Delete</button
+                onclick={() => deleteWorkspace(workspace.name)}
               >
+                Delete
+              </button>
             </li>
           {/each}
         </ul>
@@ -1176,9 +1189,9 @@
           <ul class="rows">
             {#each history as task (task.receipt_id)}
               <li>
-                <span class="time"
-                  >{new Date(task.finished_at).toLocaleDateString([], { month: "short", day: "numeric" })}</span
-                >
+                <span class="time">
+                  {new Date(task.finished_at).toLocaleDateString([], { month: "short", day: "numeric" })}
+                </span>
                 <span class="row-text">
                   <strong>{task.request || task.summary}</strong>
                   <small>{task.status} · {task.action_count} action{task.action_count === 1 ? "" : "s"}</small>
@@ -1203,16 +1216,16 @@
         also say "focus for 45 minutes".
       </p>
       <div class="brief-controls">
-        <label
-          >Focus for <input
+        <label>
+          Focus for <input
             class="minutes"
             type="number"
             min="1"
             max="480"
             bind:value={focusMinutes}
             aria-label="Focus minutes"
-          /> min</label
-        >
+          /> min
+        </label>
         <button type="button" onclick={startFocus}>Start focus</button>
         <button type="button" onclick={startPomodoro}>Start pomodoro</button>
       </div>
@@ -1220,27 +1233,29 @@
         <ul class="rows">
           {#each quietWindows as window (window.id)}
             <li>
-              <span class="row-text"
-                ><strong>{daysLabel(window.days)}</strong>
-                <small>{clockOf(window.start)} to {clockOf(window.end)}</small></span
-              >
+              <span class="row-text">
+                <strong>{daysLabel(window.days)}</strong>
+                <small>{clockOf(window.start)} to {clockOf(window.end)}</small>
+              </span>
               <button
                 type="button"
                 aria-label={`Remove quiet hours ${clockOf(window.start)}`}
-                onclick={() => removeQuietHours(window.id)}>Remove</button
+                onclick={() => removeQuietHours(window.id)}
               >
+                Remove
+              </button>
             </li>
           {/each}
         </ul>
       {/if}
       <form class="brief-controls" onsubmit={addQuietHours}>
-        <label
-          >Quiet hours <select bind:value={quietDays} aria-label="Quiet days">
+        <label>
+          Quiet hours <select bind:value={quietDays} aria-label="Quiet days">
             <option value="weekdays">Weekdays</option>
             <option value="everyday">Every day</option>
             <option value="weekends">Weekends</option>
-          </select></label
-        >
+          </select>
+        </label>
         <input type="time" bind:value={quietFrom} aria-label="Quiet from" />
         <input type="time" bind:value={quietTo} aria-label="Quiet until" />
         <button type="submit">Add quiet hours</button>
@@ -1250,9 +1265,9 @@
           {#each distractions as word (word)}
             <li>
               <span class="row-text"><strong>Heads-up about {word}</strong></span>
-              <button type="button" aria-label={`Stop warning about ${word}`} onclick={() => removeDistraction(word)}
-                >Remove</button
-              >
+              <button type="button" aria-label={`Stop warning about ${word}`} onclick={() => removeDistraction(word)}>
+                Remove
+              </button>
             </li>
           {/each}
         </ul>
@@ -1279,13 +1294,12 @@
           {#each reminders as reminder (reminder.id)}
             <li>
               <span class="time">{dueText(reminder.due)}</span>
-              <span class="row-text"
-                ><strong>{reminder.text}</strong>{#if reminder.repeat_label}<small>{reminder.repeat_label}</small
-                  >{/if}</span
-              >
-              <button type="button" aria-label={`Cancel ${reminder.text}`} onclick={() => cancelReminder(reminder.id)}
-                >Cancel</button
-              >
+              <span class="row-text">
+                <strong>{reminder.text}</strong>{#if reminder.repeat_label}<small>{reminder.repeat_label}</small>{/if}
+              </span>
+              <button type="button" aria-label={`Cancel ${reminder.text}`} onclick={() => cancelReminder(reminder.id)}>
+                Cancel
+              </button>
             </li>
           {/each}
         </ul>
@@ -1294,30 +1308,32 @@
         <ul class="rows">
           {#each appReminders as reminder (reminder.id)}
             <li>
-              <span class="row-text"
-                ><strong>{reminder.text}</strong>
-                <small>{reminder.every_time ? "Every time" : "Next time"} you open {reminder.app}</small></span
-              >
+              <span class="row-text">
+                <strong>{reminder.text}</strong>
+                <small>{reminder.every_time ? "Every time" : "Next time"} you open {reminder.app}</small>
+              </span>
               <button
                 type="button"
                 aria-label={`Cancel app reminder ${reminder.text}`}
-                onclick={() => deleteAppReminder(reminder.id)}>Cancel</button
+                onclick={() => deleteAppReminder(reminder.id)}
               >
+                Cancel
+              </button>
             </li>
           {/each}
         </ul>
       {/if}
       <form class="brief-controls" onsubmit={addReminder}>
-        <label
-          >Remind me in <input
+        <label>
+          Remind me in <input
             class="minutes"
             type="number"
             min="1"
             max="10080"
             bind:value={reminderMinutes}
             aria-label="Minutes"
-          /> min to</label
-        >
+          /> min to
+        </label>
         <input
           class="reminder-text"
           bind:value={reminderText}
@@ -1334,14 +1350,14 @@
       <h3 id="today-brief">Daily brief</h3>
       <p class="empty">One short summary of the day at a time you choose, as a notification and in chat.</p>
       <div class="brief-controls">
-        <label
-          ><input
+        <label>
+          <input
             type="checkbox"
             checked={briefOn}
             disabled={saving}
             onchange={(event) => saveBrief({ enabled: event.currentTarget.checked })}
-          /> Send a daily brief at</label
-        >
+          /> Send a daily brief at
+        </label>
         <input
           type="time"
           value={$settings.brief?.time ?? "18:00"}
@@ -1349,14 +1365,14 @@
           aria-label="Brief time"
           onchange={(event) => saveBrief({ time: event.currentTarget.value })}
         />
-        <label
-          ><input
+        <label>
+          <input
             type="checkbox"
             checked={Boolean($settings.brief?.speak)}
             disabled={saving}
             onchange={(event) => saveBrief({ speak: event.currentTarget.checked })}
-          /> Read it aloud</label
-        >
+          /> Read it aloud
+        </label>
         <button type="button" onclick={sendNow}>Send now</button>
       </div>
       {#if notice}<p class="empty" role="status">{notice}</p>{/if}

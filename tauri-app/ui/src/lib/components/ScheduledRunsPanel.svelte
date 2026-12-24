@@ -185,20 +185,20 @@ Heliox will stop running it on its timetable. A run that already started keeps g
           <input type="time" bind:value={dailyAt} aria-label="Time of day" />
           <div class="days" role="group" aria-label="Weekdays">
             {#each DAYS as day, index (day)}
-              <label class="day"
-                ><input type="checkbox" checked={weekdays.includes(index)} onchange={() => toggleDay(index)} />
-                {day}</label
-              >
+              <label class="day">
+                <input type="checkbox" checked={weekdays.includes(index)} onchange={() => toggleDay(index)} />
+                {day}
+              </label>
             {/each}
           </div>
         {:else}
           <input type="number" min="5" bind:value={everyMinutes} aria-label="Minutes between runs" />
         {/if}
       </div>
-      <label
-        >Approved actions <input bind:value={allowedActions} />
-        <small>Comma-separated action names. The run refuses any other action.</small></label
-      >
+      <label>
+        Approved actions <input bind:value={allowedActions} />
+        <small>Comma-separated action names. The run refuses any other action.</small>
+      </label>
       <button class="primary" type="submit" disabled={busy}>Save schedule</button>
     </form>
   {/if}
@@ -215,15 +215,15 @@ Heliox will stop running it on its timetable. A run that already started keeps g
             {#if run.enabled}<small>Next: {new Date(run.next_run_at * 1000).toLocaleString()}</small>{/if}
           </div>
           <div class="run-buttons">
-            <label class="enable-check"
-              ><input
+            <label class="enable-check">
+              <input
                 type="checkbox"
                 checked={run.enabled}
                 disabled={run.run_id in pending}
                 aria-label={`Enable ${run.name}`}
                 onchange={(event) => setEnabled(run, event)}
-              /> On</label
-            >
+              /> On
+            </label>
             <button type="button" disabled={run.run_id in pending} onclick={() => runNow(run)}>
               {pending[run.run_id] === "run" ? "Starting..." : "Run now"}
             </button>

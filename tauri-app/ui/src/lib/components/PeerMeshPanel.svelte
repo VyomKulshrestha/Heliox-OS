@@ -131,17 +131,19 @@
       aria-checked={status?.configured_enabled ?? false}
       aria-label="Toggle Peer Mesh"
       disabled={busy || !status}
-      onclick={() => configure(!(status?.configured_enabled ?? false))}><span></span></button
+      onclick={() => configure(!(status?.configured_enabled ?? false))}
     >
+      <span></span>
+    </button>
   </div>
 
   <div class="security-note">
     <strong>Fail-closed trust</strong>
-    <span
-      >Off by default. Every message is HMAC-authenticated, timestamped, and replay-protected. The shared secret is
+    <span>
+      Off by default. Every message is HMAC-authenticated, timestamped, and replay-protected. The shared secret is
       stored only in the operating-system credential vault and must match on every peer. Plugin sync and remote task
-      execution are separate opt-ins.</span
-    >
+      execution are separate opt-ins.
+    </span>
   </div>
 
   {#if error}<div class="message error" role="alert">{error}</div>{/if}
@@ -160,11 +162,11 @@
   <div class="secret-row">
     <div class="secret-copy">
       <span class="label">Shared peer secret</span>
-      <small
-        >{status?.secret_configured
+      <small>
+        {status?.secret_configured
           ? "A secret is stored securely. Enter another only to rotate it."
-          : "Generate or enter at least 32 bytes, then save it on every peer."}</small
-      >
+          : "Generate or enter at least 32 bytes, then save it on every peer."}
+      </small>
     </div>
     <div class="secret-controls">
       <input
@@ -182,17 +184,17 @@
   <div class="options">
     <label>
       <input type="checkbox" bind:checked={skillSyncEnabled} />
-      <span
-        ><strong>Plugin source sync</strong><small>Install syntax-checked source from authenticated peers.</small></span
-      >
+      <span>
+        <strong>Plugin source sync</strong><small>Install syntax-checked source from authenticated peers.</small>
+      </span>
     </label>
     <label>
       <input type="checkbox" bind:checked={collabExecEnabled} />
-      <span
-        ><strong>Collaborative execution</strong><small
-          >Delegate portable system telemetry; web access, UI, files, and commands stay local.</small
-        ></span
-      >
+      <span>
+        <strong>Collaborative execution</strong><small>
+          Delegate portable system telemetry; web access, UI, files, and commands stay local.
+        </small>
+      </span>
     </label>
     <button type="button" class="primary" disabled={busy || !status} onclick={() => configure()}>
       {busy ? "Applying..." : "Save and reconcile"}

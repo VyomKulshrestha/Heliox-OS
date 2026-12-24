@@ -133,17 +133,19 @@
       aria-checked={$airHandoff.enabled}
       aria-label="Toggle Air Handoff"
       disabled={$airHandoff.busy}
-      onclick={toggleEnabled}><span></span></button
+      onclick={toggleEnabled}
     >
+      <span></span>
+    </button>
   </div>
 
   <div class="security-note">
     <strong>Private by design</strong>
-    <span
-      >Off by default. The desktop credential stays in the OS keyring; the paired phone credential stays in that
+    <span>
+      Off by default. The desktop credential stays in the OS keyring; the paired phone credential stays in that
       browser's local storage. Transfer metadata and content are encrypted for one selected device. The receiver cannot
-      control Heliox. Use only a trusted LAN.</span
-    >
+      control Heliox. Use only a trusted LAN.
+    </span>
   </div>
 
   {#if !$airHandoff.secure_storage_available && $airHandoff.enabled}
@@ -224,10 +226,10 @@
         />
         <span>
           <strong>Start status checks right away</strong>
-          <small
-            >Runs a request at once, limited to status and file names: no file contents, clipboard, email, screen or
-            changes. The answer goes back to the phone.</small
-          >
+          <small>
+            Runs a request at once, limited to status and file names: no file contents, clipboard, email, screen or
+            changes. The answer goes back to the phone.
+          </small>
         </span>
       </label>
       {#if requestsNote}<p class="request-note" role="status">{requestsNote}</p>{/if}
@@ -235,12 +237,12 @@
         <div class="request">
           <span><strong>{request.device_name}</strong> asks: {request.text}</span>
           <span class="request-buttons">
-            <button type="button" class="primary" onclick={() => void airHandoff.runRequest(request.request_id)}
-              >Run</button
-            >
-            <button type="button" class="revoke" onclick={() => void airHandoff.dismissRequest(request.request_id)}
-              >Dismiss</button
-            >
+            <button type="button" class="primary" onclick={() => void airHandoff.runRequest(request.request_id)}>
+              Run
+            </button>
+            <button type="button" class="revoke" onclick={() => void airHandoff.dismissRequest(request.request_id)}>
+              Dismiss
+            </button>
           </span>
         </div>
       {/each}
@@ -273,8 +275,10 @@
               type="button"
               class="revoke"
               disabled={$airHandoff.busy}
-              onclick={() => requestRevokeDevice(device.device_id, device.name)}>Revoke</button
+              onclick={() => requestRevokeDevice(device.device_id, device.name)}
             >
+              Revoke
+            </button>
           </div>
         {/each}
       {/if}

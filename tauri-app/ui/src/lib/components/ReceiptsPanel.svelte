@@ -122,12 +122,12 @@
         <li>
           <div class="row-text">
             <strong>{row.request || row.summary || "Task"}</strong>
-            <small
-              >{new Date(row.finished_at).toLocaleString()} · {row.status} · {row.action_count} action{row.action_count ===
+            <small>
+              {new Date(row.finished_at).toLocaleString()} · {row.status} · {row.action_count} action{row.action_count ===
               1
                 ? ""
-                : "s"}{row.signed ? "" : " · unsigned"}</small
-            >
+                : "s"}{row.signed ? "" : " · unsigned"}
+            </small>
             {#if checks[row.receipt_id]}
               <small class:bad={!checks[row.receipt_id].valid}>{describe(checks[row.receipt_id])}</small>
             {/if}

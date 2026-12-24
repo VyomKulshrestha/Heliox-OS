@@ -241,11 +241,13 @@
           type="button"
           class="btn-secondary"
           disabled={busy || decidingPlan.download_ok === false}
-          onclick={() => decide("download")}>Use this face and download its voice</button
+          onclick={() => decide("download")}
         >
-        <button type="button" class="btn-secondary face-voice-use" disabled={busy} onclick={() => decide("keep")}
-          >Use this face with the voice I have</button
-        >
+          Use this face and download its voice
+        </button>
+        <button type="button" class="btn-secondary face-voice-use" disabled={busy} onclick={() => decide("keep")}>
+          Use this face with the voice I have
+        </button>
       </span>
       {#if decidingPlan.download_ok === false && decidingPlan.download_reason}
         <span class="setting-desc">Cannot download now: {decidingPlan.download_reason}</span>

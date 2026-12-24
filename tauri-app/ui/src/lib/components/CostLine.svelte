@@ -43,8 +43,10 @@
         type="button"
         aria-expanded={open}
         aria-controls={`${uid}-why`}
-        onclick={() => (open = !open)}>{$_("cost.basis")}</button
+        onclick={() => (open = !open)}
       >
+        {$_("cost.basis")}
+      </button>
     {/if}
   </p>
   {#if cost.details.length}

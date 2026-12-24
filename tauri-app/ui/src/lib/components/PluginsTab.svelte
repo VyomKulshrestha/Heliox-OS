@@ -415,9 +415,9 @@
                 <span class="local-badge">Local only</span>
               {/if}
               {#if plugin.installed && plugin.verified === false}
-                <span class="unverified-badge" title="Nobody Heliox trusts has checked this plugin's code."
-                  >Unverified: signed only by its own key</span
-                >
+                <span class="unverified-badge" title="Nobody Heliox trusts has checked this plugin's code.">
+                  Unverified: signed only by its own key
+                </span>
               {:else if plugin.installed && plugin.verified === true}
                 <span class="verified-badge">Verified</span>
               {/if}

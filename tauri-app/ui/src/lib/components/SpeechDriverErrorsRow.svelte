@@ -73,13 +73,13 @@
   <div class="setting-row" data-testid="speech-driver-errors">
     <div class="setting-info">
       <span class="setting-label">Speech recognition on the graphics card despite driver errors</span>
-      <span class="setting-desc"
-        >{countWords(record)} A driver error during speech recognition would stop it, so it uses the processor instead. Turn
-        this on to use the card anyway. Heliox's voice keeps the card either way.</span
-      >
-      <span class="security-setting-status"
-        >{on ? "On: speech recognition uses the graphics card" : "Off: speech recognition uses the processor"}</span
-      >
+      <span class="setting-desc">
+        {countWords(record)} A driver error during speech recognition would stop it, so it uses the processor instead. Turn
+        this on to use the card anyway. Heliox's voice keeps the card either way.
+      </span>
+      <span class="security-setting-status">
+        {on ? "On: speech recognition uses the graphics card" : "Off: speech recognition uses the processor"}
+      </span>
       {#if note}<span class="setting-desc" aria-live="polite">{note}</span>{/if}
     </div>
     <button

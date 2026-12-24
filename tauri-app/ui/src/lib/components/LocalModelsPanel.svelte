@@ -144,10 +144,10 @@
             <strong>{model.name}</strong>
             {#if detail(model)}<small>{detail(model)}</small>{/if}
             {#if model.last_fault?.message}
-              <small class="fault"
-                >Last problem{model.last_fault.at ? ` at ${model.last_fault.at.replace("T", " ")}` : ""}: {model
-                  .last_fault.message}</small
-              >
+              <small class="fault">
+                Last problem{model.last_fault.at ? ` at ${model.last_fault.at.replace("T", " ")}` : ""}: {model
+                  .last_fault.message}
+              </small>
             {/if}
           </div>
           <span class="state {tone(model)}">{stateWords(model)}</span>

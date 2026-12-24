@@ -298,16 +298,18 @@
       <AppAccess place="live" askedBy="live-ask" />
       <div class="ask-buttons">
         {#if cfg.enabled}
-          <button type="button" class="plain primary" disabled={mode === ""} onclick={() => endAsking(false)}
-            >{$_("live_access.done")}</button
-          >
+          <button type="button" class="plain primary" disabled={mode === ""} onclick={() => endAsking(false)}>
+            {$_("live_access.done")}
+          </button>
         {:else}
           <button
             type="button"
             class="plain primary"
             disabled={saving || mode === ""}
-            onclick={() => void endAsking(true)}>{$_("live_access.turn_on")}</button
+            onclick={() => void endAsking(true)}
           >
+            {$_("live_access.turn_on")}
+          </button>
           <button type="button" class="plain" onclick={() => endAsking(false)}>{$_("live_access.not_now")}</button>
         {/if}
       </div>
@@ -341,10 +343,10 @@
         checked={learnsTiming}
         onchange={(e) => save({ personal_timing: (e.currentTarget as HTMLInputElement).checked }, e)}
       />
-      <span
-        >Learn how long you pause in the middle of a sentence, so it waits for a real break instead of cutting in while
-        you think. Risky commands still get flagged at the first short pause.</span
-      >
+      <span>
+        Learn how long you pause in the middle of a sentence, so it waits for a real break instead of cutting in while
+        you think. Risky commands still get flagged at the first short pause.
+      </span>
     </label>
     {#if timing && learnsTiming}
       <div class="timing" data-testid="live-timing">
@@ -367,10 +369,10 @@
       {#if mode === "only"}
         <span>{$_("live_access.field_only")}</span>
       {:else}
-        <span
-          >The text field you're typing in{readsFocusedText ? "" : " (not available on this system)"}. Never password
-          fields, password managers, Heliox itself, or the apps listed below.</span
-        >
+        <span>
+          The text field you're typing in{readsFocusedText ? "" : " (not available on this system)"}. Never password
+          fields, password managers, Heliox itself, or the apps listed below.
+        </span>
       {/if}
     </label>
     {#if cfg.read_focused_text && reader?.message}
@@ -411,11 +413,11 @@
         checked={cfg.grounded_checks === true}
         onchange={(e) => save({ grounded_checks: (e.currentTarget as HTMLInputElement).checked }, e)}
       />
-      <span
-        >Check what you write against your own calendar, to-dos and reminders: a plan on top of a meeting, or the wrong
+      <span>
+        Check what you write against your own calendar, to-dos and reminders: a plan on top of a meeting, or the wrong
         day for something you have booked. Clashes and named events are checked by Heliox itself;
-        {cfg.grounded_model || "qwen3.5:4b"} in Ollama, on this computer, helps with paraphrases if it is installed.</span
-      >
+        {cfg.grounded_model || "qwen3.5:4b"} in Ollama, on this computer, helps with paraphrases if it is installed.
+      </span>
     </label>
   </div>
 

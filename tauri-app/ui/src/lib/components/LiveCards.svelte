@@ -54,14 +54,16 @@
                   size={15}
                 />{:else}<Lightbulb size={15} />{/if}
             </span>
-            <strong class="title"
-              ><span class="sr-only">{`${URGENCY_WORDS[card.urgency] ?? ""} `}</span>{card.title}</strong
-            >
+            <strong class="title">
+              <span class="sr-only">{`${URGENCY_WORDS[card.urgency] ?? ""} `}</span>{card.title}
+            </strong>
             {#if card.app}<span class="app" data-testid="live-card-app">{card.app}</span>{/if}
             {#if note}<span class="note">{note}</span>{:else if card.spoken}<span
                 class="said"
-                data-testid="live-card-said">Said aloud</span
-              >{/if}
+                data-testid="live-card-said"
+              >
+                Said aloud
+              </span>{/if}
             <button
               type="button"
               class="close"

@@ -219,9 +219,9 @@
     <div class="queued-tasks" aria-label="Queued tasks">
       {#each $session.queuedTasks.filter((task) => task.sessionId === $session.activeSessionId) as task (task.taskId)}
         <div class="queued-task">
-          <span class="queued-task-label" title={task.input}
-            >{task.status === "running" ? "Running" : "Queued"}: {task.input}</span
-          >
+          <span class="queued-task-label" title={task.input}>
+            {task.status === "running" ? "Running" : "Queued"}: {task.input}
+          </span>
           {#if task.status === "queued" && task.resumeToken}
             <button
               type="button"

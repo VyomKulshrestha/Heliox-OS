@@ -216,12 +216,12 @@
             <strong>{host.name}</strong>
             <span>{host.username}@{host.hostname}:{host.port}</span>
           </button>
-          <span class:ready={host.has_private_key} class="key-state"
-            >{host.has_private_key ? "Key ready" : "No key"}</span
-          >
-          <button class="secondary" type="button" disabled={busy || !enabled} onclick={() => testHost(host.name)}
-            >Test</button
-          >
+          <span class:ready={host.has_private_key} class="key-state">
+            {host.has_private_key ? "Key ready" : "No key"}
+          </span>
+          <button class="secondary" type="button" disabled={busy || !enabled} onclick={() => testHost(host.name)}>
+            Test
+          </button>
           <button class="danger" type="button" disabled={busy} onclick={() => remove(host.name)}>
             {confirmDelete === host.name ? `Confirm remove` : "Remove"}
           </button>

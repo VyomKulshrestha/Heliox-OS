@@ -95,8 +95,10 @@
         on:click={togglePin}
         aria-pressed={pinned}
         aria-label={pinned ? "Unpin widget" : "Pin widget"}
-        title={pinned ? "Unpin" : "Pin"}><Pin size={15} /></button
+        title={pinned ? "Unpin" : "Pin"}
       >
+        <Pin size={15} />
+      </button>
     </div>
   </div>
   {#if !sensorsAvailable}
