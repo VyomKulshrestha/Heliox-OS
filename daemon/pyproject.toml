@@ -48,7 +48,7 @@ dependencies = [
     "keyring>=25.0",
     "psutil>=5.9",
     "tiktoken>=0.7",
-    "numpy==2.2.6",
+    "numpy==2.4.6",
     "scipy>=1.14.1,<1.16",
     "scikit-learn>=1.3.0",
     "river==0.23.0",
