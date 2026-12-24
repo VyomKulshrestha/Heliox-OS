@@ -34,6 +34,7 @@ if os.environ.get("HELIOX_REAL_VOICE_MODELS") != "1":
 from pilot.config import PilotConfig  # noqa: E402
 from pilot.security import credential_store  # noqa: E402
 from pilot.system import system_guard  # noqa: E402  (takes the real SMTP classes before any test replaces them)
+from tests.gate_learner import gate_learner_restored  # noqa: E402
 
 if os.environ.get("HELIOX_TEST_GPU") != "1":
     # nvidia-smi is the driver's own program and reads the card whatever CUDA_VISIBLE_DEVICES says. The GPU arbiter
@@ -344,12 +345,22 @@ def _card_lookups_in_line(monkeypatch, request):
 def _world_model_outcomes_forgotten():
     """The daemon's risk gate is one per process: what one test's checks taught it (a mismatch, an approval) must not
     pause a plan in the next test (pilot.security.outcome_evidence)."""
-    yield
+    with gate_learner_restored():
+        yield
     risk_gate = sys.modules.get("pilot.security.risk_gate")  # never imported by this fixture itself
     if risk_gate is not None and risk_gate._gate is not None:
         from pilot.security.outcome_evidence import OutcomeEvidence
 
         risk_gate._gate._history = OutcomeEvidence()
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _learner_of_a_test_daemon_detached():
+    """A daemon started in a test attaches its learner to the process's one risk gate. It goes with the test, or with
+    the file for a daemon the file shares: a ledger one file fills with steps that went wrong (test_start_loop_steps)
+    must not pause a plan in the next."""
+    with gate_learner_restored():
+        yield
 
 
 @pytest.fixture(autouse=True)
