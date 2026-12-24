@@ -20,11 +20,31 @@ DOCUMENT = "word/document.xml"
 
 
 def document_xml(*paragraphs: str) -> bytes:
-    body = "".join(f"<w:p><w:r><w:t>{text}</w:t></w:r></w:p>" for text in paragraphs)
+    return document_of("".join(f"<w:p><w:r><w:t>{text}</w:t></w:r></w:p>" for text in paragraphs))
+
+
+def document_of(body: str) -> bytes:
     return (
         f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
         f'<w:document xmlns:w="{W}"><w:body>{body}</w:body></w:document>'
     ).encode()
+
+
+# What Word writes around text: properties, a tab stop, a tab, a line break, a field's code, a
+# deleted word, a picture's position, a character written as a number.
+FORMATTED = (
+    '<w:p><w:pPr><w:pStyle w:val="Title"/><w:tabs><w:tab w:val="left" w:pos="720"/></w:tabs>'
+    "<w:rPr><w:b/></w:rPr></w:pPr>"
+    '<w:proofErr w:type="spellStart"/><w:r><w:rPr><w:b/></w:rPr>'
+    "<w:t>R&amp;D: 3 &lt; 5 &gt; 2</w:t></w:r></w:p>\n"
+    '<w:p><w:r><w:t xml:space="preserve">Caf&#233; </w:t></w:r>'
+    "<w:r><w:t>&quot;Köln&quot;</w:t><w:tab/>"
+    "<w:t>it&apos;s &#x1F44B;</w:t><w:br/><w:t>東京</w:t></w:r></w:p>\n"
+    "<w:p/>"
+    "<w:p><w:r><w:instrText>PAGE</w:instrText><w:delText>gone</w:delText></w:r>"
+    "<w:r><w:drawing><wp:posOffset>914400</wp:posOffset></w:drawing>"
+    "<w:t>&amp;lt; stays</w:t></w:r></w:p>"
+)
 
 
 def archive(entries: dict[str, bytes], method: int = zipfile.ZIP_DEFLATED) -> bytes:
@@ -212,6 +232,7 @@ def fixtures() -> dict[str, bytes]:
         "non_ascii.docx": archive(
             {DOCUMENT: document_xml("Grüße aus Köln, 東京 и Київ.", "مرحبا 👋")}
         ),
+        "formatted.docx": archive({DOCUMENT: document_of(FORMATTED)}),
         "truncated.docx": plain[: len(plain) // 2],
         # The only entries climb out of the folder; one of them ends in the name the app looks for.
         "climbs_out.docx": archive(

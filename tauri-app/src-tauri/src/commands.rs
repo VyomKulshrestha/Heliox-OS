@@ -1024,6 +1024,108 @@ fn is_ole_file(file: &mut std::fs::File) -> std::io::Result<bool> {
     Ok(start == *b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1")
 }
 
+/// The text of a Word document's XML: what is in its text elements, with a line break after each paragraph, and a tab
+/// or a line break where the text has one. None when the XML ends inside a tag. Text past MAX_TEXT_BYTES is not
+/// collected (the caller refuses it by its length).
+fn word_text(xml: &str) -> Option<String> {
+    let mut text = String::new();
+    let mut in_text = false;
+    let mut in_properties = false; // <w:tab> there is a tab stop, not a tab
+    let mut rest = xml;
+    while let Some(open) = rest.find('<') {
+        if in_text {
+            push_decoded(&mut text, &rest[..open]);
+        }
+        if text.len() > MAX_TEXT_BYTES {
+            break;
+        }
+        rest = &rest[open..];
+        if let Some(comment) = rest.strip_prefix("<!--") {
+            rest = &comment[comment.find("-->")? + 3..];
+            continue;
+        }
+        if let Some(literal) = rest.strip_prefix("<![CDATA[") {
+            let end = literal.find("]]>")?;
+            if in_text {
+                text.push_str(&literal[..end]);
+            }
+            rest = &literal[end + 3..];
+            continue;
+        }
+        let end = tag_end(rest)?;
+        let tag = &rest[1..end];
+        rest = &rest[end + 1..];
+        let empty = tag.ends_with('/');
+        let name = tag
+            .split(|c: char| c.is_whitespace())
+            .next()
+            .unwrap_or("")
+            .trim_end_matches('/');
+        match name {
+            "w:t" | "m:t" => in_text = !empty,
+            "/w:t" | "/m:t" => in_text = false,
+            "w:pPr" => in_properties = !empty,
+            "/w:pPr" => in_properties = false,
+            "/w:p" => text.push('\n'),
+            "w:p" if empty => text.push('\n'),
+            "w:tab" if !in_properties => text.push('\t'),
+            "w:br" | "w:cr" => text.push('\n'),
+            _ => {}
+        }
+    }
+    Some(text)
+}
+
+/// Where the tag that `xml` starts with ends: the first ">" outside an attribute's quotes.
+fn tag_end(xml: &str) -> Option<usize> {
+    let mut quote = None;
+    xml.bytes().position(|byte| {
+        match quote {
+            Some(open) if byte == open => quote = None,
+            Some(_) => {}
+            None if byte == b'"' || byte == b'\'' => quote = Some(byte),
+            None => return byte == b'>',
+        }
+        false
+    })
+}
+
+/// `raw` with its XML entities as the characters they stand for. One that XML does not know stays as it is written.
+fn push_decoded(text: &mut String, raw: &str) {
+    let mut rest = raw;
+    while let Some(start) = rest.find('&') {
+        text.push_str(&rest[..start]);
+        rest = &rest[start..];
+        let decoded = rest
+            .bytes()
+            .take(12) // longer than any of them
+            .position(|byte| byte == b';')
+            .and_then(|end| Some((entity(&rest[1..end])?, end + 1)));
+        let (character, length) = decoded.unwrap_or(('&', 1));
+        text.push(character);
+        rest = &rest[length..];
+    }
+    text.push_str(rest);
+}
+
+fn entity(name: &str) -> Option<char> {
+    match name {
+        "amp" => Some('&'),
+        "lt" => Some('<'),
+        "gt" => Some('>'),
+        "quot" => Some('"'),
+        "apos" => Some('\''),
+        _ => {
+            let number = name.strip_prefix('#')?;
+            let code = match number.strip_prefix('x') {
+                Some(hex) => u32::from_str_radix(hex, 16),
+                None => number.parse(),
+            };
+            char::from_u32(code.ok()?)
+        }
+    }
+}
+
 fn document_text(path: &str) -> Result<String, FileProblem> {
     let extension = std::path::Path::new(path)
         .extension()
@@ -1044,25 +1146,8 @@ fn document_text(path: &str) -> Result<String, FileProblem> {
         let document_xml = archive.by_name("word/document.xml").map_err(zip_problem)?;
         let xml_content = read_up_to(document_xml, MAX_XML_BYTES, ProblemKind::Damaged)?;
 
-        let mut text = String::new();
-        let mut in_tag = false;
-        let mut tag_name = String::new();
-        for c in xml_content.chars() {
-            if c == '<' {
-                in_tag = true;
-                tag_name.clear();
-            } else if c == '>' {
-                in_tag = false;
-                if tag_name.starts_with("w:p") {
-                    text.push('\n');
-                }
-            } else if in_tag {
-                tag_name.push(c);
-            } else {
-                text.push(c);
-            }
-        }
-        Ok(text)
+        word_text(&xml_content)
+            .ok_or_else(|| problem(ProblemKind::Damaged, "word/document.xml ends inside a tag"))
     } else {
         let file = std::fs::File::open(path).map_err(|e| {
             problem(
@@ -1356,7 +1441,7 @@ mod tests {
     fn a_word_document_gives_its_paragraphs_in_order() {
         assert_eq!(
             text_of_fixture("plain.docx").unwrap(),
-            "\nHeliox reads this sentence.\nThe second paragraph."
+            "Heliox reads this sentence.\nThe second paragraph.\n"
         );
     }
 
@@ -1364,8 +1449,35 @@ mod tests {
     fn a_word_document_keeps_letters_outside_ascii() {
         assert_eq!(
             text_of_fixture("non_ascii.docx").unwrap(),
-            "\nGrüße aus Köln, 東京 и Київ.\nمرحبا 👋"
+            "Grüße aus Köln, 東京 и Київ.\nمرحبا 👋\n"
         );
+    }
+
+    /// Properties, field codes, deleted words and a picture's position are not part of the text.
+    #[test]
+    fn a_word_document_gives_its_text_without_its_formatting() {
+        assert_eq!(
+            text_of_fixture("formatted.docx").unwrap(),
+            "R&D: 3 < 5 > 2\nCafé \"Köln\"\tit's 👋\n東京\n\n&lt; stays\n"
+        );
+    }
+
+    #[test]
+    fn word_xml_is_read_by_its_tags() {
+        let read = |xml: &str| word_text(xml);
+        assert_eq!(read("<w:t a='>' b=\">\">x</w:t>").as_deref(), Some("x"));
+        assert_eq!(
+            read("<w:t>a<!-- <w:t>no --><![CDATA[&<b>]]></w:t>").as_deref(),
+            Some("a&<b>")
+        );
+        assert_eq!(read("<w:t/>no<w:tbl>no</w:tbl>").as_deref(), Some(""));
+        assert_eq!(
+            read("<w:t>&nbsp; & &#0x; &#xD800; é;</w:t>").as_deref(),
+            Some("&nbsp; & &#0x; &#xD800; é;")
+        );
+        for unfinished in ["<w:t>a</w:t", "<!-- a", "<w:t><![CDATA[a", "<w:t a=\">"] {
+            assert_eq!(read(unfinished), None, "{unfinished}");
+        }
     }
 
     #[test]
