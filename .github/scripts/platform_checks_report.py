@@ -1,6 +1,6 @@
 """What the real checks said, in one table, and a failing job when one failed that is not a recorded gap.
 
-    GH_TOKEN=... python3 platform_checks_report.py --repo OWNER/NAME --run RUN_ID \
+    GITHUB_TOKEN=... python3 platform_checks_report.py --repo OWNER/NAME --run RUN_ID \
         --known-gaps daemon/tests/platform_real/known_gaps.json --jobs "Platform readers" "First run" ...
     python3 platform_checks_report.py --folder LOGS --known-gaps ... --jobs ...   # logs already on disk
 
@@ -22,12 +22,13 @@ in the summary, so that it is taken off the list.
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import os
 import re
-import subprocess
 import sys
 import time
+import urllib.request
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -40,6 +41,11 @@ SCRIPT = re.compile(r"platform_real/([\w-]+\.(?:py|sh))")
 ERROR = "##[error]"
 # The last step of "Real faults" fails its job when a step above failed; that step's own lines are what is reported.
 SUMMED_UP = "These checks printed a FAIL line or did not finish:"
+API = "https://api.github.com"
+BUDGET = 480.0  # seconds for every read together; the job itself has 15 minutes
+LOG_SECONDS = 30.0  # for one log, its tries and pauses included
+PAUSES = (3.0, 7.0)  # before the second and the third try
+SOCKET_SECONDS = 10.0
 RANK = {"PASS": 0, "SKIP": 1, "FAIL": 2}
 WORD = {"PASS": "passed", "SKIP": "skipped", "FAIL": "failed"}
 
@@ -85,16 +91,13 @@ def read_log(job: str, text: str) -> list[Result]:
     return list(found.values())
 
 
-def read_job(job: dict, text: str | None) -> list[Result]:
+def read_job(job: dict, text: str | None, problem: str = "") -> list[Result]:
     name, conclusion = str(job["name"]), str(job.get("conclusion") or "not finished")
     if conclusion == "skipped":
         return []
     if text is None:
-        return [
-            Result(
-                name, "job: log", "FAIL", f"its log could not be read (the job ended: {conclusion})"
-            )
-        ]
+        why = f"its log could not be read (the job ended: {conclusion})"
+        return [Result(name, "job: log", "FAIL", f"{why}: {problem}" if problem else why)]
     results = read_log(name, text)
     if conclusion != "success" and not any(result.state == "FAIL" for result in results):
         results.append(Result(name, "job: result", "FAIL", f"the job ended: {conclusion}"))
@@ -191,25 +194,75 @@ def report(results: list[Result], gaps: list[dict]) -> tuple[str, list[Result]]:
     return "\n".join(lines), unknown
 
 
-def gh(path: str, *more: str, attempts: int = 5, pause: float = 20.0) -> str | None:
-    """An answer of GitHub's API through the runner's ``gh``; None after ``attempts`` failures."""
-    for attempt in range(attempts):
-        if attempt:
-            time.sleep(pause)
-        try:
-            done = subprocess.run(
-                ["gh", "api", path, *more], capture_output=True, timeout=120, check=False
+class Unreadable(Exception):
+    """An address that could not be read, with the last error's text."""
+
+
+class GitHub:
+    """Reads GitHub's REST API with the job's token, within a budget of seconds for the whole report.
+
+    Straight over HTTP and not through ``gh``: some of its versions refuse to print a log that holds terminal colours.
+    A log's address answers with a redirect to a signed address on another host. The token is an unredirected header,
+    so it goes to the first host only."""
+
+    def __init__(
+        self,
+        token: str,
+        opener=None,
+        clock=time.monotonic,
+        sleep=time.sleep,
+        budget: float = BUDGET,
+    ) -> None:
+        self._token = token
+        self._open = (opener or urllib.request.build_opener()).open
+        self._clock, self._sleep = clock, sleep
+        self._budget = budget
+        self._end = clock() + budget
+
+    def read(self, path: str) -> str:
+        """The text at ``path``; Unreadable after three tries, LOG_SECONDS, or the end of the whole budget."""
+        end = min(self._end, self._clock() + LOG_SECONDS)
+        error = f"the report's {self._budget:.0f} s were used up before it was asked for"
+        for pause in (0.0, *PAUSES):
+            if self._clock() + pause >= end:
+                break
+            if pause:
+                self._sleep(pause)
+            try:
+                return self._once(path, end)
+            except (OSError, http.client.HTTPException) as problem:  # urllib's errors are OSErrors
+                error = f"{type(problem).__name__}: {problem}"
+                print(f"{path}: {error[:300]}", flush=True)
+        raise Unreadable(error[:300])
+
+    def _once(self, path: str, end: float) -> str:
+        request = urllib.request.Request(
+            f"{API}/{path}", headers={"Accept": "application/vnd.github+json"}
+        )
+        request.add_unredirected_header("Authorization", f"Bearer {self._token}")
+        parts = []
+        with self._open(
+            request, timeout=max(1.0, min(SOCKET_SECONDS, end - self._clock()))
+        ) as answer:
+            while part := answer.read(1 << 16):
+                parts.append(part)
+                if self._clock() >= end:
+                    raise TimeoutError("the answer was still arriving when its time was up")
+        return b"".join(parts).decode("utf-8", "replace")
+
+    def jobs(self, repo: str, run: str) -> list[dict]:
+        found: list[dict] = []
+        for page in range(1, 11):
+            answer = json.loads(
+                self.read(f"repos/{repo}/actions/runs/{run}/jobs?per_page=100&page={page}")
             )
-        except subprocess.TimeoutExpired:
-            print(f"{path}: no answer in 120 s", flush=True)
-            continue
-        if done.returncode == 0:
-            return done.stdout.decode("utf-8", "replace")
-        print(f"{path}: {done.stderr.decode('utf-8', 'replace').strip()[:300]}", flush=True)
-    return None
+            found += answer["jobs"]
+            if not answer["jobs"] or len(found) >= answer["total_count"]:
+                break
+        return found
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None, github: GitHub | None = None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--repo")
     parser.add_argument("--run")
@@ -219,21 +272,19 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     gaps = load_gaps(args.known_gaps)
 
-    if args.folder:
+    results: list[Result] = []
+    github = None if args.folder else github or GitHub(os.environ["GITHUB_TOKEN"])
+    if github is None:
         jobs = json.loads((args.folder / "jobs.json").read_text(encoding="utf-8"))
     else:
-        listed = gh(
-            f"repos/{args.repo}/actions/runs/{args.run}/jobs?per_page=100",
-            "--paginate",
-            "--jq",
-            ".jobs[]",
-        )
-        if listed is None:
-            print("::error::The run's jobs could not be listed, so its checks were not read.")
-            return 1
-        jobs = [json.loads(line) for line in listed.splitlines() if line.strip()]
+        try:
+            jobs = github.jobs(args.repo, args.run)
+        except (Unreadable, ValueError, KeyError) as problem:
+            results.append(
+                Result("This run", "job: list", "FAIL", f"its jobs could not be listed: {problem}")
+            )
+            jobs, args.jobs = [], []
 
-    results: list[Result] = []
     for prefix in args.jobs:
         named = [job for job in jobs if str(job["name"]).startswith(prefix)]
         if not named:
@@ -241,14 +292,18 @@ def main(argv: list[str] | None = None) -> int:
                 Result(prefix, "job: listed", "FAIL", "the run has no job whose name starts so")
             )
         for job in named:
-            if args.folder:
+            text, problem = None, ""
+            if job.get("conclusion") == "skipped":
+                pass
+            elif github is None:
                 log = args.folder / f"{job['id']}.log"
                 text = log.read_text(encoding="utf-8") if log.exists() else None
-            elif job.get("conclusion") == "skipped":
-                text = ""
             else:
-                text = gh(f"repos/{args.repo}/actions/jobs/{job['id']}/logs")
-            results += read_job(job, text)
+                try:
+                    text = github.read(f"repos/{args.repo}/actions/jobs/{job['id']}/logs")
+                except Unreadable as unreadable:
+                    problem = str(unreadable)
+            results += read_job(job, text, problem)
 
     summary, unknown = report(results, gaps)
     target = os.environ.get("GITHUB_STEP_SUMMARY")

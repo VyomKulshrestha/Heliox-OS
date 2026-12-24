@@ -1598,7 +1598,7 @@ jobs:
   platform-checks-report:
     name: Platform checks (every failure said)
     needs: [platform-readers, first-run, first-run-voice-linux, update-path, real-removal, rust-macos, real-faults, app-launch]
-    if: ${{ !cancelled() }}
+    if: always() # also when one of them failed, was cancelled or ran out of time: that is what it reports
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -1609,7 +1609,7 @@ jobs:
 
       - name: Every check on every system, and the failures no known gap covers
         env:
-          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: >
           python3 .github/scripts/platform_checks_report.py --repo "$GITHUB_REPOSITORY" --run "$GITHUB_RUN_ID"
           --known-gaps daemon/tests/platform_real/known_gaps.json

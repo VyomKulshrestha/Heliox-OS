@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import email.message
 import importlib.util
+import io
 import json
 import sys
+import urllib.request
+import urllib.response
 from pathlib import Path
 
 import pytest
@@ -128,4 +132,95 @@ def test_every_job_that_is_allowed_to_fail_is_reported():
     prefixes = script.split("--jobs", 1)[1].split('"')[1::2]
     for key in reporter["needs"]:
         assert any(jobs[key]["name"].startswith(prefix) for prefix in prefixes), key
+    # Its own log, still being written while it runs, is not among those it reads; and it runs whatever they ended with.
+    assert not any(reporter["name"].startswith(prefix) for prefix in prefixes)
+    assert reporter["if"] == "always()" and "GITHUB_TOKEN" in reporter["steps"][-1]["env"]
+    assert reporter["timeout-minutes"] * 60 > checks.BUDGET + checks.LOG_SECONDS
     assert "continue-on-error" not in reporter and reporter["permissions"] == {"contents": "read", "actions": "read"}
+
+
+class Web(urllib.request.HTTPSHandler):
+    """The HTTPS layer under urllib: answers from a table, counts the seconds, and keeps what each host was sent.
+    urllib's own redirect and error handling run above it."""
+
+    def __init__(self, answers: dict[str, tuple[int, str]], seconds: float = 1.0) -> None:
+        super().__init__()
+        self.answers, self.seconds, self.now = answers, seconds, 0.0
+        self.sent: list[tuple[str, str | None]] = []
+
+    def https_open(self, request):
+        self.now += self.seconds
+        self.sent.append((request.full_url, request.get_header("Authorization")))
+        status, body = self.answers.get(request.full_url, (404, "Not Found"))
+        headers = email.message.Message()
+        if status == 302:
+            headers["Location"], body = body, ""
+        answer = urllib.response.addinfourl(io.BytesIO(body.encode("utf-8")), headers, request.full_url, status)
+        answer.msg = "status"
+        return answer
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+    def github(self, budget: float = 480.0):
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), self)
+        return checks.GitHub("the-token", opener, clock=lambda: self.now, sleep=self.sleep, budget=budget)
+
+
+RUN = f"{checks.API}/repos/o/r/actions/runs/5/jobs?per_page=100&page=1"
+SIGNED = "https://logs.example/7?sig=abc"
+
+
+def log_address(job: int) -> str:
+    return f"{checks.API}/repos/o/r/actions/jobs/{job}/logs"
+
+
+def listed(*ids: int) -> tuple[int, str]:
+    jobs = [{"id": n, "name": f"Platform readers ({n})", "conclusion": "success"} for n in ids]
+    return 200, json.dumps({"total_count": len(jobs), "jobs": jobs})
+
+
+def run_report(web, tmp_path, monkeypatch, budget: float = 480.0) -> tuple[int, str]:
+    (tmp_path / "gaps.json").write_text("[]", "utf-8")
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary.md"))
+    call = ["--repo", "o/r", "--run", "5", "--known-gaps", str(tmp_path / "gaps.json"), "--jobs", "Platform readers"]
+    code = checks.main(call, github=web.github(budget))
+    return code, (tmp_path / "summary.md").read_text("utf-8")
+
+
+def test_a_log_with_terminal_colours_is_read_and_the_token_stays_with_github(tmp_path, monkeypatch):
+    coloured = log("\x1b[36;1mCHECK echoed/script: FAIL\x1b[0m", "\x1b[31mred\x1b[0m", "CHECK a: PASS")
+    web = Web({RUN: listed(7), log_address(7): (302, SIGNED), SIGNED: (200, coloured)})
+    assert web.github().read("repos/o/r/actions/jobs/7/logs") == coloured
+    web.sent.clear()
+    code, summary = run_report(web, tmp_path, monkeypatch)
+    assert code == 0 and "1 passed, 0 failed" in summary and "echoed/script" not in summary
+    assert web.sent == [(RUN, "Bearer the-token"), (log_address(7), "Bearer the-token"), (SIGNED, None)]
+
+
+@pytest.mark.parametrize("status", [404, 503])
+def test_an_unreadable_log_is_named_within_seconds_and_the_others_are_still_reported(
+    status, tmp_path, monkeypatch, capsys
+):
+    web = Web({RUN: listed(7, 8), log_address(7): (status, "no"), log_address(8): (200, log("CHECK b: PASS"))})
+    code, summary = run_report(web, tmp_path, monkeypatch)
+    assert code == 1 and "| b | passed |" in summary
+    error = next(line for line in capsys.readouterr().out.splitlines() if line.startswith("::error::"))
+    assert error.startswith("::error::Platform readers (7): job: log: its log could not be read")
+    assert f"HTTP Error {status}" in error
+    assert [url for url, _token in web.sent].count(log_address(7)) == 3
+    assert web.now == 1 + (3 + sum(checks.PAUSES)) + 1  # the list, three tries with their pauses, the other log
+
+
+def test_the_whole_report_ends_within_its_budget_when_nothing_can_be_read(tmp_path, monkeypatch):
+    ids = range(1, 24)
+    web = Web({RUN: listed(*ids)}, seconds=checks.SOCKET_SECONDS)
+    code, summary = run_report(web, tmp_path, monkeypatch, budget=100.0)
+    assert code == 1 and web.now <= 100.0 + checks.SOCKET_SECONDS
+    assert all(f"| Platform readers ({n}) | job: log |" in summary for n in ids)
+    assert "the report's 100 s were used up before it was asked for" in summary
+
+
+def test_a_run_whose_jobs_cannot_be_listed_fails_and_says_so(tmp_path, monkeypatch):
+    code, summary = run_report(Web({}), tmp_path, monkeypatch)
+    assert code == 1 and "its jobs could not be listed: HTTPError: HTTP Error 404" in summary
