@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -92,3 +93,20 @@ def test_current_source_documentation_matches_runtime_contracts() -> None:
     assert len(handler_counts) == 1
     assert f"**{handler_counts[0]} WebSocket RPC methods**" in ipc
     assert f"**{action_count} action" in ipc
+
+
+def test_ipc_tier_table_matches_the_capability_catalog() -> None:
+    repo_root = Path(__file__).resolve().parents[2]
+    catalog = json.loads((repo_root / "capabilities.json").read_text(encoding="utf-8"))
+    ipc = (repo_root / "IPC_MESSAGE_FORMATS.md").read_text(encoding="utf-8")
+    in_catalog: dict[str, list[str]] = {}
+    for action in catalog["actions"]:
+        in_catalog.setdefault(action["permission"]["name"], []).append(action["id"])
+
+    rows = re.findall(r"^\| (Read-only|User write|System modify|Destructive) \((\d+)\) \| (.+) \|$", ipc, re.MULTILINE)
+    in_table = {
+        label.lower().replace("-", "_").replace(" ", "_"): re.findall(r"`(\w+)`", ids) for label, _, ids in rows
+    }
+
+    assert {tier: sorted(ids) for tier, ids in in_table.items()} == {t: sorted(i) for t, i in in_catalog.items()}
+    assert [int(count) for _, count, _ in rows] == [len(ids) for ids in in_table.values()]
