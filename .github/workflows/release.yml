@@ -95,8 +95,18 @@ jobs:
             fi
           done
 
+      # From the workflow's own commit: the release tag checked out above can be older than the file.
+      - name: Checkout the release tools' versions and hashes
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/requirements
+          path: release-tools
+
       - name: Install packaging tools
-        run: python -m pip install --disable-pip-version-check build==1.6.1 twine==7.0.0
+        run: >-
+          python -m pip install --disable-pip-version-check
+          --require-hashes -r release-tools/.github/requirements/release-tools.txt
 
       - name: Build and validate daemon distributions
         working-directory: daemon
@@ -120,6 +130,12 @@ jobs:
     runs-on: ubuntu-latest
     environment: pypi
     steps:
+      - name: Checkout the release tools' versions and hashes
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/requirements
+
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -145,14 +161,16 @@ jobs:
             echo "already_published=false" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Install the upload tool
+        if: steps.pypi.outputs.already_published != 'true'
+        run: python -m pip install --disable-pip-version-check --require-hashes -r .github/requirements/release-tools.txt
+
       - name: Publish to PyPI
         if: steps.pypi.outputs.already_published != 'true'
         env:
           TWINE_USERNAME: __token__
           TWINE_PASSWORD: ${{ secrets.PYPI_API_TOKEN }}
-        run: |
-          python -m pip install --disable-pip-version-check twine==7.0.0
-          python -m twine upload --verbose dist/*
+        run: python -m twine upload --verbose dist/*
 
   build-tauri:
     name: Build ${{ matrix.label }} installer
