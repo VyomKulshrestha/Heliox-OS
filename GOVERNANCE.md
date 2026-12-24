@@ -39,9 +39,9 @@ stay free and open source, under the same licence as the rest of Heliox:
 - the checks after each action;
 - undo, and everything it keeps to put things back;
 - signed task receipts, and the command that verifies them;
-- the choice of which apps the companion reads: with "Every app except these", an app on the list is not read; with
-  "Only these apps", an app that is not on the list is not read; and in both, password fields, password managers and
-  Heliox's own window are never read;
+- the choice of which apps Heliox may read by itself: before you choose, none is read; with "Every app except these",
+  an app on the list is not read; with "Only these apps", an app that is not on the list is not read; and in both,
+  password fields, password managers and Heliox's own window are never read;
 - local models and local speech, with the same standing as cloud ones;
 - exporting and deleting your data (Settings > Your data, and Settings > "Remove Heliox's files");
 - cost caps on model use;

@@ -717,18 +717,19 @@ Every 200 ms it decides, per correction it has noticed, whether to wait, show a 
   or emptying it, waits for the person's approval in the daemon's setting dialog, from any caller (`update_config`
   returns `cancelled` when it is not approved); adding an app applies at once. `app_access` is
   `{mode, problem, reads_nothing, reads_front_window_picture, knows_windows}`: `mode` is `[live] app_mode`, `except` (every app
-  except `excluded_apps`), `only` (only `[live] only_apps`) or `""` (not chosen yet, when Live reads nothing);
+  except `excluded_apps`), `only` (only `[live] only_apps`), `none` (none for now) or `""` (not chosen yet). With the
+  last two Heliox reads no app by itself, for Live or any other reader;
   `problem` is why the choice cannot be used (`settings_unreadable`, `unknown_mode`, `list_unreadable`,
   `list_too_long`, and then nothing is read) or `""`; `reads_front_window_picture` says whether this system can
   picture one window, which is then all the OCR reader reads, in either mode. Where it cannot (Linux), the OCR reader
   reads nothing in `only`, and in `except` reads the screen only while every window on it may be read; `knows_windows`
   says whether this system tells which windows those are (X11 does, Wayland does not, and nothing is read there). An
   app that cannot be named is refused in either mode. `live_status {check_names: true}` adds
-  `app_access.names_front_app`, whether the system can say which app is in front. `live_status {front: true}` fills
+  `app_access.names_front_app`, whether the system can say which app is in front, when the mode is `except` or `only`. `live_status {front: true}` fills
   `last_app` also while Live is off, with the app behind Heliox's window (`""` on Linux).
 - `live_set` takes any of `enabled`, `paused` (this session only), `level` (`quiet`, `balanced`, `proactive`),
   `read_focused_text`, `ocr_fallback`, `listen_to_speech`, `personal_timing`, `grounded_checks`, `grounded_model`
-  (an Ollama model name), `muted_kinds`, `app_mode` (`except`, `only`), `only_apps` (up to 50 names of 1 to 80
+  (an Ollama model name), `muted_kinds`, `app_mode` (`except`, `only`, `none`), `only_apps` (up to 50 names of 1 to 80
   characters; a change that lets Heliox read an app it could not read before waits for the person's approval, as
   taking an app off `excluded_apps` does), `reset_timing: true` (forget the learned pauses) and `unsnooze: <kind>`
   (lift a "not now"), and returns `live_status`, whose `held_back` lists `[{kind, label, sentence, seconds_left}]`
@@ -739,10 +740,11 @@ Every 200 ms it decides, per correction it has noticed, whether to wait, show a 
   shown or held back. `dismissed` on a card that is not urgent ("Not now") also holds that kind back for half an
   hour and returns `held: {kind, sentence, seconds}`, shown in the card's place with an Undo.
 - `live_explain {id?}` -> `{status, text}`: the correction, its detail and its fix, for "why?".
-- `live_consent_record` -> `{status, entries, total}`: what the person agreed Live may read, and when, newest first
+- `live_consent_record` -> `{status, entries, total}`: what the person agreed Heliox may read by itself, and when, newest first
   (at most 200 of `total`). An entry is a line of `live_consent.jsonl` in the data folder: `{at, changed: [{what,
   to?, list?, app?}], live, "screen reading", "may read", "only these apps": [...], "every app except these": [...],
-  how}`. It never holds text read from an app.
+  how, "recorded before"?}`. `recorded before` is on a change after which Heliox reads less, and says what happens to the
+  window names kept until then. It never holds text read from an app.
 
 Notifications: `live_interjection {id, kind, title, message, detail, evidence, fix, fix_kind, urgency, spoken,
 source, app}`, where `fix_kind` is `replace` (corrected text), `command` (a safer command) or `ask` (a request to

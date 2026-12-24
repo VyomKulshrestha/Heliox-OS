@@ -64,6 +64,13 @@ The desktop app used to set itself up in the background as soon as it opened. It
    - **The core decides whether setup succeeded.** When it is in, the app starts the daemon itself and its supervisor watches it from then on; no restart is needed. Not tested in the app; the start through `launch_daemon` after a repair: Run for real on all three systems (CI on e51aead, `real-removal`: `real_repair_through_the_apps_code` passed).
    - **A failed optional group never blocks the app.** The person can retry it on the spot or later, from Settings > Optional parts. The script carrying on past a failed group: Run for real on the owner's Windows machine (12 November); the retry: Fakes only (vitest).
 5. **Once the daemon answers,** the screen asks it for each speech model the person ticked (`speech_model_download`). It keeps the ticks until each has been accepted, across a restart, because the daemon allows one download at a time. Progress then shows in Settings > Voice. The screen also starts the first conversation if the profile is empty (`getting_to_know`: status, then start). Otherwise the daemon offers that conversation later as a card. Fakes only (vitest).
+   Then the setup screen (`SetupWizard.svelte`) takes over. Its third step asks "Which apps may Heliox read?": every app
+   except a list, only the apps listed, or none for now, with nothing preselected. It says what reading means and where
+   what is read goes for the model picked a step earlier. "It stays on this computer" is said only for a model on this
+   computer with no cloud provider behind it. Passing the question over is not an answer: nothing is saved, and Heliox
+   reads no app by itself. An answer is written to `live_consent.jsonl`. Which installs are asked and which carry their
+   old behaviour over: `pilot/live/first_choice.py`. The daemon side: Fakes only (`daemon/tests/test_first_choice.py`,
+   `test_nothing_read_before_a_choice.py`); the screen: Fakes only (vitest).
 6. **Settings > Optional parts** offers every group again, each with its size and source. A group added there is used after Heliox restarts. Fakes only (vitest).
 
 The app can only ask for groups from a fixed list: `group_extras` in `src/setup.rs`. Each version is pinned to the app's own release (`pilot-daemon==<app version>`). `HELIOX_DAEMON_SOURCE` points the install at a local checkout, for development and CI.

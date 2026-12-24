@@ -564,6 +564,10 @@ entry. No launcher reports success merely because a shell command was issued.
 
 ### How often Heliox looks at the screen
 
+Heliox looks at nothing by itself until you have chosen which apps it may read (the first-run screen asks, and
+Settings > Live companion changes it), nor after you choose "None for now": it does not even ask the system which window
+is in front. What follows applies once a choice allows it.
+
 While you are active, Heliox takes a picture of the screen every 3 seconds (the Capture Interval in Settings).
 After a minute with no input and nothing new, the interval doubles with each unchanged look, up to 30 seconds, and
 the first key, pointer movement, change of window or request it is told of brings it back within about a second. While the computer is
@@ -579,6 +583,12 @@ What each reader does with what it captures:
 - Live's screen reader and supervision's read the window in front alone (on Linux as
   [Platform support](PLATFORM_SUPPORT.md) says). Supervision keeps the name of the rule that matched and the scores,
   never the text.
+- The planner's request holds the name and title of the window in front and the names of the last few apps, as far as
+  your choice allows them. It goes to the model you chose: to the provider with a cloud model; with a local one it stays
+  on this computer, unless a cloud provider you also set answers in its place.
+- A request that means the window in front without naming it ("close this window", "what is this page") gets one look
+  at that window's name and title when Heliox does not follow it by itself. Only that request is told, and nothing of it
+  is kept (`ScreenVisionAgent.look_for_request`).
 - A task you asked for learns which app is in front. For an app on the "never" list it learns the name and nothing
   else: no title and no picture. Its text of the screen comes from the window in front alone while such an app has a
   window on the screen, and is left out where one window cannot be pictured. Wayland does not say which windows are
@@ -587,7 +597,8 @@ What each reader does with what it captures:
 Every loop that looks at the screen by itself follows this one rule (`pilot.system.screen_pace`): screen awareness,
 Live, the periodic screen read of supervision, and the samples of a recording you started. The activity timeline has
 no loop of its own; it takes the window names from screen awareness. A look that a task you asked for needs is taken
-when the task needs it.
+when the task needs it, whatever you chose (`ScreenVisionAgent.observe_now` and `read_visible_text_now`, and the reads
+inside a plan's steps). What such a look saw in an app Heliox may not read by itself goes to that task alone.
 
 The table is computed from the rule, not measured, by `daemon/tests/test_screen_pace.py`, which also checks these
 figures. It counts looks in an hour that starts with the last input, on a screen where nothing changes. "No idle
