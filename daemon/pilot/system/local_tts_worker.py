@@ -1576,8 +1576,10 @@ PlayFile = Callable[[Any], Awaitable[None]]  # takes a Piece, a StreamedPiece (o
 # What of a sentence the person heard when Heliox was cut off. A word counts only if it had finished playing this
 # long before the voice stopped: from the person's first sound to silence takes 0.45 to 0.65 s (the barge-in
 # decision, then an 8 ms fade and the device's buffered block), and what Heliox believes it said must never be more
-# than the person heard, so the longer end is taken.
+# than the person heard, so the longer end is taken. That end was taken on a line whose device held 0.09 s
+# (MARGIN_OUTPUT_LATENCY_SECONDS): heard_words puts the open line's own reported latency in its place.
 HEARD_MARGIN_SECONDS = 0.65
+MARGIN_OUTPUT_LATENCY_SECONDS = 0.09
 # The slowest pace a voice says a sentence at, in seconds per letter (spaces counted): English speech runs at about
 # 14 to 16 letters a second, so 10 a second is longer than any sentence takes. Used for a streamed piece whose length
 # is not known yet (SpeechProgress.heard_words).
@@ -1601,6 +1603,7 @@ class SpeechProgress:
     durations: list[float] = field(default_factory=list)  # seconds of each piece that played to the end
     playing: Any = None  # the playback of the piece after them: .position (samples), .sample_rate, .audio
     finished: bool = False
+    output_latency: float | None = None  # the line's, from the last piece played (None: not known)
 
     def played(self) -> tuple[float, float]:
         """(seconds played, seconds of audio made so far) across the pieces."""
@@ -1613,14 +1616,24 @@ class SpeechProgress:
             total += made / rate
         return played, total
 
-    def heard_words(self, margin: float = HEARD_MARGIN_SECONDS) -> int:
-        """How many of the sentence's words had finished playing ``margin`` seconds before the cut. Within a piece a
+    def margin(self) -> float:
+        """HEARD_MARGIN_SECONDS with the output latency of the line the voice really played on."""
+        latency = getattr(self.playing, "output_latency", None)
+        if latency is None:
+            latency = self.output_latency
+        if latency is None:
+            return HEARD_MARGIN_SECONDS
+        return HEARD_MARGIN_SECONDS - MARGIN_OUTPUT_LATENCY_SECONDS + float(latency)
+
+    def heard_words(self, margin: float | None = None) -> int:
+        """How many of the sentence's words had finished playing ``margin`` seconds (self.margin() when None) before
+        the cut. Within a piece a
         word's end is placed in proportion to the letters before it (the voice's pace is about even inside a
         clause); a piece that played to the end counts whole."""
         if self.finished:
             return sum(len(piece.split()) for piece in self.pieces)
         played, _total = self.played()
-        left = played - margin
+        left = played - (self.margin() if margin is None else margin)
         words = 0
         lengths = [*self.durations]
         current = self.playing
@@ -2792,6 +2805,7 @@ class LocalTTSWorkerManager:
                 if progress is not None and progress.playing is not None:
                     current = progress.playing
                     progress.durations.append(playback_samples(current) / max(1, int(current.sample_rate)))
+                    progress.output_latency = getattr(current, "output_latency", None)
                     progress.playing = None
                 self.note_activity()
                 if isinstance(piece, StreamedPiece) and piece.error:

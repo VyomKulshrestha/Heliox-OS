@@ -3,6 +3,7 @@
   import { call } from "../api/daemon";
   import { settings } from "../stores/settings";
   import DataFolderSize from "./DataFolderSize.svelte";
+  import LiveConsentRecord from "./LiveConsentRecord.svelte";
 
   type Store = {
     key: string;
@@ -135,6 +136,9 @@
         {/if}
         <button type="button" aria-label={`Clear ${store.label}`} onclick={() => clear(store)}> Clear </button>
       </li>
+      {#if store.key === "live_consent"}
+        <li class="record"><LiveConsentRecord count={store.items ?? 0} /></li>
+      {/if}
     {/each}
   </ul>
 
@@ -210,6 +214,11 @@
     gap: 8px;
     padding: 10px 20px;
     border-top: 1px solid var(--border);
+  }
+  .rows li.record {
+    display: block;
+    padding-top: 0;
+    border-top: 0;
   }
   .inline-toggle {
     display: inline-flex;

@@ -41,8 +41,11 @@ Replaced:
   the default one in their data folder), the streaming recogniser and Smart Turn from their data folder or the
   Hugging Face cache, Whisper and Kokoro from the Hugging Face cache, all read-only with the hub offline. A model
   the run needs that is not on the computer stops it with its name.
-- The speaker: silent. Output-device latency and the device's own cut-off time on barge-in are therefore not in
-  the numbers, and neither is echo of Heliox's voice into an open microphone.
+- The speaker: silent. `run` and `voice_latency` open the output line once, with silence, before the first turn, and
+  add the latency it reports to every first sound and to the stop time on barge-in (`--output-delay line`, the
+  default); with `--output-delay none`, on a runner, or when the line cannot be opened, no device is in the numbers
+  and the run says so. Echo of Heliox's voice into an open microphone is never in them. Figures from before
+  24 December 2026 do not include the device.
 
 The listener is wired as the server wires its own: the bench reads the server's listener start-up from its source
 and sets the same attributes (turns enter through the server's turn entry point; a sentence split at a pause can
@@ -135,6 +138,25 @@ and one timeline per scenario run under `timelines/<set>/`. A timeline lists eve
 person's first and last word, voice activity, each transcript and its recogniser, wake or follow-up, dispatch,
 planner call, results, cards, when Heliox's voice started, finished or was cut, and approval state.
 
+## The slow end
+
+A median hides the turns people remember. Beside every median of a first sound the bench prints p90, the time nine
+turns in ten were no slower than (the nearest-rank value, so always a turn that happened), and the number of turns it
+rests on. Under 20 turns it prints "- (12 of 20 turns)" instead: with 10 turns only one lies beyond p90, so one odd
+turn would set it; with 20, two do. The rule is `P90_MIN_TURNS` in `tail.py`.
+
+The published figures come from one run per voice on a quiet computer: the voice is the one in the person's settings,
+on the processor unless `CUDA_VISIBLE_DEVICES=0` is set for the run. From the `daemon` folder, first the stub run
+that proves the computer is quiet, then the paid one:
+
+```
+python -m benchmarks.conversation_bench.voice_latency --root <bench root> --only none --model-turns 24 --wait-quiet 10 --out <stub.json>
+python -m benchmarks.conversation_bench.voice_latency --root <bench root> --only none --model-turns 24 --wait-quiet 10 --model configured --paid --max-calls 48 --after-stub <stub.json> --out <run.json>
+```
+
+At its end a run prints the table row for this page and for docs/INTERACTION_MODEL.md and the README's sentence, or
+"Nothing to publish" with the reason (too few quiet turns, or a turn taken under load).
+
 ## The soak
 
 `soak --minutes 120` runs mixed activity (requests, barge-ins, control words, not-addressed speech) on one
@@ -147,15 +169,15 @@ faster and records how far the feed fell behind; timings are then not real).
 ## Running it on each system
 
 The runner is plain Python: paths are built with `pathlib`, WAV files are read with the standard library and
-numpy (no OS audio library), processes are watched with `psutil` when it is installed, and nothing opens an audio
-device. What each system needs for a full run is what the daemon's voice needs:
+numpy (no OS audio library), processes are watched with `psutil` when it is installed, and no
+microphone is opened (the output line is, once and silently, unless `--output-delay none`). What each system needs for a full run is what the daemon's voice needs:
 
 - All systems: the daemon's virtual environment with the voice extras (`sherpa-onnx`, `onnxruntime`, the
   streaming model, Smart Turn, `faster-whisper`; Parakeet files if `final_pass = "parakeet"`), and for synthetic
   audio, `kokoro` with its weights already downloaded (the bench never downloads).
 - Windows: `daemon\.venv\Scripts\python.exe -m benchmarks.conversation_bench run --audio C:\path\to\audio`.
 - macOS (Apple Silicon or Intel) and Linux: `daemon/.venv/bin/python -m benchmarks.conversation_bench run --audio
-  ~/path/to/audio`. No microphone or screen-recording permission is needed, because no device is opened.
+  ~/path/to/audio`. No microphone or screen-recording permission is needed, because no microphone is opened.
 - CI: only the unit tests run (`pytest tests/test_conversation_bench.py`); the full bench needs the speech models.
 
 The bench forces the CPU (`CUDA_VISIBLE_DEVICES=""`) so numbers are comparable between machines and a failing GPU
@@ -242,14 +264,14 @@ Derived conditions on the owner's voice (WER / wake found): Bluetooth call mode 
 
 ## Live, 24 November 2026
 
-`voice_latency`'s path run live (on one development laptop, 24 November 2026: synthetic questions played by the Conversation Bench's file pump through the real listener, server, conversation layer and voice, Claude Haiku 5.5 as the cloud talk model, silent playback, 24 model turns per run (12 and 8 in the two confirming runs on the final code)). From the last word to the first sound of Heliox's answer, median and
-worst:
+`voice_latency`'s path run live (on one development laptop, 24 November 2026: synthetic questions played by the Conversation Bench's file pump through the real listener, server, conversation layer and voice, Claude Haiku 5.5 as the cloud talk model, silent playback, 24 model turns per run (12 and 8 in the two confirming runs on the final code)). From the last word to the first sound of Heliox's answer, median (1.1b),
+p90 and worst (1.1c):
 
-| Voice | 1.1b/c model answer starts |
-|---|---|
-| Kokoro on a graphics card | 1.53 to 1.60 s (worst 2.14 to 2.69 s) |
-| Kokoro on the processor | 2.10 s (worst 3.94 s) |
-| Pocket TTS on the processor, streaming | 1.48 to 1.59 s (worst 2.00 to 4.33 s) |
+| Voice | Median | p90 | Worst |
+|---|---|---|---|
+| Kokoro on a graphics card | 1.53 to 1.60 s | not recorded | 2.14 to 2.69 s |
+| Kokoro on the processor | 2.10 s | not recorded | 3.94 s |
+| Pocket TTS on the processor, streaming | 1.48 to 1.59 s | not recorded | 2.00 to 4.33 s |
 
 The hum came at about 0.6 s on roughly two thirds to seven eighths of the turns. The talk model's own wait (request
 to first text) is in every figure and varied by the hour, 0.72 to 1.12 s across the day. Measured: the figures
@@ -453,7 +475,7 @@ own recordings (`--sets owner`) it prints and saves counts and times only.
 
 `python -m benchmarks.conversation_bench.voice_latency --root <root>` times the last word to Heliox's first sound
 through the real listener, server, conversation layer and voice with silent output, split into local answers and
-model answers. It checks the CPU before the run (`--wait-quiet` minutes) and refuses a busy machine unless
+model answers, each with its median, its p90 ("The slow end") and its count. It checks the CPU before the run (`--wait-quiet` minutes) and refuses a busy machine unless
 `--allow-busy`, samples it before every turn, and prints it beside each number; a number taken at 50 % or more is
 marked under load. `--model configured` uses the person's own provider, prints the run's bound in calls, tokens and
 dollars before any call, and runs only with `--paid`; its spend goes to the person's budget, the one write outside

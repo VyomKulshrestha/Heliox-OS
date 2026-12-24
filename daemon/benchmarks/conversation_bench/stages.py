@@ -31,9 +31,10 @@ def _span(a: tl.Event | None, b: tl.Event | None) -> dict[str, float | None]:
     if a is None or b is None:
         return {"wall": None, "audio": None}
     audio = None
+    device = tl.output_delay(b) if b.event == tl.AUDIO_STARTS else 0.0  # to the speaker, when the run includes it
     if "audio_t" in a.data and "audio_t" in b.data:
-        audio = round(float(b.data["audio_t"]) - float(a.data["audio_t"]), 3)
-    return {"wall": round(b.t - a.t, 3), "audio": audio}
+        audio = round(float(b.data["audio_t"]) + device - float(a.data["audio_t"]), 3)
+    return {"wall": round(b.t + device - a.t, 3), "audio": audio}
 
 
 def breakdown(events: list[tl.Event]) -> dict[str, dict[str, float | None]]:

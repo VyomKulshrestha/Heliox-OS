@@ -58,20 +58,10 @@ async def schedule_absent(result: ActionResult) -> Outcome:
     return verified(f"Scheduled task is absent: {target}")
 
 
-def _command_key(command: str, *, windows: bool) -> str:
-    """A command compared the way each scheduler may store it: runs of spaces collapsed;
-    on Windows quotes dropped and case ignored, because Task Scheduler splits the command
-    into a program path and its arguments and may keep or drop the quotes around the path."""
-    text = command.replace('"', "") if windows else command
-    key = " ".join(text.split())
-    return key.casefold() if windows else key
-
-
 @register(ActionType.SCHEDULE_CREATE, method="schedule_definition_postcondition")
 async def schedule_present(result: ActionResult) -> Outcome:
-    """The task exists in the platform's scheduler and runs the requested command."""
-    from pilot.system import scheduler
-    from pilot.system.platform_detect import Platform
+    """The task exists in the platform's scheduler, runs the requested command and runs it when asked."""
+    from pilot.system import schedule_form, scheduler
 
     params: ScheduleParams = result.action.parameters  # type: ignore[assignment]
     target = params.name
@@ -84,14 +74,18 @@ async def schedule_present(result: ActionResult) -> Outcome:
         return mismatch(f"Scheduled task {target} has a definition the scheduler cannot read")
     if not observed.loaded:
         return mismatch(f"Scheduled task {target} has a definition file but launchd has not loaded it")
-    windows = scheduler.CURRENT_PLATFORM == Platform.WINDOWS
-    if _command_key(observed.command, windows=windows) != _command_key(params.command, windows=windows):
+    if scheduler.command_key(observed.command) != scheduler.command_key(params.command):
         return mismatch(f"Scheduled task {target} runs a different command from the one requested")
-    if observed.schedule and " ".join(params.schedule.split()) != observed.schedule:
+    asked = schedule_form.parse(params.schedule)
+    if asked is None or observed.form != asked:
+        held = schedule_form.words(observed.form) if observed.form else "at times I can't read back"
         return mismatch(
-            f"Scheduled task {target} runs on {observed.schedule!r}, not on the requested {params.schedule!r}"
+            f"Scheduled task {target} runs {held}, not on the requested schedule"
+            f"{f' ({schedule_form.words(asked)})' if asked else ''}"
         )
-    return verified(f"Scheduled task {target} is in the scheduler with the requested command")
+    return verified(
+        f"Scheduled task {target} is in the scheduler with the requested command, {schedule_form.words(asked)}"
+    )
 
 
 # ── Triggers ─────────────────────────────────────────────────────────

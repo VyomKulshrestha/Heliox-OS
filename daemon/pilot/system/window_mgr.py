@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import json
 import logging
 from typing import Any
 
@@ -225,48 +226,57 @@ async def window_set_text(
     return f"Set exact text in window: {title or process_name}"
 
 
+def _listed(app: str, title: str) -> str:
+    """One window of the list: its app and title, or the app alone for one Heliox never reads."""
+    from pilot.live.focused_text_policy import title_for_an_answer
+
+    shown = " ".join(title_for_an_answer(app, title).split())
+    return " - ".join(part for part in (app, shown) if part) or "a window without a name"
+
+
 async def window_list() -> str:
-    """List all open windows."""
+    """List all open windows, one to a line. A model may read the list, so a window of an app Heliox never reads is
+    there by its app's name, without its title."""
     if CURRENT_PLATFORM == Platform.WINDOWS:
         code, out, err = await run_powershell(
             "Get-Process | Where-Object {$_.MainWindowTitle -ne ''} | "
-            "Select-Object Id, ProcessName, MainWindowTitle | "
-            "Format-Table -AutoSize | Out-String -Width 300"
+            "Select-Object Id, ProcessName, MainWindowTitle | ConvertTo-Json -Compress"
         )
         if code != 0:
             raise RuntimeError(f"Window list failed: {err.strip()}")
-        return out.strip()
+        found = json.loads(out) if out.strip() else []
+        return "\n".join(
+            f"{item.get('Id')}  {_listed(str(item.get('ProcessName') or ''), str(item.get('MainWindowTitle') or ''))}"
+            for item in (found if isinstance(found, list) else [found])
+        )
     elif CURRENT_PLATFORM == Platform.MACOS:
         rows = await _mac_accessibility("list", None, None)
         if rows is not _NOT_HANDLED:
-            return "\n".join(f"{app} - {title}" if title else app for app, title in rows)
+            return "\n".join(_listed(app, title or "") for app, title in rows)
+        # AppleScript gives the titles without saying whose they are, so only the apps are listed.
         code, out, err = await run_command(
             [
                 "osascript",
                 "-e",
-                'tell application "System Events" to get the name of every window of every process whose visible is true',
+                'tell application "System Events" to get name of every process whose visible is true',
             ]
         )
-        if code != 0:
-            # Fallback
-            code, out, err = await run_command(
-                [
-                    "osascript",
-                    "-e",
-                    'tell application "System Events" to get name of every process whose visible is true',
-                ]
-            )
         if code != 0:
             raise RuntimeError(f"Window list failed: {err.strip()[:200]}")
         return out.strip()
 
     else:  # Linux
-        code, out, err = await run_command(["wmctrl", "-l"])
+        code, out, err = await run_command(["wmctrl", "-lp"])
+        if code == 0:
+            from pilot.system.desktop_observe import parse_wmctrl_lp, process_name
+
+            return "\n".join(
+                f"0x{window:08x}  {_listed(process_name(pid), title)}" for window, pid, title in parse_wmctrl_lp(out)
+            )
+        # Fallback to xdotool, which gives the windows' numbers alone
+        code, out, err = await run_command(["xdotool", "search", "--onlyvisible", "--name", ""])
         if code != 0:
-            # Fallback to xdotool
-            code, out, err = await run_command(["xdotool", "search", "--onlyvisible", "--name", ""])
-            if code != 0:
-                raise RuntimeError("Window list failed (install wmctrl or xdotool)")
+            raise RuntimeError("Window list failed (install wmctrl or xdotool)")
         return out.strip()
 
 

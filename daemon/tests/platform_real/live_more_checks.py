@@ -5,7 +5,8 @@
    own window ("Heliox-OS"): the daemon's observe returns nothing, and a wrong weekday typed there gives no card.
 2. **An error on screen.** A window showing "fatal: not a git repository" in a large font, nothing to type in, with
    screen reading on: an ``error_on_screen`` card quoting it. (X11: tesseract and scrot; macOS: the Vision framework
-   with Screen Recording; Wayland: skipped, the screenshot portal is not proven.)
+   with Screen Recording. Where Heliox cannot name the app in front or tell which windows are on the screen, which is
+   always so on Wayland, it must read nothing: that is what is checked there.)
 3. **Back and forth.** Two fixture windows given focus in turn, ten times: the ``stuck`` offer to put them side by
    side. (X11: xdotool; sway: swaymsg; macOS: skipped, nothing here can give another process's window focus.)
 
@@ -268,8 +269,18 @@ async def error_on_screen(prefix: str, python: str, folder: Path) -> None:
             subprocess.run(["xdotool", "search", "--sync", "--name", "Heliox CI build log", "windowfocus"], timeout=15)
         live = E.Live(folder / "ocr")
         live.config.live.ocr_fallback = True  # screen reading on, as the person would turn it on
-        # First read: the daemon's own observe must read the screen before a card can be judged (on Wayland through
-        # the desktop's Screenshot portal). If it never does, say what the screen read gave and judge nothing.
+        if not may_read_the_screen():
+            for _ in range(3):
+                seen = await live.engine._observe()
+                if not check(
+                    f"{prefix}/live-reads-no-screen-it-cannot-check", seen is None or not seen.text, repr(seen)
+                ):
+                    break
+                live.server._live_last_ocr = 0.0
+            skip(f"{prefix}/live-error-on-screen-becomes-a-card", "Heliox cannot tell what is on the screen here")
+            return
+        # First read: the daemon's own observe must read the screen before a card can be judged. If it never does, say
+        # what the screen read gave and judge nothing.
         seen, deadline = None, time.monotonic() + 20.0
         while time.monotonic() < deadline:
             try:
@@ -300,6 +311,20 @@ async def error_on_screen(prefix: str, python: str, folder: Path) -> None:
             await screen_diag()
     finally:
         window.close()
+
+
+def may_read_the_screen() -> bool:
+    """Whether this system names the app in front and pictures its window, or says that nothing else is on the screen."""
+    from pilot.agents.screen_vision import _get_active_window
+    from pilot.live.focused_text_policy import AppAccess, identified
+    from pilot.system import window_picture
+
+    app, title = _get_active_window()
+    rows = window_picture.visible_windows()
+    print(f"DIAG in front: {app!r} {title!r}; windows on the screen: {rows}", flush=True)
+    if not identified(app):
+        return False
+    return window_picture.available() or window_picture.nothing_refused_in_sight(AppAccess().refuses)
 
 
 async def screen_diag() -> None:

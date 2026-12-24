@@ -25,6 +25,17 @@ contract tests walk the action catalog against them.
   approved code after it fails unless the container isolates it. "Asks every time" is its own fact
   (`Action.asks_every_time`, read by the approval decision); it does not make a step irreversible, which keeps
   meaning only that nothing can undo it.
+- **System schedules.** `schedule_create` takes one structured schedule (`pilot.system.schedule_form`) with the same
+  meaning on Windows, macOS and Linux, in the computer's local time, and one program with its arguments. Task names,
+  schedules and commands are checked before anything changes; pipes, redirects, variables, wildcards and several
+  commands are refused, and so is a schedule the system cannot run exactly as asked. A task Heliox cannot recognise as
+  its own is never replaced; one it made is, and the card says so. The rules of a shell command run now hold for the
+  scheduled one: the commands blocked in Settings (checked before the card and again when the step runs; the program is
+  compared by its name too), the flag a command such as `rm` or `taskkill` needs, and the dangerous arguments that mark
+  a step irreversible. A program that raises rights (`sudo`, `runas`) is refused. The list of commands a direct shell
+  step may name does not apply, because the usual task is the person's own script; the card always asks instead. On Windows and macOS no shell reads
+  the command; in a crontab every argument is quoted. The card says the schedule in words built in code, and the
+  read-back afterwards compares the command and the schedule the system holds with the approved ones.
 - **Places the system runs by itself.** A write into a start-up or auto-run place (the Startup and Start Menu
   folders, the task scheduler's folder, PowerShell profiles, LaunchAgents and LaunchDaemons, `~/.config/autostart`,
   systemd units, cron folders, shell profile and rc files, folders on the command path inside the home folder, git
@@ -34,6 +45,11 @@ contract tests walk the action catalog against them.
   script host file, a `.desktop` entry) anywhere, setting a variable such as `PATH` or a persistent one, and
   writing a registry key Windows starts programs from (Run and RunOnce, Winlogon, the command processor's AutoRun,
   a file type's open command, the environment).
+- **A step that cannot be done.** A step that fails validation (a protected folder, a command that is not allowed, a
+  schedule the system cannot run) is never dropped quietly. The approval card names it and why, with the later steps
+  that need it; they are no rows of the card, only the approved rest runs, and the result and the receipt count the
+  steps left out. A plan that shows no card, a background job's plan and a trigger's stored steps do not start at all
+  when they hold such a step (`pilot.agents.left_out`).
 - **Background jobs.** The autonomous and self-healing sources may not run any of the above, may not write those
   places, and may not read the screen, the clipboard, environment variables or a process's command line. A trigger's
   stored steps, approved when the person made the trigger, run as stored. The live companion reads the focused field
@@ -601,9 +617,11 @@ fallback and is suppressed when daemon speech already owns the utterance.
 
 **What it reads, and what it never reads.**
 - The focused text field, through one hidden PowerShell UI Automation helper (`pilot/live/focused_text.py`, Windows only). Only the focused element, only its visible text (at most the last 6,000 characters), and only when that element is somewhere the person writes: an Edit or Document control whose `ValuePattern` reports it is not read-only (or, without a `ValuePattern`, whose whole text the `TextPattern` marks as not read-only), or a Windows Terminal or console window. A web page, a chat transcript, a label or a button that has focus is not read at all, so page text is never treated as the person's typing. In Chromium and Electron apps the `ValuePattern` answer is the one used: they report the text selection as writable even on plain page text. It never reads an element UI Automation marks as a password field: the helper checks `IsPassword` before touching the value.
-- Never Heliox's own window, password managers, or any app listed in the activity timeline's excluded apps.
+- Never Heliox's own window or a password manager, and only the apps the person's choice covers (`focused_text_policy.AppAccess`, checked on every read): "every app except these" (`[timeline] excluded_apps`) or "only these apps" (`[live] only_apps`). Before the person has chosen, Live reads nothing. A choice that cannot be read (a broken settings file, an unknown mode, a list over 50 names) reads nothing, and Settings says why. In "only these apps" the app's name decides and the window title does not, since a page chooses its own title. In both, an app that cannot be named is refused, since no list could match it. The same choice holds for the activity timeline, clipboard history, screen awareness, supervision and what the model is told about the app in front. A step the person asks for is held to the "every app except these" list only.
+- The choice is asked again after every read (the focused field, a terminal's line, the picture and its text, the keys supervision counts), for the window the read came from and for the window in front by then. If either is refused or has no name, what came back is dropped before anything keeps it, shows it, says it or passes it to a model. A field also says which process it is in, and one in an app Heliox never reads is dropped. The same check follows the pictures of screen awareness and of a recording.
+- Every change of that choice is written to `live_consent.jsonl` in the data folder (time, change, mode, both lists, and how it was done). A change that lets Heliox read more waits for approval in the window, whoever asks for it, and is undone when it cannot be written down.
 - What the person says to Heliox, when `listen_to_speech` is on: the same transcript that becomes a command, checked for dates, sums and names.
-- The whole screen through OCR only when `ocr_fallback` is on (off by default), at most every 5 s, and only for errors.
+- The window in front through OCR only when `ocr_fallback` is on (off by default), at most every 5 s, and only for errors. Windows (`PrintWindow`) and macOS (`screencapture -l`) draw that one window, so a window beside it or over it is not in the picture (`pilot.system.window_picture`). Linux cannot picture one window on X11 and Wayland alike. There "only these apps" reads no picture, and "every app except these" reads the screen only while every window on it, before and after the read, is known and may be read. X11 says which windows are there; Wayland does not, so no picture is read on Wayland.
 
 **Where it goes.** Nothing it reads is logged, stored or sent anywhere. A notification carries only the short evidence span a card quotes, with keys redacted to their first and last four characters. Two things are kept, both listed and clearable in Your data: a per-kind count of helpful and unwelcome corrections (`live_relevance.json`), and the personal timing model (`live_timing.json`: the last 400 mid-sentence pause lengths in seconds, a scale factor and two counters, never any text).
 
@@ -1310,6 +1328,8 @@ field; the person's own explicit commands are not.
 - Raw keystrokes are buffered *only* in a small, bounded, in-memory deque — purely to be joined into a short-lived local string, pattern-matched, and then immediately discarded, regardless of whether anything matched. That joined string never gets logged, returned, or persisted anywhere — only the matched pattern's *name* (e.g. `"destructive_shell_command"`), or `None`, ever leaves `snapshot()`.
 - Mouse clicks are counted, never located — click coordinates are never read, buffered, or stored anywhere in this codebase; only a click-rate number exists.
 - The OCR snippet used for both triggers is processed in-memory per tick and never persisted verbatim — only the derived cognitive snapshot and matched-pattern name ever reach a notification or log.
+
+**The person's choice of apps holds here too.** On each tick a front window outside that choice (see Heliox Live above) is not read and the hook's buffer is thrown away unread. In "only these apps" the hook's keys are never examined, since a key arrives with no word of which app it went to, and in both modes the screen read is the front window's own picture, under the rule Live's screen reader follows.
 
 **Switched off means nothing is read.** While `config.supervision.enabled` is false, each tick returns at once without running OCR or reading the hook's buffer, even if the hook flag is still set from earlier.
 

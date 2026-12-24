@@ -950,7 +950,15 @@ def _linux_field() -> FieldReading:
 
 
 async def focused_field(front: Foreground | None) -> FieldReading:
-    """The focused element, read through the platform's accessibility interface. Refuses windows Live never reads."""
+    """The focused element, read through the platform's accessibility interface, for a step the person asked for.
+    Refuses the apps on the "never" list, password managers and Heliox itself."""
+    from pilot.live.focused_text_policy import for_asked_step
+
+    with for_asked_step():
+        return await _focused_field(front)
+
+
+async def _focused_field(front: Foreground | None) -> FieldReading:
     if front is not None:
         from pilot.live.focused_text_policy import may_touch
 

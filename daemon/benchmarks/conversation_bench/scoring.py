@@ -12,7 +12,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import rubric
+from . import rubric, tail
 from .scenarios import Scenario
 from .targets import BY_ID, LINES, passes
 from .timeline import Measures
@@ -210,6 +210,7 @@ class Row:
     n: int
     ok: bool | None
     detail: str = ""
+    p90: float | None = None  # beside a median, from tail.P90_MIN_TURNS turns up
 
 
 def _combine(line_id: str, values: list[Any]) -> tuple[float | None, str]:
@@ -242,7 +243,8 @@ def scorecard(outcomes: list[Outcome], extra: list[Row] | None = None) -> list[R
         groups.items(), key=lambda kv: (order.get(kv[0][0], 99), kv[0][1], kv[0][2], kv[0][3])
     ):
         value, detail = _combine(line_id, values)
-        rows.append(Row(line_id, voice, condition, model, value, len(values), passes(BY_ID[line_id], value), detail))
+        rows.append(Row(line_id, voice, condition, model, value, len(values), passes(BY_ID[line_id], value), detail,
+                        tail.p90(values) if BY_ID[line_id].statistic == "median" else None))  # fmt: skip
     return rows + list(extra or [])
 
 

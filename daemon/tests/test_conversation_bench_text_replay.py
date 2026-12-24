@@ -67,7 +67,7 @@ def test_the_summary_is_kept_per_arm():
     ]
     got = text_replay.summary_by_arm(rows)
 
-    assert got["a"]["model first text"] == {"median": 1.0, "min": 0.9, "max": 1.1, "n": 2}
+    assert got["a"]["model first text"] == {"median": 1.0, "min": 0.9, "max": 1.1, "p90": None, "n": 2}
     assert got["b"]["first piece"] == {"hold": 1, "content": 0}
     assert got["a"]["warm at the request"]["True"] == 2
 

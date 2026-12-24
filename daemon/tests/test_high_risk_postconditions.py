@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -188,12 +189,13 @@ async def test_schedule_observer_treats_missing_windows_task_as_absent(
 ) -> None:
     from pilot.system import scheduler
 
-    run = AsyncMock(return_value=(1, "", "ERROR: The system cannot find the file specified."))
+    # The Task Scheduler service answers with data, the same in every display language.
+    run = AsyncMock(return_value=(0, base64.b64encode(b'{"found":false}').decode() + "\r\n", ""))
     monkeypatch.setattr(scheduler, "CURRENT_PLATFORM", Platform.WINDOWS)
-    monkeypatch.setattr(scheduler, "run_command", run)
+    monkeypatch.setattr(scheduler, "run_powershell", run)
 
     assert await scheduler.schedule_exists("controlled-task") is False
-    run.assert_awaited_once_with(["schtasks", "/query", "/tn", "controlled-task", "/fo", "LIST", "/nh"])
+    assert run.await_args.kwargs["values"] == {"name": "controlled-task"}
 
 
 @pytest.mark.asyncio
@@ -201,9 +203,9 @@ async def test_schedule_observer_permission_error_fails_closed(monkeypatch: pyte
     from pilot.system import scheduler
 
     monkeypatch.setattr(scheduler, "CURRENT_PLATFORM", Platform.WINDOWS)
-    monkeypatch.setattr(scheduler, "run_command", AsyncMock(return_value=(1, "", "Access is denied.")))
+    monkeypatch.setattr(scheduler, "run_powershell", AsyncMock(return_value=(1, "", "Zugriff verweigert")))
 
-    with pytest.raises(RuntimeError, match="Access is denied"):
+    with pytest.raises(RuntimeError, match="Zugriff verweigert"):
         await scheduler.schedule_exists("controlled-task")
 
 

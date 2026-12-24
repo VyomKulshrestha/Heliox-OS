@@ -191,6 +191,7 @@ No comparison declares a universal winner. See the [transparent cost page](https
 | Focus and reports      | "Start a pomodoro", quiet hours ("focus every weekday from 9 to 12") and "say that again"; "Focus for 45 minutes" holds reminders and the brief and keeps Heliox quiet (approvals still come through), then gives one summary of where the time went; the Today tab adds **This week** and **Export report** (Markdown with every task and its receipt id) |
 | Reminders and recall   | "Remind me in 20 minutes to stretch" or "tomorrow at 9 to send the report" (kept across restarts, spoken when due); "where did you put my report?" from what Heliox moved or saved; **Show what changed** in the undo preview gives a line-by-line diff of each file Heliox wrote |
 | Routines and shortcuts | "Do that every day at 9" turns the last task into a routine that may use only the actions that task used (you confirm on screen); "when I say start work, open VS Code and Slack" creates a voice shortcut; "do that again" repeats the last task with fresh approvals |
+| Screen awareness       | A picture of the screen every 3 seconds while you are active, shrunk to 64 by 64 to tell whether anything changed. After a minute with no input and nothing new the interval grows to 30 seconds (60 on battery), and your next key or click brings it back within about a second, where the system reports input. No picture is taken while the computer is locked, the display is off, or an app Heliox never reads is in front ([how often](docs/ARCHITECTURE.md#how-often-heliox-looks-at-the-screen)) |
 | Activity timeline      | Opt-in local record of which app and window title were in front, so "what was I working on yesterday afternoon?" gets an answer by voice or chat (and "what did you do today?" is answered from receipts); never pixels or screen text, password managers and private windows skipped |
 | To-do list and habits  | "Add call the bank to my list" / "mark it as done"; "log a workout", "how many workouts this week", "what's my workout streak"; open items and habits show in the Today tab |
 | Watchers and reminders | "Tell me when Chrome closes", "…when my download finishes", "…when my battery is full" (only looks, gives up after a day); "remind me every weekday at 9 to check email"; "remind me to submit my timesheet when I open Outlook" |
@@ -250,6 +251,7 @@ Core guarantees:
 - OS credential stores for API keys; credentials are never written to `.env` or included in plans.
 - Air Handoff is off by default; a paired phone can receive only content explicitly held and dropped to it, never daemon RPC or desktop-control authority. Phone requests are a separate opt-in: they wait for Run on the computer, and only a fixed list of status checks may start without you.
 - Every task that ran actions leaves a signed, hash-chained receipt; the activity timeline is off by default and never stores pixels or screen text.
+- Live reads nothing until you choose which apps it may read: every app except your list, or only the apps on your list. The choice is checked on every read and also holds for the activity timeline, clipboard history, screen awareness, supervision and what the model is told about the app in front. An app Heliox cannot name is not read. The screen reader reads the window in front and never the windows beside it; on Linux it reads the screen only while every window on it is one it may read, and nothing on Wayland. Password fields, password managers and Heliox itself are never read in either mode. Each change is written to `live_consent.jsonl` in the data folder, shown in **Settings > Your data**, and can be exported or cleared there. A step you ask for in an app is not governed by this choice.
 - Gesture cursor control is off by default and exits on an open palm, stop control, or disabled setting.
 - Assistance co-adaptation is off by default and stores nothing without a per-purpose consent record. Its data is encrypted with a per-participant key in the OS keyring, and revoking, expiry or erasing deletes the data and the key. It never commits an ambiguous selection by guessing.
 
@@ -411,8 +413,8 @@ retention_days = 90
 [timeline]
 enabled = false              # app and window-title history for "what was I working on?"
 retention_days = 7
-# Apps Heliox never reads: never recorded here, never read by Live. Edit the list in Settings (Live companion or
-# Activity timeline); a name matches any window whose app name or title contains it, in any case, ".exe" optional.
+# Apps Heliox never reads: never recorded here, never read by Live (while [live] app_mode is "except"). Edit the list
+# in Settings (Live companion or Activity timeline); a name matches any window whose app name or title contains it, in any case, ".exe" optional.
 excluded_apps = ["1password", "bitwarden", "keepass", "lastpass", "dashlane", "keychain access"]
 
 [brief]
@@ -431,8 +433,11 @@ enabled = false              # always-on companion: notices slips as you type or
 level = "balanced"           # "quiet", "balanced" or "proactive"
 read_focused_text = true     # the field you're typing in (Windows); never password fields
                              # nor the apps in [timeline] excluded_apps ("Apps Heliox never reads" in Settings)
+app_mode = ""                # "except": every app except [timeline] excluded_apps; "only": only the apps in only_apps;
+                             # "": not chosen yet, and Live reads nothing. Any other value reads nothing
+only_apps = []               # up to 50 names; the window title does not count, only the app's name
 listen_to_speech = true      # check what you say to Heliox, too
-ocr_fallback = false         # read the screen for errors when no field is readable
+ocr_fallback = false         # read the window in front for errors when no field is readable
 personal_timing = true       # learn how long you pause mid-sentence, so it waits for a real break
 grounded_checks = false      # check what you write against your own calendar, to-dos and reminders
 grounded_model = "qwen3.5:4b"  # the local Ollama model that links paraphrases; code does the rest

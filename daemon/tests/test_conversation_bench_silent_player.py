@@ -172,5 +172,5 @@ def test_the_harness_hands_every_piece_to_the_silent_player():
     import inspect
 
     source = inspect.getsource(driver.Harness)
-    assert "await play_silently(piece, log, setup=self._speaking_setup)" in source
+    assert "await play_silently(piece, log, setup=self._speaking_setup, output_delay_s=self.output_delay_s)" in source
     assert "wavio.decode(Path(path)" not in source  # the old player read only a path

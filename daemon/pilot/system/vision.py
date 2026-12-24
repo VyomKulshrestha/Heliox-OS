@@ -113,10 +113,12 @@ async def screen_ocr(
     region: tuple[int, int, int, int] | None = None,
     language: str = "eng",
     allow_slow_fallback: bool = True,
+    picture: bytes | None = None,
 ) -> str:
     """Extract ALL text from the screen (or a region) using OCR.
 
     region: (left, top, width, height) or None for full screen.
+    picture: a PNG to read in place of the screen (one window's own picture); the screen is then not captured.
     Returns all detected text.
 
     Tries platform-native OCR first, then Tesseract, then EasyOCR, then
@@ -124,7 +126,7 @@ async def screen_ocr(
     Tesseract CLI run (a periodic caller must not start a 20 second CPU job on
     every tick); if neither works, OCRUnavailableError is raised.
     """
-    img_bytes = await _capture_screenshot_bytes(region)
+    img_bytes = picture if picture is not None else await _capture_screenshot_bytes(region)
     if CURRENT_PLATFORM == Platform.MACOS:
         # Without Screen Recording macOS hands over only the wallpaper (the capture above is what makes it show
         # its prompt the first time): say so instead of finding no text.
@@ -800,6 +802,9 @@ async def _foreground_screen_fallback(detail: str) -> str:
     except Exception:
         app, title = "", ""
 
+    from pilot.live.focused_text_policy import title_for_an_answer
+
+    title = title_for_an_answer(app, title)
     explanation = detail or "No configured vision provider returned a result"
     if app or title:
         return (

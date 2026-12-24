@@ -48,11 +48,15 @@ Events:
     "stream end"               {at, id, chunks, cut, audio_s, made_s, first_s, error?}: the worker's end frame
     "stream played"            {at, underruns, samples, position, cut}: a streamed piece left the line; underruns:
                                how often the next chunk was late and the line played silence meanwhile
-    "output line open"         {started, opened, latency_setting, latency_s, rate, device}
+    "output line open"         {started, opened, latency_setting, latency_s, rate, device, interface}: latency_s is
+                               the stream's reported output latency; interface: "wasapi", or "default" (PortAudio's
+                               default interface: MME on Windows)
     "playback start"           {at, rate, seconds, streamed?}: seconds is None for a streamed piece
-    "first sample"             {handed, first_block_at, dac_delay_s, fitted, attached}: the first block of a piece
+    "first sample"             {handed, first_block_at, dac_delay_s, fitted, attached, heard_at}: the first block of a piece
                                went to the device; dac_delay_s is PortAudio's own estimate of when it reaches the
-                               speaker (None if unknown); fitted: brought to the line's rate; attached: on the line
+                               speaker (None if unknown); fitted: brought to the line's rate; attached: on the line;
+                               heard_at: when that first sample is expected at the speaker, the time of the first
+                               sound (None when no block was asked for)
 """
 
 from __future__ import annotations
