@@ -1,6 +1,7 @@
 <script lang="ts">
   import { session } from "../stores/session";
   import { voiceMayBeWanted } from "../voiceUse";
+  import { bytesOf, MAX_ATTACHED_BYTES } from "../messageSize";
   import { invoke } from "@tauri-apps/api/core";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { listen } from "@tauri-apps/api/event";
@@ -44,13 +45,24 @@
   let isDragging = $state(false);
 
   /** The kinds src-tauri/src/commands.rs gives (ProblemKind), each with its sentence in the locale files. */
-  const FILE_PROBLEMS = ["unsupported", "too_large", "locked", "damaged", "unreadable"];
-  /** The dropped files that could not be read: shown until the next drop or the next message. */
+  const FILE_PROBLEMS = ["unsupported", "too_large", "locked", "damaged", "no_text", "unreadable"];
+  /** The dropped files that are not attached: shown until the next drop or the next message. */
   let fileProblems = $state<{ name: string; kind: string }[]>([]);
 
   function problemKind(err: unknown): string {
     const kind = (err as { kind?: unknown } | null)?.kind;
     return typeof kind === "string" && FILE_PROBLEMS.includes(kind) ? kind : "unreadable";
+  }
+
+  function leaveOut(name: string, kind: string) {
+    const scan = kind === "no_text" && /\.pdf$/i.test(name);
+    fileProblems = [...fileProblems, { name, kind: scan ? "no_text_pdf" : kind }];
+  }
+
+  /** Attach a document when the message still has room for it. */
+  function attach(file: Attachment) {
+    if (bytesOf(JSON.stringify([...attachments, file])) <= MAX_ATTACHED_BYTES) attachments = [...attachments, file];
+    else leaveOut(file.name, attachments.length ? "message_full" : "too_large");
   }
 
   $effect(() => {
@@ -86,10 +98,10 @@
             const filename = path.split("\\").pop()?.split("/").pop() || "unknown";
             try {
               const content = await invoke("extract_file_text", { path });
-              attachments = [...attachments, { name: filename, type: "file", content: content as string }];
+              attach({ name: filename, type: "file", content: content as string });
             } catch (err) {
               console.warn(`Failed to extract text from ${path}:`, err);
-              fileProblems = [...fileProblems, { name: filename, kind: problemKind(err) }];
+              leaveOut(filename, problemKind(err));
             }
           }
         });

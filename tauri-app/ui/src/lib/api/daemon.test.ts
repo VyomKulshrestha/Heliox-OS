@@ -14,7 +14,7 @@ class FakeWebSocket {
   readyState = FakeWebSocket.OPEN;
   onopen: (() => void) | null = null;
   onmessage: ((event: { data: string }) => void) | null = null;
-  onclose: (() => void) | null = null;
+  onclose: ((event?: { code: number }) => void) | null = null;
   onerror: (() => void) | null = null;
 
   constructor(_url: string) {
@@ -63,6 +63,44 @@ describe("daemon websocket interruption", () => {
 
     const inFlight = daemon.call("execute", { input: "long task" });
     FakeWebSocket.instances[0].close();
+
+    await expect(inFlight).rejects.toThrow("Daemon connection was interrupted");
+    daemon.disconnect();
+  });
+
+  it("refuses a message over the daemon's limit with a sentence and keeps the connection", async () => {
+    const daemon = await import("./daemon");
+    const { MAX_MESSAGE_BYTES } = await import("../messageSize");
+    await daemon.connect();
+    const socket = FakeWebSocket.instances[0];
+    const send = vi.spyOn(socket, "send");
+
+    // Two bytes a letter: over the limit in bytes, not in characters.
+    const input = "é".repeat(MAX_MESSAGE_BYTES / 2);
+    await expect(daemon.call("execute", { input })).rejects.toThrow(daemon.MESSAGE_TOO_BIG);
+
+    expect(send).not.toHaveBeenCalled();
+    expect(daemon.isConnected()).toBe(true);
+    daemon.disconnect();
+  });
+
+  it("says a message was too large when the daemon closes the connection over it", async () => {
+    const daemon = await import("./daemon");
+    await daemon.connect();
+    const earlier = daemon.call("execute", { input: "a running task" });
+    const inFlight = daemon.call("execute", { input: "words" });
+    FakeWebSocket.instances[0].onclose?.({ code: 1009 });
+
+    await expect(earlier).rejects.toThrow("Daemon connection was interrupted");
+    await expect(inFlight).rejects.toThrow(daemon.MESSAGE_TOO_BIG);
+    daemon.disconnect();
+  });
+
+  it("rejects in-flight calls when the socket fails with an error first", async () => {
+    const daemon = await import("./daemon");
+    await daemon.connect();
+    const inFlight = daemon.call("execute", { input: "words" });
+    FakeWebSocket.instances[0].onerror?.();
 
     await expect(inFlight).rejects.toThrow("Daemon connection was interrupted");
     daemon.disconnect();

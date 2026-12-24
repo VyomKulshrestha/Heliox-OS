@@ -39,7 +39,7 @@ import en from "../../locales/en.json";
 import hi from "../../locales/hi.json";
 import CommandInput from "./CommandInput.svelte";
 
-const KINDS = ["unsupported", "too_large", "locked", "damaged", "unreadable"] as const;
+const KINDS = ["unsupported", "too_large", "locked", "damaged", "no_text", "unreadable"] as const;
 
 describe("CommandInput", () => {
   beforeEach(() => {
@@ -108,6 +108,39 @@ describe("CommandInput", () => {
       unmount();
       mocks.dropped = null;
     }
+  });
+
+  it("says a PDF without text may be a scan", async () => {
+    render(CommandInput);
+    mocks.invoke.mockRejectedValueOnce({ kind: "no_text", detail: "" });
+    await drop("C:\\Papers\\Letter.PDF");
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Letter.PDF has no text Heliox can read here, so it was not attached. It may be a scan.",
+    );
+    expect(screen.queryByRole("button", { name: "Remove Letter.PDF" })).toBeNull();
+  });
+
+  it("attaches the documents that fit in one message and names the one that does not", async () => {
+    render(CommandInput);
+    const sizes = [300_000, 300_000, 200_000, 400_000, 50_000];
+    for (const size of sizes) mocks.invoke.mockResolvedValueOnce("a".repeat(size));
+    await drop("/1.txt", "/2.txt", "/3.txt", "/4.txt", "/5.txt");
+
+    expect((await screen.findAllByRole("alert")).map((e) => e.textContent)).toEqual([
+      "4.txt was left out because this message is full. Send this one first, then drop the file again.",
+    ]);
+    await fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    const sent = mocks.sendCommand.mock.calls[0][1] as { name: string }[];
+    expect(sent.map((file) => file.name)).toEqual(["1.txt", "2.txt", "3.txt", "5.txt"]);
+  });
+
+  it("counts the room by what is sent, so one document that cannot fit alone is too large", async () => {
+    render(CommandInput);
+    mocks.invoke.mockResolvedValueOnce("\\".repeat(490_000));
+    await drop("/slashes.txt");
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "slashes.txt is too large to read here. Try a shorter document or part of it.",
+    );
   });
 
   it("keeps the files that could be read, and a failure it does not know is still said", async () => {

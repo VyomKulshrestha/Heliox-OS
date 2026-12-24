@@ -149,7 +149,10 @@
     "file_too_large": "{name} is too large to read here. Try a shorter document or part of it.",
     "file_locked": "{name} is protected with a password, so Heliox can't read it. Save a copy without the password and drop that.",
     "file_damaged": "{name} looks damaged, so Heliox can't read it.",
-    "file_unreadable": "Heliox couldn't open {name}."
+    "file_unreadable": "Heliox couldn't open {name}.",
+    "file_no_text": "{name} has no text Heliox can read here, so it was not attached.",
+    "file_no_text_pdf": "{name} has no text Heliox can read here, so it was not attached. It may be a scan.",
+    "file_message_full": "{name} was left out because this message is full. Send this one first, then drop the file again."
   },
   "companion": {
     "suggestion_label": "Adaptive suggestion",

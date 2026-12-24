@@ -1,3 +1,4 @@
+import { bytesOf, MAX_MESSAGE_BYTES, MESSAGE_TOO_BIG_CODE } from "../messageSize";
 import { invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { noteStorageError, noteStorageNotification, noteStorageResult } from "../stores/storageNotice";
 
@@ -185,15 +186,21 @@ export async function connect(): Promise<boolean> {
         }
       };
 
-      socket.onclose = () => {
+      // `newest` is what the message sent last is told, when that differs from the others.
+      const interrupt = (newest = CONNECTION_INTERRUPTED) => {
+        const last = [...pending.keys()].pop();
+        for (const [id, waiter] of pending) {
+          pending.delete(id);
+          waiter.reject(new Error(id === last ? newest : CONNECTION_INTERRUPTED));
+        }
+      };
+
+      socket.onclose = (event) => {
         // A delayed close/error from an obsolete socket must never clear a
         // newer authenticated connection or reject that connection's calls.
         if (ws !== socket) return;
         ws = null;
-        for (const [id, waiter] of pending) {
-          pending.delete(id);
-          waiter.reject(new Error("Daemon connection was interrupted"));
-        }
+        interrupt(event?.code === MESSAGE_TOO_BIG_CODE ? MESSAGE_TOO_BIG : undefined);
         notifyConnectionState(false);
         scheduleReconnect();
         finish(false);
@@ -202,6 +209,8 @@ export async function connect(): Promise<boolean> {
       socket.onerror = () => {
         if (ws !== socket) return;
         ws = null;
+        // The close that follows sees an obsolete socket, so what waits for an answer is told here.
+        interrupt();
         notifyConnectionState(false);
         // A refused connection (the daemon not listening yet) fires error before close, and close then sees an
         // obsolete socket and returns: without this, nothing tried again and the window stayed "Connecting...".
@@ -219,6 +228,10 @@ export async function connect(): Promise<boolean> {
 /** How long a request made before the daemon listens waits for it: a first start on a small machine takes minutes. */
 export const START_WAIT_MS = 180_000;
 export const START_WAIT_FAILED = "Heliox did not start within 3 minutes, so this request was not sent. Try again.";
+
+const CONNECTION_INTERRUPTED = "Daemon connection was interrupted";
+export const MESSAGE_TOO_BIG =
+  "This message is too large for Heliox to take, so nothing was done with it. Send fewer or shorter documents.";
 
 /** Connect, or wait (bounded) until the reconnect loop connects: a request typed while Heliox is still starting is
  * kept and sent once the daemon listens, where it waits for start-up to finish and is answered then. */
@@ -266,6 +279,9 @@ export async function call<T = unknown>(method: string, params: Record<string, u
     params,
     id,
   };
+  // Refused here, before it costs the connection and every other answer on it.
+  const message = JSON.stringify(request);
+  if (bytesOf(message) > MAX_MESSAGE_BYTES) throw new Error(MESSAGE_TOO_BIG);
 
   return new Promise((resolve, reject) => {
     pending.set(id, {
@@ -274,7 +290,7 @@ export async function call<T = unknown>(method: string, params: Record<string, u
       method,
     });
 
-    ws!.send(JSON.stringify(request));
+    ws!.send(message);
 
     setTimeout(
       () => {

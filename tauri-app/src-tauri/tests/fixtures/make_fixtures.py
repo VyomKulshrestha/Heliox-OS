@@ -109,6 +109,25 @@ def too_much_text() -> bytes:
     )
 
 
+def scan() -> bytes:
+    """One page that is a picture and nothing else, as a scanner makes it."""
+    picture = zlib.compress(bytes(range(256)) * 4, 9)
+    return pdf(
+        [
+            CATALOG,
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R"
+            b" /Resources << /XObject << /Im1 5 0 R >> >> >>",
+            stream(b"q 612 0 0 792 0 0 cm /Im1 Do Q"),
+            stream(
+                picture,
+                b"/Type /XObject /Subtype /Image /Width 32 /Height 32 /ColorSpace /DeviceGray"
+                b" /BitsPerComponent 8 /Filter /FlateDecode ",
+            ),
+        ]
+    )
+
+
 def two_pages() -> bytes:
     """The two pages each call their font /F1, and it is not the same font: on the second page "#"
     is the letter e with an acute accent. The second page's content is compressed."""
@@ -211,6 +230,10 @@ def fixtures() -> dict[str, bytes]:
         "expands.docx": archive(
             {DOCUMENT: document_xml("Small.") + b" " * (50 * 1024 * 1024)}, zipfile.ZIP_BZIP2
         ),
+        "only_a_picture.docx": archive(
+            {DOCUMENT: document_xml("").replace(b"<w:t></w:t>", b"<w:drawing/>")}
+        ),
+        "scan.pdf": scan(),
         "too_much_text.pdf": too_much_text(),
         "two_pages.pdf": pages,
         "truncated.pdf": pages[: len(pages) // 2],

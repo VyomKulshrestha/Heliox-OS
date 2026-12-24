@@ -898,6 +898,8 @@ enum ProblemKind {
     /// Needs a password, or is encrypted in a way that is not read here.
     Locked,
     Damaged,
+    /// Read, and there is no text in it: a scan, a document of pictures, an empty file.
+    NoText,
     /// The file could not be opened.
     Unreadable,
 }
@@ -985,6 +987,12 @@ fn extract_text_from_path(path: &str) -> Result<String, FileProblem> {
     let text = document_text(path)?;
     if text.len() > MAX_TEXT_BYTES {
         return Err(too_large());
+    }
+    if text.trim().is_empty() {
+        return Err(problem(
+            ProblemKind::NoText,
+            "There is no text in this file",
+        ));
     }
     Ok(text)
 }
@@ -1386,6 +1394,19 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_file_without_text_says_so() {
+        let path = std::env::temp_dir().join(format!("heliox-blank-{}.txt", std::process::id()));
+        std::fs::write(&path, " \r\n\t\n").unwrap();
+        let blank = extract_text_from_path(&path.to_string_lossy());
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(blank.unwrap_err().kind, ProblemKind::NoText);
+        for name in ["only_a_picture.docx", "scan.pdf"] {
+            let error = text_of_fixture(name).unwrap_err();
+            assert_eq!(error.kind, ProblemKind::NoText, "{name}: {error:?}");
+        }
+    }
+
     /// The names the window's sentences are found by.
     #[test]
     fn a_problem_reaches_the_window_as_its_kind_and_detail() {
@@ -1400,6 +1421,7 @@ mod tests {
             (ProblemKind::Unsupported, "unsupported"),
             (ProblemKind::Locked, "locked"),
             (ProblemKind::Damaged, "damaged"),
+            (ProblemKind::NoText, "no_text"),
             (ProblemKind::Unreadable, "unreadable"),
         ] {
             assert_eq!(serde_json::to_value(kind).unwrap(), name);
