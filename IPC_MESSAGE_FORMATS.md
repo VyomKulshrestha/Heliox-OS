@@ -4349,7 +4349,7 @@ Voice listener lifecycle updates.
 - `"listening"` — no command followed the wake word in the same utterance; waiting for a follow-up (`message` is a user-facing prompt).
 - `"timeout"` — no follow-up command was heard within the wait window (`message` is a user-facing note).
 - `"interrupted"` — the user started talking while Heliox was still speaking its response, so playback was cut off (barge-in — see `pilot.system.voice.speak_interruptible`). Only fires when `config.voice.barge_in_enabled` is on and the continuous VAD recorder is active.
-- `"in_call"` — the person is in a call (`app` names it; Windows only): Heliox says nothing and takes no speech as addressed to it until `"call_ended"`. `message` is the voice bar text, "Quiet while you're in a call". Off with `voice.quiet_in_calls = false`.
+- `"in_call"` — the person is in a call, on Windows, macOS and Linux (`app` is the call app's name as the system gives it): Heliox says nothing and takes no speech as addressed to it until `"call_ended"`. `message` is the voice bar text, "Quiet while you're in a call". Off with `voice.quiet_in_calls = false`.
 - `"call_ended"` — the call is over; listening and speech are back to normal.
 - `"holding"` — the person paused mid-sentence and Smart Turn judged the sentence unfinished, so Heliox keeps listening (up to `voice.turn_hold_ms`) instead of answering. Sent once per utterance.
 - `"voice_output_failed"` — Heliox's voice did not work for a sentence (speech outcome `"no_voice"`): `{ "status":

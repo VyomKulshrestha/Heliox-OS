@@ -14,8 +14,10 @@ Built since v0.17.0:
 - **What a task has cost, and a limit.** The plan and approval cards show what the request has spent on model calls and,
   once 5 earlier tasks like it have finished, the range those cost to run. A limit can be set for one task or for every
   task ([docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)). A price for a task with no earlier ones like it is not built.
-- **A choice of which apps Heliox reads, and its record.** "Every app except these" or "Only these apps", checked on
-  every read, with each change written down ([docs/SECURITY_DESIGN.md](docs/SECURITY_DESIGN.md)).
+- **A choice of which apps Heliox reads by itself, and its record.** "Every app except these", "Only these apps" or "None
+  for now", checked on every read, with each change written down. A new install reads no app by itself before the choice
+  is made ([docs/SECURITY_DESIGN.md](docs/SECURITY_DESIGN.md)).
+- **A dropped document that cannot be read says why**, and a PDF is read in a process of its own.
 - **Speech recognition in a process of its own**, so a crash in it does not end Heliox
   ([docs/RELIABILITY.md](docs/RELIABILITY.md)), and speech output through WASAPI on Windows, with MME as the way back.
 - **Fewer looks at the screen while nothing happens**, and none while it is locked or off
