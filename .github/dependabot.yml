@@ -11,6 +11,9 @@ updates:
     directory: "/daemon"
     schedule:
       interval: "weekly"
+    # daemon/pyproject.toml names ranges and has no lock file: a pull request opens only for a release its range does
+    # not allow, and a lower bound rises only by hand, when the code needs something newer.
+    versioning-strategy: "increase-if-necessary"
     open-pull-requests-limit: 5
     labels:
       - "dependencies"
