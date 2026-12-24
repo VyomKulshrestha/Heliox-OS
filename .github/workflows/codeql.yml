@@ -1,0 +1,52 @@
+name: "CodeQL"
+
+# GitHub's static analysis (https://codeql.github.com) of the daemon (Python), the window (TypeScript and JavaScript),
+# the desktop app (Rust) and these workflows. No language needs a build. Results go to the repository's code-scanning
+# page. It has no path filter, so every change is analysed, and it is a workflow of its own: ci.yml's required checks
+# do not wait for it. CodeQL reads .ts and .js files, not the script inside a .svelte file.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "40 15 * * 0" # weekly, Sunday 15:40 UTC: new queries reach code that has not changed
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: codeql-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [python, javascript-typescript, rust, actions]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up CodeQL
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+
+      - name: Analyze
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: "/language:${{ matrix.language }}"
