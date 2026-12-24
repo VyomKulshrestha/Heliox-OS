@@ -458,6 +458,10 @@ def _mac_foreground() -> Foreground:
         import ApplicationServices as ax  # noqa: N813
     except ImportError:
         ax = None
+    if ax is not None:
+        from pilot.system import screen_guard
+
+        screen_guard.check("the window in front", ax)
     if ax is not None and ax.AXIsProcessTrusted():
         system = ax.AXUIElementCreateSystemWide()
         ax.AXUIElementSetMessagingTimeout(system, 0.25)
@@ -1084,6 +1088,9 @@ def window_rows_now() -> list[WindowRow]:
             import Quartz
         except ImportError as error:
             raise Unobservable("listing windows on macOS needs pyobjc's Quartz framework") from error
+        from pilot.system import screen_guard
+
+        screen_guard.check("the list of windows", Quartz)
         options = Quartz.kCGWindowListOptionOnScreenOnly | Quartz.kCGWindowListExcludeDesktopElements
         rows = []
         for info in Quartz.CGWindowListCopyWindowInfo(options, Quartz.kCGNullWindowID) or []:

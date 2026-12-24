@@ -81,7 +81,8 @@ async def run() -> int:
     port, seen = stall_server()
     CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
     CONFIG_FILE.write_text(
-        f'first_run_complete = true\n\n[model]\nprovider = "ollama"\nollama_base_url = "http://127.0.0.1:{port}"\n',
+        f'first_run_complete = true\n\n[model]\nprovider = "ollama"\nollama_base_url = "http://127.0.0.1:{port}"\n'
+        '\n[live]\napp_mode = "none"\n',
         encoding="utf-8",
     )
     daemon = subprocess.Popen(

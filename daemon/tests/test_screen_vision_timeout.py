@@ -13,7 +13,8 @@ THRESHOLD = 3
 
 
 @pytest.fixture
-def agent():
+def agent(monkeypatch):
+    monkeypatch.setattr("pilot.agents.screen_vision._get_active_window", lambda: ("Editor", "Notes"))
     return ScreenVisionAgent(
         capture_timeout_seconds=TIMEOUT,
         max_consecutive_timeouts=THRESHOLD,

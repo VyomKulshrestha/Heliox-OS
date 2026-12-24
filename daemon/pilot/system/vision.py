@@ -73,6 +73,9 @@ async def _capture_screenshot_bytes(
 
         import pyautogui
 
+        from pilot.system import screen_guard
+
+        screen_guard.check("a picture of the screen", pyautogui.screenshot)
         img = pyautogui.screenshot(region=region)
         buf = BytesIO()
         img.save(buf, format="PNG")

@@ -546,7 +546,6 @@ class Harness:
         owner_settings: bool = False,
         wait_until_ready: bool = True,
         made_ahead_wait_s: float = MADE_AHEAD_WAIT_S,
-        real_foreground: bool = False,
         output_delay: str = "none",
     ) -> None:
         # "line": the output line is opened once, with silence, and its reported latency counts in every first sound;
@@ -557,9 +556,7 @@ class Harness:
         # After the voice has loaded: how long to wait for the store to hold the hum's pieces (0: not waited for; the
         # set-up lines say what the store held either way).
         self.made_ahead_wait_s = made_ahead_wait_s
-        # The app name the talk model is told the person is in: a made-up one (stubs.BENCH_APP) unless a run asks for
-        # the real foreground app.
-        self.real_foreground = real_foreground
+        # The app name the talk model is told the person is in: a made-up one (stubs.BENCH_APP).
         self.foreground = ""
         self.stores_made: list[str] = []
         self.made_ahead_waited: dict[str, Any] = {}
@@ -650,7 +647,7 @@ class Harness:
         self.server = server
         from .stubs import give_stores, stub_foreground
 
-        self.foreground = stub_foreground(real=self.real_foreground)
+        self.foreground = stub_foreground()
         self.stores_made = give_stores(server, self.data_dir)  # to-dos, reminders, profile: in the scratch folder
         log("bench stubs", f"foreground app: {self.foreground}; stores made: {', '.join(self.stores_made) or 'none'}")
 

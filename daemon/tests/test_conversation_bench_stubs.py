@@ -1,8 +1,9 @@
-"""A bench run tells the talk model a made-up foreground app, never the real one, unless it asks; and it has the
+"""A bench run tells the talk model a made-up foreground app, never the real one; and it has the
 stores the server's code handlers answer from, in its own scratch folder (benchmarks.conversation_bench.stubs)."""
 
 from __future__ import annotations
 
+import inspect
 from types import SimpleNamespace
 
 from benchmarks.conversation_bench import stubs
@@ -25,11 +26,8 @@ async def test_the_model_is_told_a_made_up_app(monkeypatch):
     assert f"The app in front of them: {stubs.BENCH_APP} (" in sent and "SomeRealApp" not in sent
 
 
-def test_a_run_can_ask_for_the_real_one(monkeypatch):
-    real = lambda: ("SomeRealApp", "")  # noqa: E731
-    monkeypatch.setattr(adapters, "_active_window", real)
-    assert stubs.stub_foreground(real=True) == "real"
-    assert adapters._active_window is real
+def test_no_run_can_ask_for_the_real_one():
+    assert not inspect.signature(stubs.stub_foreground).parameters
 
 
 def test_the_stores_are_made_in_the_scratch_folder(tmp_path):

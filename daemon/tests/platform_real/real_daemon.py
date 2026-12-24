@@ -21,10 +21,13 @@ CLOSED_PORT = 9  # discard: nothing listens there on a runner, so a model call i
 
 
 def write_config(extra: str = "") -> None:
-    """A finished first run whose model is a local Ollama address that refuses at once: no model, no network, no cost."""
+    """A finished first run whose model is a local Ollama address that refuses at once: no model, no network, no cost.
+    The person in it chose that Heliox reads no app by itself, unless the check brings its own [live] settings."""
     from pilot.config import CONFIG_FILE
 
     CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
+    if "[live]" not in extra:
+        extra += '\n[live]\napp_mode = "none"\n'
     CONFIG_FILE.write_text(
         'first_run_complete = true\n\n[model]\nprovider = "ollama"\n'
         f'ollama_base_url = "http://127.0.0.1:{CLOSED_PORT}"\n{extra}',

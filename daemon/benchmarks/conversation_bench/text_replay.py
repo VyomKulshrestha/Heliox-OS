@@ -248,6 +248,7 @@ async def _main(args: argparse.Namespace) -> int:
     copied = apply_owner_settings(config, ("model", "conversation"), only=CONVERSATION_FIELDS)
     print("settings copied:", ", ".join(copied) or "none")
     config.live.enabled = False  # Live's own remarks would speak between turns
+    config.live.app_mode = "except"  # as a person who let Heliox read apps: the talk model is told the made-up one
     # The voice is modelled: no local voice worker may start. The server prewarms the configured local voice when a
     # person talks to it (a 1.5 GB Kokoro worker on 14 November, which the memory gate stopped), so the engine is
     # the system voice, which loads nothing; the speaker stand-in below speaks every piece.
@@ -256,7 +257,7 @@ async def _main(args: argparse.Namespace) -> int:
     server = PilotServer(config)
     from .stubs import give_stores, stub_foreground
 
-    foreground = stub_foreground(real=bool(getattr(args, "real_foreground", False)))
+    foreground = stub_foreground()
     print("foreground app:", foreground, "| stores made:", ", ".join(give_stores(server, Path(root))) or "none")
 
     async def broadcast(method: str, params: Any) -> None:
@@ -420,11 +421,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--compare", default="", help='"warm", or "section.field=a,b" set per turn, interleaved')
     parser.add_argument("--model", choices=("stub", "configured"), default="stub")
     parser.add_argument("--paid", action="store_true")
-    parser.add_argument(
-        "--real-foreground",
-        action="store_true",
-        help="tell the model the real foreground app's name (default: made up)",
-    )
     parser.add_argument("--max-calls", type=int, default=24)
     parser.add_argument("--start-free-gb", type=float, default=1.0, help="refuse to start under this much free")
     parser.add_argument("--min-free-gb", type=float, default=1.0, help="stop when free memory falls under this")

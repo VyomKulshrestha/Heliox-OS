@@ -63,6 +63,10 @@ if _TEST_ROOT is not None:
     from pilot.security.credential_store import isolate as _isolate_credentials
 
     _isolate_credentials(_TEST_ROOT)
+    # Nor does it read this computer's screen, windows or clipboard (pilot.system.screen_guard).
+    from pilot.system.screen_guard import install as _guard_the_screen
+
+    _guard_the_screen()
 
 
 def _heliox_dir(env_var: str, fallback: str) -> Path:

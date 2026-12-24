@@ -257,6 +257,9 @@ class JeepneyTransport(Transport):
         from jeepney import HeaderFields, MatchRule, message_bus
         from jeepney.io.blocking import open_dbus_connection
 
+        from pilot.system import screen_guard
+
+        screen_guard.check("the focused field and its window", open_dbus_connection)
         self._fields = HeaderFields
         self._conn = open_dbus_connection(address or accessibility_bus_address())
         self.unique_name = self._conn.unique_name

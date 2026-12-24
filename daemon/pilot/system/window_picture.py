@@ -349,6 +349,9 @@ _X_ANY_TYPE, _X_VIEWABLE = 0, 2  # Xlib.X.AnyPropertyType and IsViewable
 def _x11_windows() -> list[tuple[str, str]] | None:
     from Xlib import display
 
+    from pilot.system import screen_guard
+
+    screen_guard.check("the list of windows", display)
     screen = display.Display()
     try:
         return x11_rows(screen)

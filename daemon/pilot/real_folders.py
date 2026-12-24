@@ -63,7 +63,9 @@ def require_real_folders_flag(tool: str, argv: list[str] | None = None) -> None:
         )
 
 
-def use_scratch_folders(root: Path | None = None, *, real_credentials: tuple[str, ...] = ()) -> Path:
+def use_scratch_folders(
+    root: Path | None = None, *, real_credentials: tuple[str, ...] = (), allow_screen: bool = False
+) -> Path:
     """Lay every Heliox folder out under ``root`` for this process and the processes it starts.
 
     Two lines at the top of a script, before anything imports pilot.config (the folders are fixed when it loads):
@@ -81,6 +83,11 @@ def use_scratch_folders(root: Path | None = None, *, real_credentials: tuple[str
     ``real_credentials`` names the model provider keys a trial run may read from this computer's store, read only,
     such as ``("claude",)``; nothing else is read from it, and the processes this one starts get none (they name
     their own). The default is none. Under the test suite there is no store at all, and nothing is read.
+
+    The screen goes with them too: a daemon under a scratch root has a new profile, in which no choice of apps was made,
+    so nothing in it reads the screen, the windows or the clipboard by itself, and any read of the real ones is refused
+    and counted (pilot.system.screen_guard). ``allow_screen=True`` is the only way to lift that, for this process alone;
+    under the test suite it changes nothing.
     """
     from pilot.security import credential_store
 
@@ -90,6 +97,7 @@ def use_scratch_folders(root: Path | None = None, *, real_credentials: tuple[str
     if active is not None:
         credential_store.isolate(active)
         credential_store.allow_real_reads(real_credentials)
+        _keep_off_the_screen(allow_screen)
         return active
     if from_config is not None:
         raise RuntimeError("use_scratch_folders() must run before pilot.config is imported")
@@ -107,7 +115,19 @@ def use_scratch_folders(root: Path | None = None, *, real_credentials: tuple[str
     os.environ["HELIOX_TEST_ROOT"] = str(root)
     credential_store.isolate(root)
     credential_store.allow_real_reads(real_credentials)
+    _keep_off_the_screen(allow_screen)
     return root
+
+
+def _keep_off_the_screen(allow_screen: bool) -> None:
+    """This process refuses reads of the real screen, or, only when its script asked by name, counts them. A script
+    that tried says so in one line on stderr when it ends."""
+    from pilot.system import screen_guard
+
+    screen_guard.install()
+    if allow_screen and "pytest" not in sys.modules:
+        screen_guard.allow()
+    screen_guard.report_at_exit()
 
 
 def _marked_root() -> Path | None:

@@ -187,6 +187,9 @@ def capture_macos(
     import AppKit
     import ApplicationServices as ax  # noqa: N813
 
+    from pilot.system import screen_guard
+
+    screen_guard.check("the controls of the window in front", ax)
     if not ax.AXIsProcessTrusted():
         raise RuntimeError(
             "Heliox needs Accessibility access to list a window's controls: System Settings > Privacy & Security > "
@@ -271,6 +274,9 @@ def press_macos(element: Any, excluded: Iterable[str] = ()) -> tuple[str, str]:
     import AppKit
     import ApplicationServices as ax  # noqa: N813
 
+    from pilot.system import screen_guard
+
+    screen_guard.check("the controls of the window in front", ax)
     if not ax.AXIsProcessTrusted():
         return "failed", "Heliox needs Accessibility access to press a control."
     err, window = ax.AXUIElementCopyAttributeValue(element, "AXWindow", None)
@@ -309,6 +315,9 @@ def front_window_macos() -> tuple[int, tuple[int, int, int, int]] | None:
         import CoreFoundation
     except ImportError:
         return None
+    from pilot.system import screen_guard
+
+    screen_guard.check("the window in front", ax)
     if not ax.AXIsProcessTrusted():
         return None
     system = ax.AXUIElementCreateSystemWide()

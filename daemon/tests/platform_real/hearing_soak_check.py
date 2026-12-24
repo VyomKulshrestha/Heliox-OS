@@ -112,7 +112,7 @@ def clean_text(today) -> str:
 SPEAKER, ROOM_SINK = "heliox_soak_speaker", "heliox_soak_room"
 RATE = 16000
 CATALOGUE_IDS = ("parakeet-tdt-0.6b-v2-int8", "whisper-base", "streaming-zipformer-en", "smart-turn-v3")
-LIVE = "\n[live]\nenabled = true\nread_focused_text = true\nocr_fallback = false\nlisten_to_speech = false\n"
+LIVE = '\n[live]\nenabled = true\napp_mode = "none"\nread_focused_text = true\nocr_fallback = false\nlisten_to_speech = false\n'
 results: list[bool] = []
 
 

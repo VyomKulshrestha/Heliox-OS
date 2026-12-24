@@ -214,6 +214,10 @@ def _request(
 def screenshot(transport: Transport | None = None, *, interactive: bool = False, timeout: float = 120.0) -> str:
     """Ask the desktop for a screenshot; returns the image file's path. The desktop may show a consent dialog,
     which is why the timeout is long."""
+    from pilot.system import screen_guard
+
+    if transport is None:
+        screen_guard.check("a picture of the screen", JeepneyTransport)
     t = transport or JeepneyTransport()
     try:
         handle = token()

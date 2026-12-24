@@ -164,13 +164,13 @@ def test_foreground_check_needs_the_heliox_title_and_process(monkeypatch, title,
     assert looked_up == ([42] if _is_heliox_window_title(title) else [])
 
 
-def test_foreground_check_reads_the_real_foreground_window(monkeypatch) -> None:
+def test_the_window_in_front_of_the_computer_running_the_tests_is_never_read() -> None:
     import pilot.workflows.manual_workflow_hook as hook_module
+    from pilot.system.screen_guard import ScreenReadRefused
 
     if sys.platform != "win32":
         assert hook_module._is_heliox_foreground() is False
         return
-    window, title = hook_module._foreground_window_title()
-    assert isinstance(window, int) and isinstance(title, str)
-    image = hook_module._window_process_image(window)
-    assert image is None or isinstance(image, str)
+    with pytest.raises(ScreenReadRefused):
+        hook_module._foreground_window_title()
+    assert hook_module._window_process_image(0) is None  # no window, so no process to name

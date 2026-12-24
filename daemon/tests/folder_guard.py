@@ -205,6 +205,9 @@ def _keep_off_the_keyring(session: Path) -> None:
     from pilot.security import credential_store  # imports nothing of Heliox's configuration
 
     credential_store.isolate(session)
+    from pilot.system import screen_guard  # nor any of its own
+
+    screen_guard.install()
 
 
 def install() -> Path:

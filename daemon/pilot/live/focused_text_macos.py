@@ -138,6 +138,9 @@ class AXBackend:
         import ApplicationServices as ax  # noqa: N813
         import CoreFoundation
 
+        from pilot.system import screen_guard
+
+        screen_guard.check("the focused field and its window", ax)
         self._ax = ax
         self._appkit = AppKit
         self._cf = CoreFoundation
@@ -536,6 +539,9 @@ def window_list() -> list[dict]:
     try:
         import Quartz
 
+        from pilot.system import screen_guard
+
+        screen_guard.check("the list of windows", Quartz)
         options = Quartz.kCGWindowListOptionOnScreenOnly | Quartz.kCGWindowListExcludeDesktopElements
         return [dict(info) for info in (Quartz.CGWindowListCopyWindowInfo(options, Quartz.kCGNullWindowID) or [])]
     except Exception:

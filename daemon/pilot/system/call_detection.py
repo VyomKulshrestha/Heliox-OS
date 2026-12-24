@@ -151,6 +151,9 @@ def _window_titles() -> list[str]:
         return []
     import win32gui
 
+    from pilot.system import screen_guard
+
+    screen_guard.check("the titles of the windows", win32gui.EnumWindows)
     titles: list[str] = []
 
     def collect(hwnd: int, _extra: object) -> bool:

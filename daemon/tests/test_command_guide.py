@@ -45,7 +45,8 @@ SNAPSHOT = {
 
 
 @pytest.fixture
-def server(tmp_path):
+def server(tmp_path, monkeypatch):
+    monkeypatch.setattr("pilot.workflows.workspaces.open_apps", AsyncMock(return_value=["Visual Studio Code"]))
     from pilot.server import PilotServer
 
     config = PilotConfig()

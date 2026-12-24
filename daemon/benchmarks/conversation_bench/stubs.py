@@ -2,8 +2,9 @@
 
 - The foreground application. The conversation layer tells the talk model "The person is in <app>." from the focused
   window (pilot.conversation.adapters.FocusSource), and nothing stubbed it in a bench run, so the display name of
-  whatever app was in front on the machine running the bench went into the prompts. A run now reads a made-up name
-  (BENCH_APP) unless it asks for the real one. Only a name was ever read: no window title and no screen text.
+  whatever app was in front on the machine running the bench went into the prompts. A run reads a made-up name
+  (BENCH_APP), and has no way to ask for the real one: a scratch run never reads this computer's screen
+  (pilot.system.screen_guard).
 - The stores the server's own code handlers answer from (to-dos, reminders, the profile). The server builds them in
   ``start()``, which a bench never runs, so "add ... to my to-do list", "remind me ..." and "remember that ..." fell
   through to the planner or the conversation layer. They are made in the run's own scratch folder.
@@ -17,10 +18,8 @@ from typing import Any
 BENCH_APP = "Quillpad"  # made up: no real application has this name
 
 
-def stub_foreground(*, real: bool = False) -> str:
-    """The app name the conversation layer reads from now on: BENCH_APP, or "real" when the run asked for it."""
-    if real:
-        return "real"
+def stub_foreground() -> str:
+    """The app name the conversation layer reads from now on: BENCH_APP."""
     from pilot.conversation import adapters
 
     adapters._active_window = lambda: (BENCH_APP, "")

@@ -38,7 +38,7 @@ from typing import TYPE_CHECKING, Any
 
 from pilot.config import SCREENSHOTS_DIR
 from pilot.live.focused_text_policy import AppAccess, identified, is_heliox_name
-from pilot.system import window_picture
+from pilot.system import screen_guard, window_picture
 from pilot.timeouts import bounded
 
 if TYPE_CHECKING:
@@ -485,6 +485,7 @@ class ScreenVisionAgent:
         else:
             from mss.linux import MSS
 
+        screen_guard.check("a picture of the screen", MSS)
         with MSS() as sct:
             monitor = sct.monitors[1]  # Primary monitor
             img = sct.grab(monitor)
@@ -650,6 +651,7 @@ class ScreenVisionAgent:
         from mss import mss
         from PIL import Image
 
+        screen_guard.check("a picture of the screen", mss)
         with mss() as capture:
             monitor = capture.monitors[1]
             frame = capture.grab(monitor)
@@ -897,6 +899,7 @@ def _get_active_window_windows() -> tuple[str, str]:
         import win32gui
         import win32process
 
+        screen_guard.check("the window in front", win32gui.GetForegroundWindow)
         hwnd = win32gui.GetForegroundWindow()
         title = win32gui.GetWindowText(hwnd)
         _, pid = win32process.GetWindowThreadProcessId(hwnd)

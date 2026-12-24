@@ -33,7 +33,10 @@ if os.environ.get("HELIOX_REAL_VOICE_MODELS") != "1":
 
 from pilot.config import PilotConfig  # noqa: E402
 from pilot.security import credential_store  # noqa: E402
-from pilot.system import system_guard  # noqa: E402  (takes the real SMTP classes before any test replaces them)
+from pilot.system import (  # noqa: E402  (takes the real SMTP classes before any test replaces them)
+    screen_guard,
+    system_guard,
+)
 from tests.gate_learner import gate_learner_restored  # noqa: E402
 
 if os.environ.get("HELIOX_TEST_GPU") != "1":
@@ -75,6 +78,8 @@ _system_opted_in: dict[str, list[tuple[str, str]]] = {}
 _system_snapshot_fakes: list[str] = []
 # Tests whose code reached this computer's credential store and was refused (pilot.security.credential_store).
 _credential_refused: dict[str, list[str]] = {}
+# Tests whose code asked for the real screen, a window or the clipboard and was refused (pilot.system.screen_guard).
+_screen_refused: dict[str, list[str]] = {}
 # Tests whose code tried to start the local voice worker process and was refused (_no_real_voice), by node id.
 _voice_refused: dict[str, list[str]] = {}
 
@@ -92,6 +97,7 @@ def pytest_sessionfinish(session, exitstatus):
     """Watchdog to catch and debug test teardown hangs; and what reached Heliox's real folders (folder_guard)."""
     lines, failed = folder_guard.report()
     _folder_guard_lines.extend(lines)
+    failed = failed or screen_guard.counts()[1] > 0  # nothing in the suite may read the real screen
     if failed and session.exitstatus == 0:
         session.exitstatus = pytest.ExitCode.TESTS_FAILED
     import os
@@ -139,6 +145,13 @@ def pytest_runtest_makereport(item, call):
 def pytest_terminal_summary(terminalreporter):
     for line in _folder_guard_lines:
         terminalreporter.write_line(line)
+    refused, real = screen_guard.counts()
+    terminalreporter.write_line(
+        f"SCREEN-GUARD {len(_screen_refused)} tests asked for the real screen, a window or the clipboard and were "
+        f"refused ({refused} attempts in all); {real} real reads"
+    )
+    for nodeid, asked in sorted(_screen_refused.items()):
+        terminalreporter.write_line(f"  {nodeid}: " + "; ".join(dict.fromkeys(asked[:20])))
     terminalreporter.write_line(
         f"SYSTEM-GUARD {len(_system_refused)} tests reached the real system and were refused; "
         f"{len(_system_snapshot_fakes)} system snapshot requests went to the test fake"
@@ -254,6 +267,18 @@ def _no_real_credential_store(request):
     new = credential_store.attempts()[before:]
     if new:
         _credential_refused[request.node.nodeid] = [what for _where, what in new]
+
+
+@pytest.fixture(autouse=True)
+def _no_real_screen(request):
+    """No test reads this computer's screen, windows or clipboard: the reads are refused where they leave the process
+    (pilot.system.screen_guard); this records which test asked. A refusal is what a system without a screen answers, so
+    the test goes on; one that needs an answer gives its own fake."""
+    before = len(screen_guard.attempts())
+    yield
+    asked = [what for _thread, what in screen_guard.attempts()[before:]]
+    if asked:
+        _screen_refused[request.node.nodeid] = asked
 
 
 @pytest.fixture(autouse=True)
