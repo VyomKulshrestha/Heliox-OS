@@ -161,6 +161,7 @@ def test_list_audio_input_devices_excludes_incompatible_inputs():
 async def test_audio_input_device_rpc_acknowledges_a_valid_empty_list(monkeypatch):
     monkeypatch.setitem(sys.modules, "sounddevice", object())
     monkeypatch.setattr("pilot.system.voice.list_audio_input_devices", lambda _module: [])
+    monkeypatch.setattr("pilot.system.audio_health.pulse_sources", lambda: [])
     server = object.__new__(PilotServer)
     server.config = PilotConfig()
 
@@ -177,6 +178,7 @@ async def test_audio_input_device_rpc_marks_enumeration_failures(monkeypatch):
 
     monkeypatch.setitem(sys.modules, "sounddevice", object())
     monkeypatch.setattr("pilot.system.voice.list_audio_input_devices", fail)
+    monkeypatch.setattr("pilot.system.audio_health.pulse_sources", lambda: [])
     server = object.__new__(PilotServer)
     server.config = PilotConfig()
 

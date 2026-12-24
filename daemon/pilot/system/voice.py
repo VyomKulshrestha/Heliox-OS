@@ -2667,6 +2667,16 @@ def _resolve_input_device(
     raise RuntimeError(f"No usable microphone supports {sample_rate} Hz, {channels} channel, {dtype}")
 
 
+def list_microphone_choices(sd: Any) -> list[dict[str, Any]]:
+    """The microphones Settings offers. On Linux the PulseAudio/PipeWire inputs come first, by their own names:
+    PortAudio sees all of them as one "pulse" device. PortAudio's entries stay, so a saved one is still listed."""
+    from pilot.system.audio_health import default_microphone_key, pulse_sources
+
+    sources = pulse_sources()
+    default = f"pulse::{default_microphone_key()}" if sources else ""
+    return [{**entry, "is_default": entry["id"] == default} for entry in sources] + list_audio_input_devices(sd)
+
+
 def list_audio_input_devices(
     sd: Any,
     *,
@@ -3372,6 +3382,11 @@ class _ContinuousRecorder:
             return configured
         return self.headset_input_choices.get(self.device_key(), configured)
 
+    @property
+    def chosen_device(self) -> str:
+        """The identifier of the microphone the last open asked for ("auto": the system default)."""
+        return str(getattr(self, "_opening_preferred", "") or self.preferred_device or "auto").strip()
+
     def device_key(self) -> str:
         """The stable key of the microphone in use with "auto": the system default's (pulse source name on Linux,
         device name elsewhere), else the name of the device the listener opened."""
@@ -3408,16 +3423,28 @@ class _ContinuousRecorder:
             self._publish_audio_block(block, captured=_portaudio_capture_end(time_info, frames, self.sample_rate))
 
         preferred = self._opening_preferred
+        self.using_fallback_input = False
+        self.input_device_notice = ""
+        pulse_name = ""
+        os.environ.pop("PULSE_SOURCE", None)
         if preferred.startswith("pulse::"):
             # A PulseAudio/PipeWire source chosen by its stable name: PortAudio cannot name Pulse sources, but its
-            # ALSA "pulse" device opens whatever PULSE_SOURCE names when the stream starts.
-            os.environ["PULSE_SOURCE"] = preferred.split("::", 1)[1]
+            # ALSA "pulse" device opens whatever PULSE_SOURCE names when the stream starts. A source that is not
+            # there now leaves PULSE_SOURCE out, so the system default is heard until it returns.
+            from pilot.system.audio_health import chosen_microphone_present, default_microphone_name, pulse_source
+
+            if chosen_microphone_present(preferred) is False:
+                self.using_fallback_input = True
+                self.input_device_notice = (
+                    f"Configured microphone '{preferred}' is unavailable; using the system default until it returns."
+                )
+                logger.warning(self.input_device_notice)
+                pulse_name = default_microphone_name()
+            else:
+                os.environ["PULSE_SOURCE"] = preferred.split("::", 1)[1]
+                pulse_name = (pulse_source(preferred) or {}).get("name", "")
             preferred = "auto"
-        else:
-            os.environ.pop("PULSE_SOURCE", None)
         try:
-            self.using_fallback_input = False
-            self.input_device_notice = ""
             self.input_device = _resolve_input_device(
                 sd,
                 sample_rate=self.sample_rate,
@@ -3427,7 +3454,8 @@ class _ContinuousRecorder:
                 allow_preferred_fallback=True,
             )
             device_info = sd.query_devices(self.input_device)
-            self.input_device_name = str(device_info.get("name", self.input_device))
+            # PortAudio calls every PulseAudio source "default" or "pulse": a chosen one keeps its own name.
+            self.input_device_name = pulse_name or str(device_info.get("name", self.input_device))
             configured = preferred.strip()
             if configured and configured.casefold() != "auto":
                 try:
@@ -5126,15 +5154,14 @@ class ContinuousVoiceListener:
         from pilot.system.audio_health import (
             CaptureState,
             CaptureWatchdog,
+            chosen_microphone_present,
             default_microphone_identity,
             default_speaker_name,
-            microphone_present,
         )
 
         recorder = self._recorder
         configured = str(getattr(recorder, "preferred_device", "auto") or "auto").strip()
         auto = configured.casefold() in {"", "auto"}
-        configured_name = "" if auto else configured.rsplit("::", 1)[-1].strip()
         # The device probes read the system default live on all three systems (WASAPI, CoreAudio, PulseAudio or
         # PipeWire through soundcard) and answer "" when they cannot tell, which turns the default checks off.
         live_devices = True
@@ -5155,6 +5182,12 @@ class ContinuousVoiceListener:
             generation = int(getattr(recorder, "reopen_generation", 0))
             fallback = bool(recorder.using_fallback_input)
             key, name = await default_mic()
+            # With "auto" this can still be a microphone the person chose to use instead of a headset.
+            chosen = str(getattr(recorder, "chosen_device", configured) or "auto")
+            chosen_pulse = chosen.startswith("pulse::")
+            present: bool | None = None
+            if chosen.casefold() != "auto" and (fallback or chosen_pulse):
+                present = await asyncio.to_thread(chosen_microphone_present, chosen)
             state = CaptureState(
                 frames=int(recorder.frames_received),
                 error=str(recorder.last_error or ""),
@@ -5163,10 +5196,10 @@ class ContinuousVoiceListener:
                 default_name=name,
                 default_key=key,
                 auto=auto,
-                configured_available=bool(
-                    fallback and live_devices and await asyncio.to_thread(microphone_present, configured_name)
-                ),
+                configured_available=bool(fallback and present),
                 using_fallback=fallback,
+                # PulseAudio and PipeWire move a stream whose source is unplugged to another one without an error.
+                configured_gone=chosen_pulse and not fallback and present is False,
             )
             reopened_since = getattr(recorder, "reopened_since", None)
             if callable(reopened_since) and reopened_since(generation):

@@ -80,6 +80,7 @@ class CaptureState:
     auto: bool = True  # the setting follows the system default
     configured_available: bool = False  # the configured microphone is present again (after a fallback)
     using_fallback: bool = False
+    configured_gone: bool = False  # the configured microphone was in use and is no longer among the system's inputs
 
 
 @dataclass(frozen=True)
@@ -107,6 +108,8 @@ class CaptureWatchdog:
         self._next_attempt = 0.0
         self._silent_reported = False
         self._last_silent_reopen = float("-inf")  # never (0.0 is a real time just after boot)
+        self._return_tries = 0  # reopens for a returned microphone that still ended on another one
+        self._next_return = float("-inf")
         self.problem = ""  # what is wrong now, for the status ("" when healthy)
         self._problem_frames = 0
 
@@ -147,6 +150,8 @@ class CaptureWatchdog:
 
     def check(self, state: CaptureState) -> Decision:
         now = self._clock()
+        if not (state.using_fallback and state.configured_available):
+            self._return_tries, self._next_return = 0, float("-inf")
         if state.frames != self._last_frames:
             self._last_frames = state.frames
             self._frames_changed_at = now
@@ -161,7 +166,15 @@ class CaptureWatchdog:
             return self._reopen("no_audio", "The microphone stopped sending sound; reopening it.")
         if state.auto and self._default_changed(state):
             return self._reopen("default_changed", f"Switching to the new default microphone, {state.default_name}.")
-        if state.using_fallback and state.configured_available:
+        if state.configured_gone:
+            return self._reopen(
+                "device_gone", "The chosen microphone is gone; using the system default one until it is back."
+            )
+        if state.using_fallback and state.configured_available and now >= self._next_return:
+            # Listed again but perhaps not openable yet (another app holds it): sound flows from the other microphone
+            # meanwhile, so these attempts keep their own count, which only the microphone going away clears.
+            self._next_return = now + RETRY_SECONDS[min(self._return_tries, len(RETRY_SECONDS) - 1)]
+            self._return_tries += 1
             return self._reopen("device_returned", "The chosen microphone is back; switching to it.")
         if state.zero_seconds >= SILENT_SECONDS:
             if now - self._last_silent_reopen >= SILENT_SECONDS:
@@ -271,6 +284,27 @@ def microphone_present(name: str) -> bool:
         return any(mic.name.strip().casefold() == name.strip().casefold() for mic in sc.all_microphones())
     except Exception:
         return False
+
+
+PULSE_PREFIX = "pulse::"
+
+
+def pulse_source(chosen: str) -> dict[str, str] | None:
+    """The PulseAudio/PipeWire input whose id is ``chosen`` ("pulse::<source name>"), as pulse_sources lists it."""
+    return next((entry for entry in pulse_sources() if entry["id"].casefold() == chosen.casefold()), None)
+
+
+def chosen_microphone_present(chosen: str) -> bool | None:
+    """Whether the microphone with this identifier is among the system's inputs now; None when that cannot be told
+    (PulseAudio did not answer). A PulseAudio/PipeWire id is matched on the source name, which two microphones of one
+    model do not share; the others on the device's name."""
+    chosen = chosen.strip()
+    if not chosen.startswith(PULSE_PREFIX):
+        return microphone_present(chosen.rsplit("::", 1)[-1].strip())
+    sources = pulse_sources()
+    if not sources:
+        return None
+    return any(entry["id"].casefold() == chosen.casefold() for entry in sources)
 
 
 def default_speaker_name() -> str:

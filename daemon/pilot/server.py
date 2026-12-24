@@ -20325,9 +20325,9 @@ class PilotServer:
         try:
             import sounddevice as sd
 
-            from pilot.system.voice import list_audio_input_devices
+            from pilot.system.voice import list_microphone_choices
 
-            devices = await asyncio.to_thread(list_audio_input_devices, sd)
+            devices = await asyncio.to_thread(list_microphone_choices, sd)
         except ImportError:
             return {
                 "status": "error",

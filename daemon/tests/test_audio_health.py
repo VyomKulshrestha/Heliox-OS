@@ -550,3 +550,184 @@ def test_soundcard_is_usable_from_any_thread_on_windows(monkeypatch):
     worker.join()
     assert len(calls) == 2  # once per thread, however many calls
     monkeypatch.delitem(sys.modules, "soundcard")
+
+
+# ── a microphone chosen by its PulseAudio/PipeWire source name (Linux), with the sources passed in ──
+
+USB = "alsa_input.usb-Blue_Yeti-00.analog-stereo"
+BUILT_IN = "alsa_input.pci-0000_00_1f.3.analog-stereo"
+
+
+class PulseDesk:
+    """The sources PulseAudio lists, and PortAudio's one "pulse" device, which opens whatever PULSE_SOURCE names."""
+
+    def __init__(self, monkeypatch) -> None:
+        import os
+        import sys
+        from types import SimpleNamespace
+
+        from pilot.system import voice
+        from pilot.system.platform_detect import Platform
+
+        self.sources = [USB, BUILT_IN]
+        self.opened_on: list[str] = []
+        desk = self
+
+        class InputStream:
+            def __init__(self, **_kwargs) -> None:
+                pass
+
+            def start(self) -> None:
+                desk.opened_on.append(os.environ.get("PULSE_SOURCE", "the default"))
+
+            def stop(self) -> None:
+                pass
+
+            close = stop
+
+        pulse = {"name": "pulse", "max_input_channels": 32, "hostapi": 0}
+        sounddevice = SimpleNamespace(
+            InputStream=InputStream,
+            default=SimpleNamespace(device=(0, 0)),
+            query_devices=lambda index=None: [pulse] if index is None else pulse,
+            query_hostapis=lambda _index: {"name": "ALSA"},
+            check_input_settings=lambda **_kwargs: None,
+        )
+        monkeypatch.setitem(sys.modules, "sounddevice", sounddevice)
+        monkeypatch.setattr(voice, "CURRENT_PLATFORM", Platform.LINUX)
+        monkeypatch.setattr(voice, "_refresh_audio_devices", lambda: None)
+        monkeypatch.setattr(voice, "_count_portaudio_inputs", lambda _change: None)
+        monkeypatch.setattr(audio_health, "pulse_sources", self.listed)
+        monkeypatch.setattr(audio_health, "default_microphone_identity", lambda: (BUILT_IN, "Built-in Audio"))
+        monkeypatch.setattr(audio_health, "default_microphone_key", lambda: BUILT_IN)
+        monkeypatch.setattr(audio_health, "default_microphone_name", lambda: "Built-in Audio")
+        monkeypatch.setattr(audio_health, "default_speaker_name", lambda: "")
+        monkeypatch.setenv("PULSE_SOURCE", "")  # put back afterwards, whatever the recorder leaves there
+        self.sounddevice = sounddevice
+
+    def listed(self) -> list[dict[str, str]]:
+        names = {USB: "Blue Yeti", BUILT_IN: "Built-in Audio"}
+        return [{"id": f"pulse::{s}", "name": names[s], "hostapi": "PulseAudio"} for s in self.sources]
+
+
+def test_a_chosen_pulse_source_is_opened_by_name_and_named_as_the_person_knows_it(monkeypatch):
+    from pilot.system import voice
+
+    desk = PulseDesk(monkeypatch)
+    recorder = voice._ContinuousRecorder(preferred_device=f"pulse::{USB}")
+    assert recorder._open_capture(), recorder.last_error
+    assert desk.opened_on == [USB]
+    assert recorder.input_device_name == "Blue Yeti" and not recorder.using_fallback_input
+
+    desk.sources = [BUILT_IN]
+    assert recorder.reopen()
+    assert desk.opened_on[-1] == "the default" and recorder.using_fallback_input
+    assert USB in recorder.input_device_notice
+
+    desk.sources = [USB, BUILT_IN]
+    assert recorder.reopen()
+    assert desk.opened_on[-1] == USB and not recorder.using_fallback_input and recorder.input_device_notice == ""
+
+
+def test_a_chosen_pulse_source_is_still_asked_for_when_pulseaudio_does_not_answer(monkeypatch):
+    from pilot.system import voice
+
+    desk = PulseDesk(monkeypatch)
+    desk.sources = []
+    assert audio_health.chosen_microphone_present(f"pulse::{USB}") is None
+    recorder = voice._ContinuousRecorder(preferred_device=f"pulse::{USB}")
+    assert recorder._open_capture(), recorder.last_error
+    assert desk.opened_on == [USB] and not recorder.using_fallback_input
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("instead_of_a_headset", [False, True])
+async def test_an_unplugged_pulse_microphone_is_left_and_taken_up_again(monkeypatch, instead_of_a_headset):
+    """PulseAudio moves the stream to another source without an error, so only the source list shows the loss."""
+    from pilot.system import voice
+
+    desk = PulseDesk(monkeypatch)
+    statuses: list[tuple[str, str]] = []
+
+    async def on_status(name, data):
+        statuses.append((name, data.get("reason") or data.get("message", "")))
+
+    listener = voice.ContinuousVoiceListener(wake_words=["hey heliox"], on_status=on_status, config=PilotConfig())
+    recorder = listener._recorder
+    if instead_of_a_headset:
+        recorder.headset_input_choices = {BUILT_IN: f"pulse::{USB}"}
+    else:
+        recorder.preferred_device = f"pulse::{USB}"
+    assert recorder._open_capture(), recorder.last_error
+    real_sleep = asyncio.sleep
+    ticks = 0
+
+    async def tick(_seconds):
+        nonlocal ticks
+        ticks += 1
+        recorder.frames_received += 10
+        if ticks == 3:
+            desk.sources = [BUILT_IN]
+        elif ticks == 6:
+            desk.sources = [USB, BUILT_IN]
+        elif ticks == 10:
+            listener._running = False
+        await real_sleep(0)
+
+    monkeypatch.setattr(voice.asyncio, "sleep", tick)
+    listener._running = True
+    await listener._watch_capture()
+    recorder._close_capture()
+    assert desk.opened_on == [USB, "the default", USB]
+    assert statuses == [
+        ("microphone_problem", "device_gone"),
+        ("microphone_recovered", "Listening on Built-in Audio."),
+        ("microphone_problem", "device_returned"),
+        ("microphone_recovered", "Listening on Blue Yeti."),
+    ]
+
+
+def test_a_returned_microphone_that_will_not_open_is_tried_less_and_less_often():
+    """It is listed again but another app holds it: sound flows from the other microphone meanwhile, and closing that
+    one every second would lose what the person says."""
+    clock = Clock()
+    dog = CaptureWatchdog(clock)
+    dog.opened("USB mic")
+    tried_at: list[float] = []
+    frames = 0
+
+    def second(available: bool) -> None:
+        nonlocal frames
+        clock.now += 1.0
+        frames += 10
+        seen = audio_health.CaptureState(
+            frames=frames, error="", zero_seconds=0.0, active=True, default_name="USB mic", auto=False,
+            configured_available=available, using_fallback=True,
+        )  # fmt: skip
+        dog.recovered(seen)
+        if dog.check(seen).reason == "device_returned":
+            tried_at.append(clock.now)
+            dog.reopen_succeeded("USB mic")
+
+    for _ in range(120):
+        second(True)
+    gaps = [b - a for a, b in zip(tried_at, tried_at[1:], strict=False)]
+    assert gaps[:5] == [1.0, 2.0, 5.0, 10.0, 30.0] and set(gaps[5:]) == {30.0}
+    second(False)  # unplugged
+    before = len(tried_at)
+    second(True)  # and plugged in again: tried at once
+    assert len(tried_at) == before + 1
+
+
+def test_settings_offers_the_pulse_sources_by_name_and_keeps_the_portaudio_entries(monkeypatch):
+    from pilot.system import voice
+
+    desk = PulseDesk(monkeypatch)
+    choices = voice.list_microphone_choices(desk.sounddevice)
+    assert [(entry["id"], entry["is_default"]) for entry in choices] == [
+        (f"pulse::{USB}", False),
+        (f"pulse::{BUILT_IN}", True),
+        ("ALSA::pulse", True),
+    ]
+    desk.sources = []  # Windows, macOS, or no PulseAudio: PortAudio's list alone, as before
+    assert [entry["id"] for entry in voice.list_microphone_choices(desk.sounddevice)] == ["ALSA::pulse"]
