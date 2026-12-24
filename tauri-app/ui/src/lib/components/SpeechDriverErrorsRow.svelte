@@ -26,8 +26,8 @@
 </script>
 
 <script lang="ts">
-  // Settings, at the end of Voice & Speech: [gpu] speech_despite_driver_errors. Speech recognition runs inside the
-  // daemon, so a driver that aborts during it ends Heliox; with 3 or more driver errors in 7 days it runs on the
+  // Settings, at the end of Voice & Speech: [gpu] speech_despite_driver_errors. A driver that aborts
+  // during speech recognition ends its process (pilot.system.asr_process); with 3 or more driver errors in 7 days it runs on the
   // processor instead (pilot.system.voice._driver_record_keeps_whisper_off). This switch uses the card anyway.
   import { onMount } from "svelte";
   import { call } from "../api/daemon";
@@ -74,8 +74,8 @@
     <div class="setting-info">
       <span class="setting-label">Speech recognition on the graphics card despite driver errors</span>
       <span class="setting-desc"
-        >{countWords(record)} Speech recognition runs inside Heliox, so a driver error during it would stop Heliox; it uses
-        the processor instead. Turn this on to use the card anyway. Heliox's voice keeps the card either way.</span
+        >{countWords(record)} A driver error during speech recognition would stop it, so it uses the processor instead. Turn
+        this on to use the card anyway. Heliox's voice keeps the card either way.</span
       >
       <span class="security-setting-status"
         >{on ? "On: speech recognition uses the graphics card" : "Off: speech recognition uses the processor"}</span

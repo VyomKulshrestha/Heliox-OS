@@ -134,6 +134,7 @@ def test_what_is_final() -> None:
         FailureKind.NO_REMOTE,
         FailureKind.MERGE_CONFLICT,
         FailureKind.GIT_SIGN_IN,
+        FailureKind.SCHEDULE_REFUSED,
     } == FINAL_KINDS
     # An overloaded or broken site, and a timeout, may answer differently later: not final.
     assert FailureKind.SITE_TROUBLE not in FINAL_KINDS and FailureKind.TIMED_OUT not in FINAL_KINDS

@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from . import tail
 from . import timeline as tl
 from .scoring import Outcome, Row
 from .targets import BY_ID
@@ -35,15 +36,18 @@ def target_text(line_id: str) -> str:
 
 
 def table(rows: list[Row]) -> str:
-    out = [f"{'line':<6}{'voice':<10}{'condition':<13}{'model':<7}{'value':>10}  {'target':<11}{'':<5}detail"]
-    out.append("-" * 96)
+    out = [
+        f"{'line':<6}{'voice':<10}{'condition':<13}{'model':<7}{'value':>10}  {'p90':<18}{'target':<11}{'':<5}detail"
+    ]
+    out.append("-" * 114)
     for r in rows:
         line = BY_ID.get(r.line)
         value = fmt(r.value, line.unit if line else "", line.statistic if line else "share") if line else r.detail
         verdict = {True: "pass", False: "FAIL", None: "-"}[r.ok]
         detail = r.detail if line else ""
+        slow = tail.p90_text(r.p90, r.n) if line and line.statistic == "median" and r.value is not None else ""
         out.append(
-            f"{r.line:<6}{r.voice:<10}{r.condition:<13}{r.model:<7}{value:>10}  {target_text(r.line):<11}"
+            f"{r.line:<6}{r.voice:<10}{r.condition:<13}{r.model:<7}{value:>10}  {slow:<18}{target_text(r.line):<11}"
             f"{verdict:<5}{detail}"
         )
     return "\n".join(out)

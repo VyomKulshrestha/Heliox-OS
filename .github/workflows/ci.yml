@@ -1407,6 +1407,20 @@ jobs:
         timeout-minutes: 8
         run: python daemon/tests/platform_real/end_heliox_check.py
 
+      # Each kind of system schedule through the real action: created, read back, listed and removed on this runner's
+      # own Task Scheduler, launchd or crontab. A form it refuses fails with that scheduler's message; a runner
+      # without a cron service or a launchd domain for the person is reported as skipped, with the reason (-rs).
+      - name: System schedules on the real scheduler (schtasks, launchd, crontab)
+        id: real-scheduler
+        continue-on-error: true
+        timeout-minutes: 6
+        working-directory: daemon
+        env:
+          HELIOX_REAL_SCHEDULER: "1"
+        run: |
+          python -m pip install --disable-pip-version-check --progress-bar off pytest pytest-asyncio pytest-timeout
+          python -m pytest tests/test_system_schedule_real.py -v -rs --timeout=120
+
   # ── The real desktop app, launched and driven (experimental, non-blocking) ──
   # A debug build of the app with its page bundled, started by tauri-driver (WebKitWebDriver under Xvfb on Linux,
   # msedgedriver on Windows; macOS has no WebDriver for its web view) next to a daemon in a complete fake home.
@@ -1434,6 +1448,7 @@ jobs:
             storage=${{ steps.storage.outcome }}
             keychain=${{ steps.keychain.outcome }}
             end-heliox=${{ steps.end-heliox.outcome }}
+            real-scheduler=${{ steps.real-scheduler.outcome }}
           REPORT_ONLY: ""
         run: |
           failed=""

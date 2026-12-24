@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import re
 import time
 import uuid
 from datetime import datetime, timedelta
@@ -755,14 +756,30 @@ def terminal_text_for(server: Any) -> Any:
     return found
 
 
-def shell_observation(server: Any, app: str, title: str) -> Any:
+def _bare_terminal(name: str) -> str:
+    return "".join(ch for ch in name.casefold().removesuffix(".app") if ch.isalnum())
+
+
+def same_terminal(term: str, app: str) -> bool:
+    """Whether the terminal a shell line came from (its TERM_PROGRAM: "iTerm.app", "Apple_Terminal", "vscode") is the
+    app in front ("iTerm2", "Terminal", "Code"). A terminal that does not name itself is not."""
+    one, other = _bare_terminal(term), _bare_terminal(app)
+    return bool(one and other) and (one in other or other in one)
+
+
+def shell_observation(server: Any, app: str, title: str, *, only_these: bool = False) -> Any:
     """Live's look at a terminal that shows accessibility nothing: the line being typed, while it is fresh, from
-    the zsh or fish integration, or else from kitty or WezTerm themselves (pilot.live.terminal_text)."""
+    the zsh or fish integration, or else from kitty or WezTerm themselves (pilot.live.terminal_text). With
+    ``only_these`` (the "only these apps" mode) a line counts only when its terminal is the app in front, which is the
+    one that was checked: a line typed a moment ago in another terminal is not read."""
     from pilot.live.engine import Observation
+    from pilot.live.focused_text_policy import access_of
 
     found = getattr(server, "_shell_lines_server", None)
     latest = found.lines.latest() if found is not None and found.listening else None
-    if latest is not None:
+    if latest is not None and access_of(getattr(server, "config", None)).never(latest[1].term):
+        latest = None  # typed in a terminal Heliox never reads, whatever is in front now
+    if latest is not None and (not only_these or same_terminal(latest[1].term, app)):
         key, seen = latest
         # The shell's name in the title makes the detectors read it as a terminal line, which it is.
         return Observation(
@@ -782,6 +799,24 @@ def shell_observation(server: Any, app: str, title: str) -> Any:
     return Observation(
         text=seen.line, app=app, title=f"{title} ({terminal} terminal)", source="focused_field", field=seen.pane
     )
+
+
+# A TERM value that many terminals share: it says how the terminal behaves and not which one it is.
+_GENERIC_TERM = re.compile(r"(?:xterm(?:-(?:\d+)?color)?|(?:screen|tmux|linux|vt\d|ansi|dumb|terminal).*)?$", re.I)
+
+
+def named_terminal_line(server: Any, app: str, access: Any) -> Any:
+    """The line being typed when the system cannot name the app in front (kitty on Wayland) but the shell integration
+    named the terminal it runs in, and the person's choice covers that terminal. None for an app that has a name."""
+    from pilot.live.focused_text_policy import ONLY_THESE, identified
+
+    if identified(app) or access.mode == ONLY_THESE:
+        return None
+    found = getattr(server, "_shell_lines_server", None)
+    latest = found.lines.latest() if found is not None and found.listening else None
+    if latest is None or _GENERIC_TERM.match(latest[1].term) or access.refuses(latest[1].term, live=True):
+        return None
+    return shell_observation(server, latest[1].term, "")
 
 
 async def live_shell_rpc(server: Any, params: dict[str, Any]) -> dict[str, Any]:

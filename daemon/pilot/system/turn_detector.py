@@ -40,8 +40,22 @@ def window(audio: Any) -> Any:
     return np.concatenate([np.zeros(size - samples.shape[0], dtype=np.float32), samples])
 
 
+def find_model() -> str:
+    """The model file on this computer (never downloads); raises when it is not here."""
+    from pilot.system.speech_models import local_path
+
+    folder = local_path("smart-turn-v3")  # downloaded from Settings or the first-run screen
+    if folder is not None:
+        return str(folder / MODEL_FILE)
+    from huggingface_hub import hf_hub_download
+
+    # Already in the Hugging Face cache from before; never downloaded from here.
+    return hf_hub_download(REPO, MODEL_FILE, local_files_only=True)
+
+
 class SmartTurnDetector:
-    """Loads lazily and thread-safely; ``probability`` returns None until the model is ready or if it fails."""
+    """The model itself, run in the recognisers' process (pilot.system.asr_worker); the listener holds
+    asr_process.TurnDetector. Loads lazily and thread-safely; ``probability`` returns None until the model is ready or if it fails."""
 
     def __init__(self, model_path: str | None = None, session: Any = None) -> None:
         self._model_path = model_path
@@ -63,17 +77,7 @@ class SmartTurnDetector:
                 import onnxruntime as ort
                 from faster_whisper.feature_extractor import FeatureExtractor
 
-                path = self._model_path
-                if path is None:
-                    from pilot.system.speech_models import local_path
-
-                    folder = local_path("smart-turn-v3")  # downloaded from Settings or the first-run screen
-                    path = str(folder / MODEL_FILE) if folder is not None else None
-                if path is None:
-                    from huggingface_hub import hf_hub_download
-
-                    # Already in the Hugging Face cache from before; never downloaded from here.
-                    path = hf_hub_download(REPO, MODEL_FILE, local_files_only=True)
+                path = self._model_path or find_model()
                 options = ort.SessionOptions()
                 options.inter_op_num_threads = 1
                 options.intra_op_num_threads = 2

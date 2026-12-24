@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from pilot.config import PilotConfig
-from pilot.system import voice_words
+from pilot.system import asr_process, voice_words
 from pilot.system.platform_detect import CURRENT_PLATFORM, Platform, run_powershell
 from pilot.system.vad import AdaptiveEnergyThreshold, EndpointEvent, UtteranceEndpointer, frame_rms
 from pilot.system.voice_calibration import WakeWordCalibrator
@@ -567,7 +567,7 @@ class BargeInWatcher:
         self.last_piece_ended: float | None = None
         carried = getattr(listener, "barge_echo", None)
         if isinstance(carried, tuple) and len(carried) == 2 and isinstance(carried[0], float):
-            if 0.0 <= clock() - carried[0] <= self.ECHO_CARRY_SECONDS:
+            if clock() - carried[0] <= self.ECHO_CARRY_SECONDS:
                 self.gate.seed(list(carried[1]))
                 self.last_piece_ended = carried[0]
 
@@ -591,7 +591,12 @@ class BargeInWatcher:
         finally:
             # The next piece of the reply starts from what this one heard of Heliox (BargeInGate.seed).
             with contextlib.suppress(Exception):
-                self.listener.barge_echo = (self.clock(), self.gate.echo_samples())
+                # A piece just cut is still heard until the device has played what it held. One this watch stops is cut
+                # right after it, so its fade and the open line's own latency are still to come.
+                heard_for = _output_line.still_heard_for()
+                if self.detected_at is not None:
+                    heard_for = max(heard_for, FADE_SECONDS + _output_line.output_latency())
+                self.listener.barge_echo = (self.clock() + heard_for, self.gate.echo_samples())
 
     async def _wait_for_speech_start(self, timeout: float | None = None) -> bool:
         deadline = None if timeout is None else self.clock() + timeout
@@ -655,6 +660,82 @@ CUT_FADE_WAIT_SECONDS = 0.08
 
 OUTPUT_LINE_IDLE_SECONDS = 300.0  # as long as the local voice stays loaded (tts_keep_loaded_seconds' default)
 
+# How the output line reaches the speakers on Windows (voice.output_interface): "auto" and "wasapi" open the default
+# output through WASAPI in shared mode (other programs keep playing), "classic" through MME's Sound Mapper. On one
+# laptop's speakers PortAudio reported 25 ms of output latency for WASAPI and 93 ms for MME at 24 kHz. macOS and
+# Linux have one interface each and ignore the setting.
+OUTPUT_INTERFACES = ("auto", "wasapi", "classic")
+WASAPI_HOST_API = "Windows WASAPI"
+# WASAPI plays on the device it was opened on, where the Sound Mapper follows the default output by itself: the
+# default is read again before a sentence when the last reading is older than this (a reading took 3 to 8 ms).
+DEFAULT_OUTPUT_CHECK_SECONDS = 1.0
+# While a sentence plays through WASAPI its stream is looked at this often. It has failed when it is no longer
+# active, or when it asked for no audio for this long: the shorter limit once it has asked before, the longer one for
+# a stream that has just opened (opening took up to 3.2 s, see _OutputLine). A look counts only when it really
+# happened, so a daemon that was held up does not take its own pause for the device's.
+OUTPUT_WATCH_STEP_SECONDS = 0.05
+OUTPUT_STALL_LOOKS = 10
+OUTPUT_START_LOOKS = 80
+
+
+def reported_output_latency(stream: Any) -> float:
+    """The seconds from a block handed to ``stream`` to its sound at the speaker, as PortAudio reports them for the
+    open stream; 0.0 when it does not say."""
+    try:
+        return max(0.0, float(getattr(stream, "latency", 0.0) or 0.0))
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _wanted_output_interface() -> str:
+    """The person's choice for Windows output (voice.output_interface), from the daemon's settings."""
+    config = _daemon_config
+    found = str(getattr(getattr(config, "voice", None), "output_interface", "auto") or "auto")
+    return found if found in OUTPUT_INTERFACES else "auto"
+
+
+_com_kept = False
+
+
+def _keep_com_ready() -> None:
+    """Windows: keep COM's multithreaded apartment for the life of the process. The line is opened on whichever worker
+    thread speaks, and a WASAPI stream opened on a thread without COM does not start."""
+    global _com_kept
+    if _com_kept:
+        return
+    try:
+        import ctypes
+
+        cookie = ctypes.c_void_p()
+        _com_kept = ctypes.windll.ole32.CoIncrementMTAUsage(ctypes.byref(cookie)) >= 0  # type: ignore[attr-defined]
+    except Exception:  # not Windows (a test's stand-in), or a Windows without the call
+        logger.debug("COM could not be kept ready for the output line", exc_info=True)
+
+
+def _wasapi_output_index(sd: Any, name: str) -> int | None:
+    """The WASAPI entry of the output called ``name`` (the default output's own name, read live), or None. The same
+    device has another index, and on MME a shortened name, under each sound interface, so it is looked up by its full
+    name among the WASAPI entries only. Two outputs of one name: WASAPI's own default when it is one of them, else
+    None, since a guess could speak on the wrong one. Without a name: WASAPI's own default."""
+    apis = list(sd.query_hostapis())
+    api = next((position for position, found in enumerate(apis) if found.get("name") == WASAPI_HOST_API), None)
+    if api is None:
+        return None
+    default = int(apis[api].get("default_output_device", -1))
+    if not name:
+        return default if default >= 0 else None
+    wanted = name.strip().casefold()
+    matches = [
+        int(info.get("index", position))
+        for position, info in enumerate(sd.query_devices())
+        if info.get("hostapi") == api
+        and int(info.get("max_output_channels", 0) or 0) > 0
+        and str(info.get("name", "")).strip().casefold() == wanted
+    ]
+    if len(matches) == 1:
+        return matches[0]
+    return default if default in matches else None
+
 
 class _OutputLine:
     """One output stream kept open between Heliox's sentences, playing silence when nothing is being said.
@@ -698,9 +779,19 @@ class _OutputLine:
         self._latency_logged: set[str] = set()  # outside the macOS listener, each setting's buffer is logged once
         self.running = threading.Event()  # set by the first callback after an open
         self._just_opened = False
+        # Windows (OUTPUT_INTERFACES): "wasapi" while the open stream is a WASAPI one, else "" (PortAudio's default
+        # interface); what the line was last opened for (_windows_plan); the outputs WASAPI failed on in this session.
+        self.interface = ""
+        self._plan: tuple[str, str] | None = None
+        self._wasapi_failed: set[str] = set()
+        self._default_output: tuple[str, float] | None = None  # (name, when it was read)
+        self._classic_next = False  # the next open is for the rest of a sentence WASAPI dropped: MME, whatever the plan
+        self.blocks = 0  # how many blocks the open stream has asked for
+        self.heard_until = 0.0  # after a cut: when the last sound the device still held has been heard (monotonic)
 
     def callback(self, outdata: Any, frames: int, time_info: Any, status: Any) -> None:
         self.running.set()  # the device has asked for audio: the stream is really running
+        self.blocks += 1
         with self._current_lock:
             current = self.current
         if current is None:
@@ -730,6 +821,7 @@ class _OutputLine:
                 and self.rate == rate
                 and self.channels == channels
                 and self._opened_latency == self.wanted_latency
+                and self._windows_line_stands_locked()
             ):
                 return self.stream
             self._close_locked()
@@ -738,6 +830,8 @@ class _OutputLine:
             if self._stale_devices:
                 self._stale_devices = False
                 _refresh_portaudio_devices(sd)
+            if self._open_wasapi_locked(sd, rate, channels):
+                return self.stream
             index, name, found = _current_default_output(sd)
             if not found:
                 # The new default cannot be opened (not in PortAudio's list): stay where the line was, or on
@@ -751,9 +845,7 @@ class _OutputLine:
             latency = self.wanted_latency
             options: dict[str, Any] = {"device": index} if index is not None else {}
             opening = time.monotonic()
-            stream = sd.OutputStream(
-                samplerate=rate, channels=channels, dtype="float32", callback=self.callback, latency=latency, **options
-            )
+            stream = self._new_stream(sd, rate, channels, latency, options)
             self.running.clear()
             stream.start()
             _trace_line_open(stream, opening, latency, rate, name or index)
@@ -768,6 +860,130 @@ class _OutputLine:
             self._touch_locked()
             return stream
 
+    def _new_stream(self, sd: Any, rate: int, channels: int, latency: Any, options: dict[str, Any]) -> Any:
+        return sd.OutputStream(
+            samplerate=rate, channels=channels, dtype="float32", callback=self.callback, latency=latency, **options
+        )
+
+    # ── Windows: WASAPI in shared mode, with MME as the way back ──
+
+    def _windows_plan(self) -> tuple[str, str] | None:
+        """How the next open reaches the speakers: ("wasapi", the default output's name) or ("classic", ""). None on
+        macOS and Linux. "Automatic" stays with MME when the default output's name cannot be read, since a WASAPI
+        stream could then not follow a new default."""
+        if CURRENT_PLATFORM != Platform.WINDOWS:
+            return None
+        choice = _wanted_output_interface()
+        if choice == "classic":
+            return "classic", ""
+        now = time.monotonic()
+        if self._default_output is None or now - self._default_output[1] > DEFAULT_OUTPUT_CHECK_SECONDS:
+            from pilot.system.audio_health import default_speaker_name
+
+            self._default_output = (default_speaker_name(), now)
+        name = self._default_output[0]
+        if name in self._wasapi_failed or (not name and choice == "auto"):
+            return "classic", ""
+        return "wasapi", name
+
+    def _windows_line_stands_locked(self) -> bool:
+        """Whether the open line is still the one to speak on: False for a WASAPI stream that has stopped, a new
+        default output, or another choice in Settings. Never changed under a piece that is playing."""
+        if CURRENT_PLATFORM != Platform.WINDOWS:
+            return True
+        if self.interface == "wasapi" and getattr(self.stream, "active", True) is False:
+            self._stale_devices = True
+            return False
+        if self.current is not None:
+            return True
+        plan = self._windows_plan()
+        if plan == self._plan:
+            return True
+        self._stale_devices = True  # perhaps an output that appeared after PortAudio read its device list
+        return False
+
+    def _open_wasapi_locked(self, sd: Any, rate: int, channels: int) -> bool:
+        """Open the line through WASAPI when that is the plan. Any failure is remembered for that output until Heliox
+        restarts, logged in one line, and answered by the caller opening MME for the same sentence."""
+        self._plan = plan = self._windows_plan()
+        if self._classic_next and plan is not None:
+            self._classic_next, self._plan = False, ("classic", "")
+            return False
+        if plan is None or plan[0] != "wasapi":
+            return False
+        name = plan[1]
+        opening = time.monotonic()
+        stream = None
+        try:
+            index = _wasapi_output_index(sd, name)
+            if index is None:
+                _refresh_portaudio_devices(sd)  # it may have appeared after the list was read
+                index = _wasapi_output_index(sd, name)
+            if index is None:
+                raise LookupError("not among the WASAPI outputs")
+            options: dict[str, Any] = {}
+            with contextlib.suppress(AttributeError, TypeError):
+                # Shared mode plays the device's own format only; Windows converts the voice's rate and channels. A
+                # sounddevice without the conversion opens only a device at the voice's rate, and else MME takes over.
+                options["extra_settings"] = sd.WasapiSettings(exclusive=False, auto_convert=True)
+            _keep_com_ready()
+            stream = self._new_stream(sd, rate, channels, self.wanted_latency, {"device": index, **options})
+            self.running.clear()
+            self.blocks = 0
+            stream.start()
+        except Exception as error:
+            if stream is not None:
+                with contextlib.suppress(Exception):
+                    stream.close()
+            self._wasapi_failed_locked(name, str(error) or type(error).__name__)
+            return False
+        _trace_line_open(stream, opening, self.wanted_latency, rate, name or index, "wasapi")
+        self.interface = "wasapi"
+        self.device_name = name or _portaudio_device_name(sd, index)
+        self.device_index = index
+        self._unreachable_default = ""
+        self.stream, self.rate, self.channels = stream, rate, channels
+        self._opened_latency = self.wanted_latency
+        self._log_latency(stream, self.wanted_latency)
+        self._just_opened = True
+        self._touch_locked()
+        return True
+
+    def _wasapi_failed_locked(self, name: str, reason: str) -> None:
+        self._wasapi_failed.add(name)
+        self._plan = ("classic", "")
+        logger.warning(
+            "WASAPI output failed on %s (%s); Classic (MME) speaks there until Heliox restarts",
+            name or "the default output",
+            " ".join(reason.split()),
+        )
+
+    def leave_wasapi(self, reason: str) -> None:
+        """The WASAPI stream failed while a piece was playing: remember it for this output and close the stream, so
+        the next ensure() opens MME and the piece goes on there."""
+        with self._current_lock:
+            self.current = None
+        with self._lock:
+            self._wasapi_failed_locked(self.device_name, reason)
+            self._stale_devices = self._classic_next = True
+            self._close_locked()
+
+    def forget_wasapi_failures(self) -> None:
+        """The person chose an output interface in Settings: WASAPI is tried again on every output."""
+        self._wasapi_failed = set()  # replaced, not cleared under the lock: a device may be opening for seconds
+
+    def output_latency(self) -> float:
+        """The open stream's reported output latency in seconds (0.0 when nothing is open)."""
+        return reported_output_latency(self.stream)
+
+    def note_cut(self, fade_seconds: float) -> None:
+        """A piece is being cut now: its fade and what the device already holds are still heard."""
+        self.heard_until = time.monotonic() + fade_seconds + self.output_latency()
+
+    def still_heard_for(self) -> float:
+        """The seconds until the end of the last cut piece has been heard (0.0 when it has)."""
+        return max(0.0, self.heard_until - time.monotonic())
+
     def _log_latency(self, stream: Any, latency: Any) -> None:
         """Log the output buffer PortAudio reports, which is how late a cut-off is still heard (the fade acts on the
         next block; what the device already holds plays out), and where the line opened. On macOS while a listener
@@ -775,9 +991,10 @@ class _OutputLine:
         start, a moved default output, a device lost). Elsewhere once per setting: there the line reopens for each
         voice rate, and the figure does not change."""
         every_open = CURRENT_PLATFORM == Platform.MACOS and self.microphone_index is not None
-        if not every_open and str(latency) in self._latency_logged:
+        setting = f"{self.interface} {latency}"
+        if not every_open and setting in self._latency_logged:
             return
-        self._latency_logged.add(str(latency))
+        self._latency_logged.add(setting)
         try:
             seconds = float(stream.latency)
         except (AttributeError, TypeError, ValueError):
@@ -785,6 +1002,8 @@ class _OutputLine:
         where = self.device_name or (
             f"device {self.device_index}" if self.device_index is not None else "the default output"
         )
+        if self.interface:
+            where += " through WASAPI"
         logger.info(
             "Output line opened at latency %r: latency %d ms at %d Hz on %s",
             latency,
@@ -862,6 +1081,7 @@ class _OutputLine:
 
     def _close_locked(self) -> None:
         stream, self.stream, self.rate, self.channels = self.stream, None, 0, 0
+        self.interface = ""
         if stream is not None:
             with contextlib.suppress(Exception):
                 stream.abort()
@@ -891,6 +1111,8 @@ class _OutputLine:
         with self._lock:
             if self.stream is None or self.current is not None:
                 return False
+            if CURRENT_PLATFORM == Platform.WINDOWS and default_name:
+                self._default_output = (default_name, time.monotonic())
             moved = bool(default_name and self.device_name and default_name != self.device_name)
             stopped = getattr(self.stream, "active", True) is False
             if not (moved or stopped):
@@ -1167,6 +1389,23 @@ _output_line = _OutputLine()
 LOCAL_VOICE_RATE = 24000  # Kokoro's output; another rate reopens the line
 
 
+def measure_output_latency(rate: int = LOCAL_VOICE_RATE) -> tuple[float, str]:
+    """Open the output line as a reply would, playing silence, and close it: (its reported output latency in seconds,
+    "wasapi" or "default"). For the Conversation Bench, whose own playback is silent and opens no device."""
+    line = _OutputLine()
+    try:
+        line.ensure(rate, 1)
+        return line.output_latency(), line.interface or "default"
+    finally:
+        line.close()
+
+
+def output_interface_chosen() -> None:
+    """Settings changed voice.output_interface: WASAPI is tried again where it had failed. The line moves to the chosen
+    interface before the next sentence (_windows_line_stands_locked), never under one that is playing."""
+    _output_line.forget_wasapi_failures()
+
+
 def warm_output_line(rate: int = LOCAL_VOICE_RATE) -> None:
     """Open the output line in the background, so Heliox's next words do not wait for the device. Never blocks."""
 
@@ -1179,7 +1418,9 @@ def warm_output_line(rate: int = LOCAL_VOICE_RATE) -> None:
     threading.Thread(target=open_line, name="heliox-output-line", daemon=True).start()
 
 
-def _trace_line_open(stream: Any, opening: float, latency: Any, rate: int, device: Any) -> None:
+def _trace_line_open(
+    stream: Any, opening: float, latency: Any, rate: int, device: Any, interface: str = "default"
+) -> None:
     from pilot.system import speech_trace
 
     if speech_trace.sink is None:
@@ -1196,15 +1437,90 @@ def _trace_line_open(stream: Any, opening: float, latency: Any, rate: int, devic
         latency_s=seconds,
         rate=rate,
         device=str(device if device is not None else ""),
+        interface=interface,
     )
+
+
+def _until_heard(stream: Any, dac_delay: float | None) -> float:
+    """The seconds from a piece's first block to its sound at the speaker: PortAudio's own time for that block, or the
+    stream's reported output latency where it gives none. A WASAPI stream always takes the reported latency: its first
+    block is asked for before the device runs, with a time of 0."""
+    if getattr(_output_line, "interface", "") != "wasapi" and dac_delay is not None and dac_delay > 0:
+        return dac_delay
+    return reported_output_latency(stream)
+
+
+def _heard_at(playback: Any) -> float | None:
+    """When a playback's first sample is expected at the speaker (monotonic), or None before its first block."""
+    if playback.first_block_at is None:
+        return None
+    return playback.first_block_at + _until_heard(playback.stream, playback.first_dac_delay)
+
+
+class _WasapiWatch:
+    """Looks at the line's WASAPI stream while a piece plays on it (OUTPUT_WATCH_STEP_SECONDS)."""
+
+    def __init__(self) -> None:
+        self.stream = _output_line.stream
+        self.blocks = -1
+        self.looks = 0
+        self.changed_at = time.monotonic()
+
+    def failure(self) -> str:
+        """Why the stream has failed, or "" while it plays."""
+        line = _output_line
+        if line.interface != "wasapi" or line.stream is not self.stream or self.stream is None:
+            return ""
+        if getattr(self.stream, "active", True) is False:
+            return "the device stopped"
+        if line.blocks != self.blocks:
+            self.blocks, self.looks, self.changed_at = line.blocks, 0, time.monotonic()
+            return ""
+        self.looks += 1
+        limit = OUTPUT_STALL_LOOKS if line.running.is_set() else OUTPUT_START_LOOKS
+        # Both: enough looks, and the time they stand for (a streamed piece looks more often than the step).
+        if self.looks >= limit and time.monotonic() - self.changed_at >= (limit - 1) * OUTPUT_WATCH_STEP_SECONDS:
+            return "the device stopped asking for audio"
+        return ""
+
+
+def _go_on_through_classic(playback: Any, reason: str) -> None:
+    """The WASAPI stream failed under ``playback``: go on through MME from the first sample not yet heard. Nothing was
+    heard yet: from the start of the sentence. The blocks the device held when it failed are played again."""
+    held = reported_output_latency(playback.stream)
+    _output_line.leave_wasapi(reason)
+    if playback.fade_left is not None:
+        return  # cut off meanwhile: nothing is left to say
+    playback.rewind(held)
+    playback.stream = _output_line.ensure(playback.sample_rate, playback.channels)
+    if playback.fade_left is None:  # the person may have cut it off while the device was opening
+        _output_line.attach(playback)
+
+
+def _wait_until_played(playback: Any, seconds: float) -> bool:
+    """Wait for the end of ``playback``, at most ``seconds``; False when the line stopped playing it. A WASAPI stream
+    that fails meanwhile is left for MME."""
+    if getattr(_output_line, "interface", "") == "wasapi":
+        watch = _WasapiWatch()
+        # A line that has just opened may take longer to start than a short sentence lasts: the watch decides that.
+        until = time.monotonic() + seconds + OUTPUT_START_LOOKS * OUTPUT_WATCH_STEP_SECONDS
+        while not playback.finished.wait(OUTPUT_WATCH_STEP_SECONDS):
+            failure = watch.failure()
+            if failure:
+                _go_on_through_classic(playback, failure)
+                return playback.finished.wait(seconds)
+            if time.monotonic() > until:
+                return False
+        return True
+    return playback.finished.wait(seconds)
 
 
 class _Playback:
     """Plays one buffer on the shared output line, so a cut-off can fade out at once instead of draining.
 
     The callback ramps the voice down over FADE_SECONDS; after that the line plays silence, and only what the
-    device had already buffered (its "low" latency, about 90 ms here; the default latency on macOS when the
-    microphone shares the device, logged once as "Output line opened at latency") is still heard.
+    device had already buffered (the line's reported output latency, logged once as "Output line opened at latency") is
+    still heard.
     """
 
     def __init__(self, audio: Any, sample_rate: int) -> None:
@@ -1278,7 +1594,21 @@ class _Playback:
                 dac_delay_s=self.first_dac_delay,
                 fitted=self.fitted_at,
                 attached=self.attached_at,
+                heard_at=_heard_at(self),
             )
+
+    @property
+    def channels(self) -> int:
+        return int(self.audio.shape[1])
+
+    @property
+    def output_latency(self) -> float | None:
+        """The seconds between a sample leaving this piece and its sound (None before the line is open)."""
+        return None if self.stream is None else reported_output_latency(self.stream)
+
+    def rewind(self, seconds: float) -> None:
+        """Go back ``seconds``: what the device was given and never played (_go_on_through_classic)."""
+        self.position = max(0, self.position - round(seconds * self.sample_rate))
 
     fitted_at: float | None = None
     attached_at: float | None = None
@@ -1293,13 +1623,13 @@ class _Playback:
             self._report_handed()
         # The device can disappear mid-sentence (headphones unplugged): its callbacks stop, and without a limit
         # Heliox would wait for the end of a sentence that never plays.
-        if not self.finished.wait(len(self.audio) / max(1, self.sample_rate) + 2.0):
+        if not _wait_until_played(self, len(self.audio) / max(1, self.sample_rate) + 2.0):
             _output_line.device_lost("no audio played for longer than the sentence")
             return
         if self.fade_left is not None:
             return  # cut off: the line's callback finishes the fade and then plays silence
         # Let the last block reach the speaker before the next sentence takes the line.
-        time.sleep(max(0.0, float(getattr(self.stream, "latency", 0.0) or 0.0)))
+        time.sleep(reported_output_latency(self.stream))
         _output_line.detach(self)
 
     def _report_handed(self) -> None:
@@ -1308,12 +1638,6 @@ class _Playback:
         to start, so the answer waits for the first block, on a thread of its own: playback never waits for it."""
         hook = self.on_handed
 
-        def latency() -> float | None:
-            try:
-                return float(getattr(self.stream, "latency", 0.0) or 0.0)
-            except (TypeError, ValueError):
-                return None
-
         def call(lead: float | None) -> None:
             try:
                 hook(lead)
@@ -1321,12 +1645,12 @@ class _Playback:
                 logger.debug("The piece notice failed", exc_info=True)
 
         if _output_line.running.is_set():
-            call(latency())
+            call(reported_output_latency(self.stream))
             return
 
         def after_first_block() -> None:
             if self.first_block.wait(len(self.audio) / max(1, self.sample_rate) + 2.0):
-                call(self.first_dac_delay if self.first_dac_delay is not None else latency())
+                call(_until_heard(self.stream, self.first_dac_delay))
 
         threading.Thread(target=after_first_block, name="heliox-piece-notice", daemon=True).start()
 
@@ -1335,6 +1659,13 @@ class _Playback:
         the audio device, so a slow machine cannot turn the fade into a click."""
         self.fade_left = max(1, int(self.sample_rate * self.fade_seconds))
         self.finished.set()
+        _note_cut(self.fade_seconds)
+
+
+def _note_cut(fade_seconds: float) -> None:
+    note = getattr(_output_line, "note_cut", None)
+    if note is not None:
+        note(fade_seconds)
 
 
 def resample_for_line(audio: Any, rate: int, line_rate: int) -> Any:
@@ -1477,7 +1808,8 @@ class _StreamedPlayback:
         self.first_dac_delay: float | None = None
         self.underruns = 0
         self.stream: Any = None
-        self._queue: collections.deque[Any] = collections.deque()
+        self._chunks: list[Any] = []  # every chunk of the piece, kept so that a failed line can go back (rewind)
+        self._next = 0  # the chunk being played, and how far into it
         self._offset = 0
         self._lock = threading.Lock()
         self._dry = False
@@ -1492,14 +1824,14 @@ class _StreamedPlayback:
             self.first_block.set()
         written = 0
         with self._lock:
-            while written < frames and self._queue:
-                head = self._queue[0]
+            while written < frames and self._next < len(self._chunks):
+                head = self._chunks[self._next]
                 take = min(frames - written, len(head) - self._offset)
                 outdata[written : written + take] = head[self._offset : self._offset + take]
                 written += take
                 self._offset += take
                 if self._offset >= len(head):
-                    self._queue.popleft()
+                    self._next += 1
                     self._offset = 0
             complete = self.complete
         outdata[written:] = 0
@@ -1533,8 +1865,22 @@ class _StreamedPlayback:
 
     def _append(self, fitted: Any) -> None:
         with self._lock:
-            self._queue.append(fitted)
+            self._chunks.append(fitted)
             self.received += len(fitted)
+
+    @property
+    def output_latency(self) -> float | None:
+        """As _Playback.output_latency."""
+        return None if self.stream is None else reported_output_latency(self.stream)
+
+    def rewind(self, seconds: float) -> None:
+        """As _Playback.rewind."""
+        with self._lock:
+            self.position = max(0, self.position - round(seconds * self.sample_rate))
+            self._next, self._offset = 0, self.position
+            while self._next < len(self._chunks) and self._offset >= len(self._chunks[self._next]):
+                self._offset -= len(self._chunks[self._next])
+                self._next += 1
 
     def play(self) -> None:
         from pilot.system import speech_trace
@@ -1546,7 +1892,7 @@ class _StreamedPlayback:
         finally:
             speech_trace.emit(
                 "first sample", handed=handed, first_block_at=self.first_block_at, dac_delay_s=self.first_dac_delay,
-                fitted=None, attached=self.attached_at, streamed=True,
+                fitted=None, attached=self.attached_at, streamed=True, heard_at=_heard_at(self),
             )  # fmt: skip
             speech_trace.emit(
                 "stream played", at=time.monotonic(), underruns=self.underruns, samples=self.received,
@@ -1577,6 +1923,7 @@ class _StreamedPlayback:
         first = True
         stalled_since: float | None = None
         last_position = -1
+        watch = _WasapiWatch() if getattr(_output_line, "interface", "") == "wasapi" else None
         while True:
             if self.fade_left is not None:
                 return  # cut: the line's callback finishes the fade and then plays silence
@@ -1595,6 +1942,11 @@ class _StreamedPlayback:
                 self._append(fitted)
                 part.append(fitted)
             taken += len(chunks)
+            failure = watch.failure() if watch is not None else ""
+            if failure:
+                _go_on_through_classic(self, failure)
+                watch, stalled_since = None, None
+                continue
             # The device can disappear mid-sentence: its callbacks stop while audio waits to be played.
             if self.position != last_position or self.position >= self.received:
                 last_position, stalled_since = self.position, None
@@ -1604,12 +1956,12 @@ class _StreamedPlayback:
                 _output_line.device_lost("no audio played for two seconds of a streamed sentence")
                 return
         left = max(0, self.received - self.position) / max(1, self.sample_rate)
-        if self.received and not self.finished.wait(left + 2.0):
+        if self.received and not _wait_until_played(self, left + 2.0):
             _output_line.device_lost("no audio played for longer than the sentence")
             return
         if self.fade_left is not None:
             return
-        time.sleep(max(0.0, float(getattr(self.stream, "latency", 0.0) or 0.0)))
+        time.sleep(reported_output_latency(self.stream))
         _output_line.detach(self)
 
     def _announce(self, part: list[Any], start: int, first: bool) -> None:
@@ -1632,12 +1984,6 @@ class _StreamedPlayback:
         if hook is None:
             return
 
-        def latency() -> float:
-            try:
-                return float(getattr(self.stream, "latency", 0.0) or 0.0)
-            except (TypeError, ValueError):
-                return 0.0
-
         def call(lead: float | None) -> None:
             try:
                 hook(lead)
@@ -1648,16 +1994,17 @@ class _StreamedPlayback:
             # A line that has just opened: the first block says when the sound starts (as _Playback does).
             def after_first_block() -> None:
                 if self.first_block.wait(len(samples) / max(1, rate) + 2.0):
-                    call(self.first_dac_delay if self.first_dac_delay is not None else latency())
+                    call(_until_heard(self.stream, self.first_dac_delay))
 
             threading.Thread(target=after_first_block, name="heliox-piece-notice", daemon=True).start()
             return
         ahead = max(0, start - self.position) / max(1, rate)
-        call(latency() + ahead)
+        call(reported_output_latency(self.stream) + ahead)
 
     def cut(self) -> None:
         self.fade_left = int(max(1, self.sample_rate) * FADE_SECONDS)
         self.finished.set()
+        _note_cut(FADE_SECONDS)
 
 
 async def _play_stream(piece: Any) -> None:
@@ -2536,7 +2883,8 @@ def _band_limit_voice_audio(samples: Any, sample_rate: int = 16000) -> Any:
 
 
 def _get_whisper_model(model_name: str) -> Any:
-    """Loads (and caches) a Whisper model by name. Previously reloaded from
+    """Loads (and caches) a Whisper model by name, in the recognisers'
+    process (pilot.system.asr_process). Previously reloaded from
     disk on every single call — including every ~3s wake-word poll cycle in
     ContinuousVoiceListener's loop — which is the dominant latency cost in
     the whole listen/transcribe cycle. Cached in-process for the life of
@@ -2548,9 +2896,9 @@ def _get_whisper_model(model_name: str) -> Any:
         cached = openai_whisper_cached(model_name)
         if cached is None:
             raise SpeechModelMissing(f"Whisper {model_name} is not on this computer")
-        import whisper
-
-        _whisper_model_cache[model_name] = whisper.load_model(cached)
+        if not asr_process.installed("whisper"):
+            raise ImportError("openai-whisper is not installed")
+        _whisper_model_cache[model_name] = asr_process.OpenAIWhisper(cached, label=f"OpenAI Whisper {model_name}")
     return _whisper_model_cache[model_name]
 
 
@@ -2567,9 +2915,9 @@ WHISPER_GPU_NEEDS_MB = {"tiny": 300, "base": 400, "small": 900, "medium": 2200}
 def _faster_whisper_runtime(model_name: str = "base") -> tuple[str, str]:
     """Where Faster-Whisper runs: the CPU unless an NVIDIA card is present, healthy and free.
 
-    Whisper runs inside the daemon, so a CUDA fault there would end the daemon (the reason Gnomon has its own
-    worker). The GPU arbiter decides: a card that is hot, held by another Heliox process (Gnomon), short of memory,
-    unreadable or switched off for the session after faults means the CPU. A CUDA error at run time counts as a fault
+    Whisper runs in the recognisers' process (pilot.system.asr_process), so a CUDA fault there costs a sentence and
+    never the daemon. The GPU arbiter decides: a card that is hot, held by another Heliox process (Gnomon), short of
+    memory, unreadable or switched off for the session after faults means the CPU. A CUDA error at run time counts as a fault
     and keeps Whisper on the CPU for the rest of the session. The wake check and the short final passes cost about
     a second on the CPU (measured on the owner's sentences), so the CPU is never a bad place to be.
     """
@@ -2583,17 +2931,14 @@ def _faster_whisper_runtime(model_name: str = "base") -> tuple[str, str]:
     if _faster_whisper_cuda_unusable:
         _faster_whisper_device_reason = "On the processor: the graphics card failed for Whisper earlier this session."
         return "cpu", "int8"
-    try:
-        import ctranslate2
-
-        cards = ctranslate2.get_cuda_device_count()
-    except (ImportError, RuntimeError, OSError):
-        cards = 0
+    if asr_process.recognisers().card_failed:
+        _faster_whisper_device_reason = asr_process.CARD_REASON
+        return "cpu", "int8"
+    cards, libraries = asr_process.nvidia_cards()
     if cards <= 0:
         _faster_whisper_device_reason = "On the processor: no NVIDIA graphics card."
         return "cpu", "int8"
     # A card is there; its CUDA 12 libraries may not be. Their absence is "not installed", not a fault of the card.
-    libraries = gpu_paths.whisper_gpu_missing()
     if libraries:
         gpu_paths.note_not_installed("whisper", ", ".join(libraries))
         _faster_whisper_device_reason = gpu_paths.on_processor_because_missing(", ".join(libraries))
@@ -2632,7 +2977,7 @@ def _driver_record_keeps_whisper_off(gpu: Any) -> str:
         return ""
     reason = (
         f"On the processor: this graphics card reported {errors} errors this week, and a driver error during speech "
-        "recognition would stop Heliox. The [gpu] setting speech_despite_driver_errors uses the card anyway."
+        "recognition would stop it. The [gpu] setting speech_despite_driver_errors uses the card anyway."
     )
     gpu_driver_record.note_kept_off(errors)
     if gpu_driver_record.first_time_said():
@@ -2667,8 +3012,17 @@ def _whisper_gpu_failed(error: BaseException) -> None:
 
 
 def _get_faster_whisper_model(model_name: str) -> Any:
-    from faster_whisper import WhisperModel
+    if not asr_process.installed("faster_whisper"):
+        raise ImportError("faster-whisper is not installed")
+    from pilot.system.model_presence import SpeechModelMissing, faster_whisper_source
 
+    # Downloaded into Heliox's data folder, or already in the Hugging Face cache: never fetched from here. Looked for
+    # before anything is started, so a computer without a model starts no process for one.
+    source = None
+    if not any(key[0] == model_name for key in _faster_whisper_model_cache):
+        source = faster_whisper_source(model_name)
+        if source is None:
+            raise SpeechModelMissing(f"Whisper {model_name} is not on this computer")
     device, compute_type = _faster_whisper_runtime(model_name)
     cache_key = (model_name, device, compute_type)
     if cache_key not in _faster_whisper_model_cache:
@@ -2676,20 +3030,20 @@ def _get_faster_whisper_model(model_name: str) -> Any:
         if device == "cpu":
             # Measured on the rehearsal recording: 8 threads take base from 2.2 s to 1.1 s for a 6 s sentence.
             options["cpu_threads"] = max(1, min(8, os.cpu_count() or 4))
-        from pilot.system.model_presence import SpeechModelMissing, faster_whisper_source
-
-        # Downloaded into Heliox's data folder, or already in the Hugging Face cache: never fetched from here.
-        source = faster_whisper_source(model_name)
+        source = source or faster_whisper_source(model_name)
         if source is None:
             raise SpeechModelMissing(f"Whisper {model_name} is not on this computer")
         options["local_files_only"] = True
         try:
-            _faster_whisper_model_cache[cache_key] = WhisperModel(
+            _faster_whisper_model_cache[cache_key] = asr_process.WhisperModel(
                 source,
+                label=f"Whisper {model_name}",
                 device=device,
                 compute_type=compute_type,
                 **options,
             )
+        except asr_process.RecogniserStopped:
+            raise  # the process ended, on either device: its own rule says what happens next
         except (RuntimeError, ValueError) as error:
             if device != "cuda":
                 raise
@@ -2817,6 +3171,8 @@ async def _transcribe_speech(
         except ImportError:
             if normalized_engine == "faster_whisper":
                 raise
+        except asr_process.RecogniserStopped:
+            raise  # OpenAI Whisper runs in the same process
         except MemoryError:
             raise  # OpenAI Whisper would need as much memory again: the listener falls back to a smaller model
         except Exception as error:
@@ -4062,6 +4418,7 @@ class ContinuousVoiceListener:
         self._running = False
         self._task: asyncio.Task[None] | None = None
         self._transcriber_warmup_task: asyncio.Task[None] | None = None
+        self._turn_warmup_task: asyncio.Task[None] | None = None  # turn-taking switched on while listening
         # Set when every recogniser has run its first inference (_warm_recognisers); None before start().
         self._warmed: asyncio.Event | None = None
         # After a recogniser ran out of memory: the Whisper size used instead, and Parakeet set aside (_out_of_memory).
@@ -4535,7 +4892,8 @@ class ContinuousVoiceListener:
     def resume_wake_free_commands(self) -> None:
         self._wake_free_suppression_depth = max(0, self._wake_free_suppression_depth - 1)
         if self._wake_free_suppression_depth == 0:
-            self._heliox_quiet_since = time.monotonic()
+            # A voice just cut off is still heard until the device has played what it held.
+            self._heliox_quiet_since = time.monotonic() + _output_line.still_heard_for()
 
     def _began_after_heliox_spoke(self) -> bool:
         """The utterance's speech started once Heliox had stopped talking, so it is the person, not its echo."""
@@ -4570,11 +4928,17 @@ class ContinuousVoiceListener:
             logger.warning("Continuous voice listener could not start: %s", detail)
             return f"Voice listener could not start: {detail}"
 
+        # The recognisers' process: whether it stopped here before is read off the loop (a file and package versions).
+        hearing = asr_process.recognisers()
+        stopped = (await asyncio.to_thread(hearing.status))["stopped"]
+        hearing.on_stop = self._recognisers_stopped
+        self._loop = asyncio.get_running_loop()  # before the first notice: _schedule sends nothing without it
         self._recogniser_missing_said = False
         self._note_recogniser_missing()  # listening starts anyway: the voice bar says what is missing
         self._warmed = asyncio.Event()
-        self._loop = asyncio.get_running_loop()
-        if self._on_status:
+        if stopped:
+            self._say_recognisers_stopped(hearing.status(), new=False)  # not tried again until the person asks
+        elif self._on_status:
             # Listening has started, but the recognisers are warming: the voice bar says so until "hearing_ready".
             self._schedule(self._on_status, "hearing_loading", {"message": "Getting ready to listen…"})
         self._task = asyncio.create_task(self._listen_loop())
@@ -4589,6 +4953,48 @@ class ContinuousVoiceListener:
         )
 
         return f"Voice listener started. Say '{self.wake_words[0]}' to activate."
+
+    def _recognisers_stopped(self, status: dict[str, Any]) -> None:
+        """The recognisers' process ended by itself (asr_process, any thread)."""
+        loop = self._loop
+        if loop is not None and not loop.is_closed():
+            with contextlib.suppress(RuntimeError):  # the loop closed meanwhile
+                loop.call_soon_threadsafe(self._on_recognisers_stopped, status)
+
+    def _on_recognisers_stopped(self, status: dict[str, Any]) -> None:
+        """Started again once, with the bar saying so; stopped for good, the person is told once."""
+        if not self._running:
+            return
+        if status["again"]:
+            self._warm_again(asr_process.RESTARTING_MESSAGE)
+        else:
+            self._say_recognisers_stopped(status, new=True)
+
+    def _warm_again(self, message: str) -> None:
+        """Load and warm every recogniser in the new process; what is said meanwhile waits for it (_until_warm). A
+        warm-up under way sees the stop itself (_warm_transcriber)."""
+        if self._on_status:
+            self._schedule(self._on_status, "hearing_loading", {"message": message})
+        if self._transcriber_warmup_task is None or self._transcriber_warmup_task.done():
+            self._warmed = asyncio.Event()
+            self._transcriber_warmup_task = asyncio.create_task(self._warm_transcriber())
+
+    def _say_recognisers_stopped(self, status: dict[str, Any], *, new: bool) -> None:
+        """``new``: it stopped just now, so it may be said aloud too; else the window alone shows it."""
+        logger.warning("Voice: %s %s", status["message"], status["detail"])
+        if self._on_status:
+            told = {key: status[key] for key in ("message", "detail", "advice")}
+            self._schedule(self._on_status, "recogniser_stopped", {**told, "new": new})
+
+    def try_recognisers_again(self) -> None:
+        """The person asked: load them once more (asr_process: stopped again, they stay stopped)."""
+        if self._running:
+            self._warm_again("Getting ready to listen…")
+
+    def _sentence_lost(self, stops: int) -> bool:
+        """The recognisers stopped while this sentence was being read, and are starting again."""
+        hearing = asr_process.recognisers()
+        return hearing.stops != stops and not hearing.status()["stopped"]
 
     def _schedule(self, callback: Any, *args: Any) -> None:
         """Run an async callback on the listener's loop, from any thread."""
@@ -4623,7 +5029,7 @@ class ContinuousVoiceListener:
         wants_streaming = voice.transcription_engine == "streaming"
         if (smart and self._turn_detector is None) or (wants_streaming and self._streaming is None):
             # Turned on while listening: load in the background and use the plain path until it is ready.
-            asyncio.ensure_future(self._warm_turn_taking())
+            self._schedule(self._start_turn_warmup)
         recorder.turn_detector = (
             self._turn_detector if smart and self._turn_detector is not None and self._turn_detector.ready else None
         )
@@ -4663,16 +5069,25 @@ class ContinuousVoiceListener:
             is_short_decision(text) or is_safe_fast_phrase(text) or voice_words.is_control_word(text, language)
         )
 
+    async def _start_turn_warmup(self) -> None:
+        if self._running and (self._turn_warmup_task is None or self._turn_warmup_task.done()):
+            self._turn_warmup_task = asyncio.create_task(self._warm_turn_taking_quietly())
+
+    async def _warm_turn_taking_quietly(self) -> None:
+        try:
+            await self._warm_turn_taking()
+        except Exception as error:  # the plain path goes on without it
+            logger.warning("Turn taking could not be loaded: %s", error)
+
     async def _warm_turn_taking(self) -> None:
         """Load Smart Turn and, when chosen, the streaming recognizer before the first utterance."""
         from pilot.system.streaming_asr import StreamingTranscriber
-        from pilot.system.turn_detector import SmartTurnDetector
 
         self._loop = asyncio.get_running_loop()
         voice = self.config.voice
         if getattr(voice, "turn_detection", "smart_turn") == "smart_turn":
             if self._turn_detector is None:
-                self._turn_detector = SmartTurnDetector()
+                self._turn_detector = asr_process.TurnDetector()
             if not self._turn_detector.ready:
                 await asyncio.to_thread(self._turn_detector.load)
         if voice.transcription_engine == "streaming":
@@ -4825,8 +5240,19 @@ class ContinuousVoiceListener:
             logger.debug("Microphone status callback failed", exc_info=True)
 
     async def _warm_transcriber(self) -> None:
-        """Load the configured local recognizer before the first utterance."""
+        """Load and warm the recognisers before the first utterance; once more when their process ended meanwhile and
+        may start again."""
+        hearing = asr_process.recognisers()
+        try:
+            while True:
+                stops = hearing.stops
+                await self._load_and_warm()
+                if hearing.stops == stops or hearing.status()["stopped"]:
+                    break
+        finally:
+            self._mark_warm()
 
+    async def _load_and_warm(self) -> None:
         started = time.perf_counter()
         try:
             await self._warm_turn_taking()
@@ -4852,15 +5278,12 @@ class ContinuousVoiceListener:
         except Exception as error:
             # Normal transcription retains its Windows fallback path.
             logger.warning("Voice recognizer warmup unavailable: %s", error)
-        try:
-            await self._warm_recognisers()
-        finally:
-            self._mark_warm()
+        await self._warm_recognisers()
 
     def _mark_warm(self) -> None:
         if self._warmed is not None and not self._warmed.is_set():
             self._warmed.set()
-            if self._on_status:
+            if self._on_status and not asr_process.recognisers().status()["stopped"]:
                 self._schedule(self._on_status, "hearing_ready", {})
 
     async def _warm_recognisers(self) -> dict[str, float]:
@@ -4966,10 +5389,11 @@ class ContinuousVoiceListener:
             await asyncio.gather(self._capture_watch_task, return_exceptions=True)
         self._capture_watch_task = None
 
-        if self._transcriber_warmup_task and not self._transcriber_warmup_task.done():
-            self._transcriber_warmup_task.cancel()
-            await asyncio.gather(self._transcriber_warmup_task, return_exceptions=True)
-        self._transcriber_warmup_task = None
+        for warming in (self._transcriber_warmup_task, self._turn_warmup_task):
+            if warming and not warming.done():
+                warming.cancel()
+                await asyncio.gather(warming, return_exceptions=True)
+        self._transcriber_warmup_task = self._turn_warmup_task = None
 
         current = asyncio.current_task()
         command_tasks = tuple(task for task in self._command_tasks if task is not current)
@@ -5510,6 +5934,8 @@ class ContinuousVoiceListener:
 
             return result["text"]
 
+        except asr_process.RecogniserStopped:
+            return ""  # said by _on_recognisers_stopped
         except SpeechModelMissing:
             # No Whisper on this computer: nothing is downloaded; with Parakeet its words still count.
             self._note_recogniser_missing()
@@ -5555,6 +5981,7 @@ class ContinuousVoiceListener:
         wake-word-listening case); a finite value bounds how long to wait
         for the command that follows a detected wake word.
         """
+        stops = asr_process.recognisers().stops
         try:
             streaming = None
             if self._recorder.is_active:
@@ -5630,6 +6057,8 @@ class ContinuousVoiceListener:
                 self.last_transcription_ms,
                 len(transcript.strip()),
             )
+            if not transcript.strip() and self._sentence_lost(stops):
+                self._not_heard_yet()
             return transcript
 
         except Exception as e:
@@ -5637,6 +6066,8 @@ class ContinuousVoiceListener:
                 "Record/transcribe failed: %s",
                 e,
             )
+            if self._sentence_lost(stops):
+                self._not_heard_yet()
             return ""
 
     async def _traced_final_pass(self, audio_path: str) -> str:
@@ -6027,11 +6458,16 @@ class ContinuousVoiceListener:
 
     def get_stats(self) -> dict:
         """Return listener statistics."""
+        recogniser = asr_process.recognisers().status()
         return {
+            # The recognisers' process: {"stopped": False}, or what the person was told and what happened.
+            "recogniser": recogniser,
             "running": self._running,
             # Heliox hears: listening, and every recogniser has finished its first inference (or failed or timed out
             # at it). One half of "ready" with "answers" and "speaks" (hearing_loading / hearing_ready on the bar).
-            "hears": bool(self._running and self._warmed is not None and self._warmed.is_set()),
+            "hears": bool(
+                self._running and self._warmed is not None and self._warmed.is_set() and not recogniser["stopped"]
+            ),
             "warm_ms": dict(self.warm_ms),
             "wake_words": self.wake_words,
             "listening_for_command": self._listening_for_command,

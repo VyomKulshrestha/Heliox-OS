@@ -126,12 +126,19 @@ def cloud_model_sentence(host: str, *, screen_text: bool, profile: bool) -> str:
 
 
 def section_widenings(
-    section: str, current_section: Any, values: dict[str, Any], *, destination: str = "", sharing: Any = None
+    section: str,
+    current_section: Any,
+    values: dict[str, Any],
+    *,
+    destination: str = "",
+    sharing: Any = None,
+    excluded_apps: Any = (),
 ) -> list[Widening]:
     """The widenings in one update_config request (``values`` for ``section``). ``destination`` is where the model
     sends requests now ("" for this computer, model_destination): a setting that only matters when text leaves this
     computer widens nothing with a local model. ``sharing`` is the conversation section (share_screen_text,
-    share_profile), which decides what a move to a cloud model says goes with each request."""
+    share_profile), which decides what a move to a cloud model says goes with each request. ``excluded_apps`` is the
+    list of apps never read (``timeline.excluded_apps``), which a change of ``live`` is judged and described with."""
     now = _plain(current_section)
     found: list[Widening] = []
 
@@ -427,6 +434,9 @@ def section_widenings(
             "ocr_fallback": "Heliox will read the text on your screen when the field you type in cannot be read.",
         }
         live_was_on, live_on = bool(now.get("enabled")), _bool(values, "enabled", now.get("enabled"))
+        access, wider = _live_apps(now, values, excluded_apps, chosen_now=live_on and not live_was_on)
+        for key in ("read_focused_text", "ocr_fallback"):
+            captures[key] += access
         for key, words in captures.items():
             was = live_was_on and bool(now.get(key))
             will = live_on and _bool(values, key, now.get(key))
@@ -437,6 +447,7 @@ def section_widenings(
                     "ocr_fallback": "Let Live read your screen",
                 }[key]
                 found.append(Widening(f"live.{key}", says, words))
+        found.extend(wider)
     elif section == "gateway" and "risk_gate_enabled" in values:
         turned_off("risk_gate_enabled", "Turn off the risk check", "the world model's check of each plan's risk")
     elif section == "self_healing":
@@ -458,6 +469,58 @@ def section_widenings(
         )
         _shorter_wait(found, section, now, values)
     return found
+
+
+def _live_apps(
+    now: dict[str, Any], values: dict[str, Any], excluded_apps: Any, *, chosen_now: bool
+) -> tuple[str, list[Widening]]:
+    """Which apps Live may read after a change of ``[live]``: the sentence that goes with each capture it turns on, and
+    a widening for each app, or for every app, that Heliox could not read before. ``chosen_now``: this change also
+    turns Live on, so its captures already say which apps and a first choice needs no line of its own."""
+    from pilot.live.focused_text_policy import APP_MODES, EVERY_APP_EXCEPT, NOT_CHOSEN, ONLY_THESE, excluded_name
+
+    was, will = now.get("app_mode", EVERY_APP_EXCEPT), values.get("app_mode", now.get("app_mode", EVERY_APP_EXCEPT))
+    old = [str(name).strip() for name in now.get("only_apps") or []]
+    new = values.get("only_apps", old)
+    if will not in (*APP_MODES, NOT_CHOSEN) or not isinstance(new, list):
+        return "", []  # the handler refuses it, so nothing is asked
+    new = [str(name).strip() for name in new if excluded_name(str(name))]
+    never = [str(name).strip() for name in excluded_apps or () if excluded_name(str(name))]
+    everywhere = f"In every app except {', '.join(never)}." if never else "In every app."
+    if will == NOT_CHOSEN:
+        says = " Nothing is read until you choose which apps, in Settings, under Live companion."
+    elif will == EVERY_APP_EXCEPT:
+        says = f" {everywhere} Never a password field or a password manager."
+    else:
+        says = f" Only in {', '.join(new)}." if new else " Your list of apps is empty, so nothing is read yet."
+
+    others = "Live, and the activity timeline, clipboard history and supervision if you use them,"
+    first_choice = was == NOT_CHOSEN
+    if will != ONLY_THESE:
+        if was == will or (first_choice and (chosen_now or not now.get("enabled"))):
+            return says, []
+        listed = f"Let Heliox read every app except {', '.join(never)}" if never else "Let Heliox read every app"
+        return says, [
+            Widening(
+                "live.app_mode",
+                listed,
+                f"{others} will be able to read any other app you have in front. Password fields, password managers and "
+                "Heliox itself are still never read.",
+            )
+        ]
+    if was == ONLY_THESE:
+        covered = [excluded_name(name) for name in old if excluded_name(name)]
+        wider = [name for name in new if not any(known in excluded_name(name) for known in covered)]
+    elif was == EVERY_APP_EXCEPT or (first_choice and (chosen_now or not now.get("enabled"))):
+        # Every app was read but the ones on the "never" list: only those can be new.
+        blocked = [excluded_name(name) for name in never]
+        wider = [name for name in new if any(b in excluded_name(name) or excluded_name(name) in b for b in blocked)]
+    else:
+        wider = new  # nothing was read before: the person had not chosen, or the setting was not understood
+    if not wider:
+        return says, []
+    names = ", ".join(wider)
+    return says, [Widening("live.only_apps", f"Let Heliox read {names}", f"{others} will be able to read {names}.")]
 
 
 def _shorter_wait(found: list[Widening], section: str, now: dict[str, Any], values: dict[str, Any]) -> None:
@@ -565,5 +628,6 @@ def reset_widenings(config: Any, defaults: Any, sections: list[str]) -> list[Wid
         current, default = getattr(config, name, None), getattr(defaults, name, None)
         if current is None or default is None:
             continue
-        found.extend(section_widenings(name, current, _plain(default)))
+        never = getattr(getattr(defaults, "timeline", None), "excluded_apps", ())
+        found.extend(section_widenings(name, current, _plain(default), excluded_apps=never))
     return found

@@ -197,11 +197,23 @@ def failure_parts(
     total = len(results)
     failed_by_check = {i for i in (verification.failed_actions if verification else []) if isinstance(i, int)}
     failed = sorted(failed_by_check | {i for i, result in enumerate(results) if not result.success})
+    from pilot.agents.left_out import LEFT_OUT, NOT_STARTED, VALIDATION_FAILED, plain_reason, step_words
+
+    not_started = [i for i, result in enumerate(results) if result.skip_reason in {NOT_STARTED, VALIDATION_FAILED}]
+    left_out = [i for i, result in enumerate(results) if result.skip_reason == LEFT_OUT]
+    # The step that could not be done, before the ones that were not started or left out because of it.
+    failed.sort(key=lambda i: i < total and results[i].skip_reason == NOT_STARTED)
     sentence, spoken, detail = "", "", ""
     for index in failed:
         if index >= total:
             continue
         result = results[index]
+        if result.error and total > 1 and result.skip_reason in {VALIDATION_FAILED, LEFT_OUT}:
+            why = plain_reason(result.error)
+            what = f"I can't do step {index + 1} ({step_words(result.action)})"
+            sentence = why if why.startswith("I ") else f"{what}: {why.rstrip('.')}."
+            spoken = for_ear(why if why.startswith("I ") else f"{what}. The reason is on screen.")
+            break
         if result.error:
             shown_sentence, spoken = failure_sentence(result.action, result.error)
             sentence, _newline, detail = shown_sentence.partition("\n")
@@ -243,6 +255,12 @@ def failure_parts(
             if others
             else f"{len(failed)} of {total} steps failed."
         )
+        if len(not_started) == total:
+            count = "I haven't started the plan."
+        elif left_out and len(left_out) == len(failed) and others:
+            count = f"I left out {len(left_out)} of {total} steps; " + (
+                "the other is done." if others == 1 else f"the other {others} are done."
+            )
     first = f"{sentence} {count}".strip()
     shown = "\n".join(line for line in (first, detail) if line)
     return shown, (for_ear(f"{spoken} {count}") if count else spoken) or spoken

@@ -16,6 +16,7 @@ def make_server(tmp_path, text: str = "Lunch on Tuesday, 14 November with Sam"):
     from pilot.server import PilotServer
 
     config = PilotConfig()
+    config.live.app_mode = "except"  # the person has said which apps; before that Live reads nothing
     config.save = MagicMock()
     server = PilotServer(config)
     server._broadcast_notification = AsyncMock()

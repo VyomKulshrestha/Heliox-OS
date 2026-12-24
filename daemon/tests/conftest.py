@@ -34,6 +34,7 @@ if os.environ.get("HELIOX_REAL_VOICE_MODELS") != "1":
 from pilot.config import PilotConfig  # noqa: E402
 from pilot.security import credential_store  # noqa: E402
 from pilot.system import system_guard  # noqa: E402  (takes the real SMTP classes before any test replaces them)
+from tests.gate_learner import gate_learner_restored  # noqa: E402
 
 if os.environ.get("HELIOX_TEST_GPU") != "1":
     # nvidia-smi is the driver's own program and reads the card whatever CUDA_VISIBLE_DEVICES says. The GPU arbiter
@@ -207,6 +208,41 @@ def _no_real_voice(request):
     _voice_test[0] = ""
 
 
+class InlineRecognisers:
+    """The recognisers' process (pilot.system.asr_worker) without a process: its own request handler, run in line, with
+    every request and answer through JSON as on the pipe. The speech libraries are the test's fakes (or absent)."""
+
+    def __init__(self, on_end: Any) -> None:
+        from pilot.system.asr_worker import Host
+
+        self.host, self.loaded, self.ended, self.closing = Host(), {}, False, False
+
+    def send(self, request: dict[str, Any], audio: Any, _doing: str, _device: str) -> Any:
+        import json
+        from concurrent.futures import Future
+
+        future: Future[dict[str, Any]] = Future()
+        future.set_result(json.loads(json.dumps(self.host.handle(json.loads(json.dumps(request)), audio))))
+        return future
+
+    def close(self) -> None:
+        self.ended = True
+
+
+_recogniser_records = iter(range(10**9))
+
+
+@pytest.fixture(autouse=True)
+def _no_real_recognisers(monkeypatch):
+    """No test starts the recognisers' process: each has its own stand-in for it and its own record of stops. A test
+    that needs a process gives Recognisers its own ``start``."""
+    from pilot.system import asr_process
+
+    path = _session / "recogniser-stops" / f"{next(_recogniser_records)}.json"  # written only if one stops
+    record = asr_process.StopRecord(path, versions=lambda: {"faster-whisper": "1.2.1", "Python": "3.12.6"})
+    monkeypatch.setattr(asr_process, "_shared", asr_process.Recognisers(start=InlineRecognisers, record=record))
+
+
 @pytest.fixture(autouse=True)
 def _no_real_credential_store(request):
     """No test reads or writes this computer's credential store (Credential Manager, the keychain, the Secret
@@ -254,6 +290,21 @@ def _no_real_system_changes(monkeypatch, request):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_windows(monkeypatch):
+    """No test lists or pictures the windows of the computer it runs on: one made-up window is on every screen. Nor
+    does a daemon started by one test decide which apps the readers may touch in the next."""
+    from pilot.live import focused_text_policy
+    from pilot.system import window_picture
+
+    monkeypatch.setattr(focused_text_policy, "_excluded_source", focused_text_policy._excluded_none)
+
+    monkeypatch.setattr(window_picture, "visible_windows", lambda: [("Editor", "Notes")])
+    monkeypatch.setattr(
+        window_picture, "front_window_picture", lambda refuses: None if refuses("Editor", "Notes") else b"one window"
+    )
+
+
+@pytest.fixture(autouse=True)
 def _no_real_output_line(monkeypatch):
     """Warming Heliox's voice opens the real output device in the daemon; never in tests."""
     monkeypatch.setattr("pilot.system.voice.warm_output_line", lambda *_args, **_kwargs: None)
@@ -294,12 +345,22 @@ def _card_lookups_in_line(monkeypatch, request):
 def _world_model_outcomes_forgotten():
     """The daemon's risk gate is one per process: what one test's checks taught it (a mismatch, an approval) must not
     pause a plan in the next test (pilot.security.outcome_evidence)."""
-    yield
+    with gate_learner_restored():
+        yield
     risk_gate = sys.modules.get("pilot.security.risk_gate")  # never imported by this fixture itself
     if risk_gate is not None and risk_gate._gate is not None:
         from pilot.security.outcome_evidence import OutcomeEvidence
 
         risk_gate._gate._history = OutcomeEvidence()
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _learner_of_a_test_daemon_detached():
+    """A daemon started in a test attaches its learner to the process's one risk gate. It goes with the test, or with
+    the file for a daemon the file shares: a ledger one file fills with steps that went wrong (test_start_loop_steps)
+    must not pause a plan in the next."""
+    with gate_learner_restored():
+        yield
 
 
 @pytest.fixture(autouse=True)

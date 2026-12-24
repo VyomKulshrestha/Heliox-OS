@@ -9,10 +9,13 @@ it never prompts more than once per run and re-checks quietly so a grant takes e
 
 from __future__ import annotations
 
+import contextlib
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
+from contextvars import ContextVar
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import Any
 
 MAX_CHARS = 6000
 
@@ -101,6 +104,102 @@ def never_read(app: str, title: str, excluded: Iterable[str] = (), *, is_heliox:
     )
 
 
+# ── which apps Heliox may read by itself: every app except a list, or only a list ──
+
+EVERY_APP_EXCEPT = "except"  # `[live] app_mode`: every app except `[timeline] excluded_apps`
+ONLY_THESE = "only"  # only `[live] only_apps`
+NOT_CHOSEN = ""  # the person has not been asked yet: Live reads nothing until they choose
+APP_MODES = (EVERY_APP_EXCEPT, ONLY_THESE)
+MAX_APPS = 50
+MAX_APP_NAME = 80
+
+# Names that do not say which app is in front: what the lookups answer when they cannot tell, and the Windows frame
+# process that hosts many different Store apps under one name.
+UNIDENTIFIED_APPS = frozenset({"", "unknown", "applicationframehost"})
+
+
+def identified(app: str) -> bool:
+    """Whether ``app`` names one app."""
+    return excluded_name(app) not in UNIDENTIFIED_APPS
+
+
+def on_list(app: str, names: Iterable[str]) -> bool:
+    """Whether ``app`` is on the "only these apps" list: its name contains a listed name, both as ``excluded_name``
+    reads them, the way the "never" list matches app names. The window title does not count here. A page or a
+    document chooses its own title, so a title must not be able to put its app on the list."""
+    where = excluded_name(app)
+    return identified(app) and any(name in where for name in map(excluded_name, names) if name)
+
+
+def list_problem(names: Any) -> str:
+    """Why a list of app names cannot be used as it stands ("list_unreadable", "list_too_long"), or ""."""
+    if not isinstance(names, (list, tuple)) or not all(isinstance(name, str) for name in names):
+        return "list_unreadable"
+    if len(names) > MAX_APPS or any(len(name.strip()) > MAX_APP_NAME for name in names):
+        return "list_too_long"
+    return ""
+
+
+@dataclass(frozen=True)
+class AppAccess:
+    """What Heliox may read by itself, as the person set it. ``problem`` is a short code for why the setting cannot be
+    used ("settings_unreadable", "unknown_mode", "list_unreadable", "list_too_long"): then nothing is read."""
+
+    mode: str = EVERY_APP_EXCEPT
+    excluded: tuple[str, ...] = ()
+    only: tuple[str, ...] = ()
+    problem: str = ""
+
+    def refuses(self, app: str, title: str = "", *, is_heliox: bool = False, live: bool = False) -> bool:
+        """Whether this window is off limits to what Heliox reads by itself: the one answer every reader asks for. The
+        rules of ``never_read`` hold in every mode, whatever the lists say, and an app that cannot be named is refused in
+        every mode, since no list could match it. ``live`` is for Live's own readers, which read nothing before the
+        person has chosen a mode."""
+        if self.problem or not identified(app) or never_read(app, title, (), is_heliox=is_heliox):
+            return True
+        if self.mode == ONLY_THESE:
+            return is_heliox_name(app) or not on_list(app, self.only)
+        if live and self.mode == NOT_CHOSEN:
+            return True
+        return never_read(app, title, self.excluded)
+
+    def never(self, app: str, title: str = "") -> bool:
+        """Whether this window is off limits even to a step the person asked for: the fixed rules and the "never" list,
+        in every mode."""
+        return never_read(app, title, self.excluded)
+
+    @property
+    def reads_nothing(self) -> bool:
+        """Whether Live reads no app at all as this stands."""
+        return (
+            bool(self.problem)
+            or self.mode == NOT_CHOSEN
+            or (self.mode == ONLY_THESE and not any(map(excluded_name, self.only)))
+        )
+
+
+def access_of(config: Any) -> AppAccess:
+    """The mode and lists in ``config``, checked: anything that cannot be read as the person meant it is a
+    ``problem``, never a guess."""
+    timeline, live = getattr(config, "timeline", None), getattr(config, "live", None)
+    excluded = getattr(timeline, "excluded_apps", ())
+    only = getattr(live, "only_apps", ())
+    mode = getattr(live, "app_mode", EVERY_APP_EXCEPT)
+    errors = getattr(config, "load_errors", None)
+    problem = ""
+    if isinstance(errors, (list, tuple)) and any(str(error).startswith("config.toml") for error in errors):
+        problem = "settings_unreadable"
+    elif mode not in (*APP_MODES, NOT_CHOSEN):
+        problem = "unknown_mode"
+    else:
+        problem = list_problem(only if mode == ONLY_THESE else excluded)
+    return AppAccess(mode=str(mode), excluded=_names(excluded), only=_names(only), problem=problem)
+
+
+def _names(found: Any) -> tuple[str, ...]:
+    return tuple(str(name) for name in found) if isinstance(found, (list, tuple)) else ()
+
+
 HELIOX_BUNDLE_ID = "com.helioxos.app"  # tauri.conf.json "identifier"
 
 
@@ -108,36 +207,65 @@ def _excluded_none() -> Iterable[str]:
     return ()
 
 
-# Where the readers get the person's excluded apps when they act on an app before anything in it is read (the
-# daemon points it at its live settings, so a change applies at once). Until then: none excluded beyond the rules.
-_excluded_source: Callable[[], Iterable[str]] = _excluded_none
+# Where the readers get the person's choice when they act on an app before anything in it is read (the daemon points
+# it at its live settings, so a change applies at once): an ``AppAccess``, or a list of apps never read. Until then:
+# none excluded beyond the rules.
+_excluded_source: Callable[[], AppAccess | Iterable[str]] = _excluded_none
 
 
-def set_excluded_apps(source: Callable[[], Iterable[str]]) -> None:
-    """Tell the readers where the person's excluded apps are (a callable, read on every check)."""
+def set_excluded_apps(source: Callable[[], AppAccess | Iterable[str]]) -> None:
+    """Tell the readers where the person's choice of apps is (a callable, read on every check)."""
     global _excluded_source
     _excluded_source = source
+
+
+# Set while a step the person asked for looks at the app it acts in (pilot.system.desktop_observe): that is not Heliox
+# reading by itself, so the mode does not apply to it. The "never" list and the fixed rules still do.
+_asked_step: ContextVar[bool] = ContextVar("heliox_asked_step_reads", default=False)
+
+
+@contextlib.contextmanager
+def for_asked_step() -> Iterator[None]:
+    token = _asked_step.set(True)
+    try:
+        yield
+    finally:
+        _asked_step.reset(token)
 
 
 def _bare_name(text: str) -> str:
     return " ".join(text.casefold().replace("-", " ").replace("_", " ").split())
 
 
+def is_heliox_name(app: str) -> bool:
+    """Whether ``app`` is Heliox's own window by its app name."""
+    return _bare_name(excluded_name(app)) in ("heliox os", "heliox")
+
+
 def may_touch(app: str, title: str = "") -> bool:
     """Whether a reader may act on an app it has not read yet, such as asking it to share its page with assistive
-    tools: ``never_read`` with the person's excluded apps, and Heliox's own window by name or title. ``title`` can be
-    a window title or, on macOS, the bundle id. False when the excluded list cannot be had: Heliox does not touch an
-    app it cannot tell is allowed."""
+    tools: the person's choice of apps (``AppAccess``) with the fixed rules, and Heliox's own window by name or title.
+    ``title`` can be a window title or, on macOS, the bundle id. False when the choice cannot be had: Heliox does not
+    touch an app it cannot tell is allowed."""
     try:
-        excluded = [str(name) for name in _excluded_source()]
+        found = _excluded_source()
+        access = found if isinstance(found, AppAccess) else AppAccess(excluded=tuple(str(name) for name in found))
     except Exception:
         return False
-    is_heliox = (
-        _bare_name(app) in ("heliox os", "heliox")
-        or _bare_name(title) == "heliox os"
-        or title.strip().casefold() == HELIOX_BUNDLE_ID
-    )
-    return not never_read(app, title, excluded, is_heliox=is_heliox)
+    is_heliox = is_heliox_name(app) or _bare_name(title) == "heliox os" or title.strip().casefold() == HELIOX_BUNDLE_ID
+    if _asked_step.get():
+        return not never_read(app, title, access.excluded, is_heliox=is_heliox)
+    return not access.refuses(app, title, is_heliox=is_heliox, live=True)
+
+
+def title_for_an_answer(app: str, title: str) -> str:
+    """``title``, or "" for an app Heliox never reads, for an answer to what the person asked about the screen or its
+    windows: a model may word that answer, and the app's name is all it needs of such a window."""
+    with contextlib.suppress(Exception):
+        found = _excluded_source()
+        access = found if isinstance(found, AppAccess) else AppAccess(excluded=tuple(str(name) for name in found))
+        return "" if access.never(app, title) else title
+    return ""
 
 
 def same_field(previous: FocusedText | None, current: FocusedText | None) -> bool:

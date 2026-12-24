@@ -13,6 +13,7 @@
   import { session } from "../stores/session";
   import { companion } from "../stores/companion";
   import { multimodal } from "../stores/multimodal";
+  import RecogniserStopped, { stoppedRecogniser, type StoppedRecogniser } from "./RecogniserStopped.svelte";
   import AudioVisualizer from "./AudioVisualizer.svelte";
   import { call, offNotification, onNotification } from "../api/daemon";
   import { onDestroy, onMount } from "svelte";
@@ -258,14 +259,23 @@
   let warmingEars = $state("");
   // The microphone fault on the bar now ("" when none): it is cleared only by microphone_recovered.
   let micFault = $state("");
+  // Speech recognition stopped and stays stopped until the person chooses Try again.
+  let recogniserStopped = $state<StoppedRecogniser | null>(null);
 
   /** The daemon's one readiness answer (health's ready.hears), read on connecting: a window opened after the
    * listener started shows what the events before it said. */
   async function readHearing() {
     try {
-      const health = (await call("health")) as { ready?: { hears?: { state?: string; reason?: string } } };
+      const health = (await call("health")) as {
+        ready?: { hears?: { state?: string; reason?: string; recogniser?: unknown } };
+      };
       const hears = health?.ready?.hears;
       if (!hears) return;
+      recogniserStopped = hears.recogniser ? stoppedRecogniser(hears.recogniser) : null;
+      if (recogniserStopped) {
+        warmingEars = "";
+        return;
+      }
       if (hears.state === "loading" && !micFault) warmingEars = hears.reason || "Getting ready to listen…";
       else if (hears.state === "fault" && hears.reason) {
         if (micFault !== hears.reason) showDeviceNotice(hears.reason);
@@ -418,12 +428,19 @@
       preparingTimer = setTimeout(() => (preparingVoice = ""), 90000);
       return;
     }
+    if (status === "recogniser_stopped") {
+      recogniserStopped = stoppedRecogniser(payload);
+      warmingEars = "";
+      return;
+    }
     if (status === "hearing_loading") {
+      recogniserStopped = null;
       // A microphone fault already on the bar says why nothing is heard; "getting ready" would contradict it.
       if (!micFault) warmingEars = String(payload.message ?? "") || "Getting ready to listen…";
       return;
     }
     if (status === "hearing_ready") {
+      recogniserStopped = null;
       warmingEars = "";
       return;
     }
@@ -793,7 +810,7 @@
   {/if}
 
   <!-- Transcript Preview -->
-  {#if interimTranscript || transcript || holding || preparingVoice || warmingEars || inCall || deviceNotice}
+  {#if interimTranscript || transcript || holding || preparingVoice || warmingEars || inCall || deviceNotice || recogniserStopped}
     <div class="transcript-preview" class:stage aria-live="polite">
       {#if stage && (transcript || interimTranscript)}
         <span class="said-state" data-testid="said-state">{transcript ? "Heard" : "Listening"}</span>
@@ -812,6 +829,9 @@
       {/if}
       {#if warmingEars}
         <span class="holding">{warmingEars}</span>
+      {/if}
+      {#if recogniserStopped}
+        <RecogniserStopped stopped={recogniserStopped} />
       {/if}
       {#if inCall}
         <span class="holding">{inCall}</span>

@@ -15,6 +15,9 @@
       .trim();
   }
 
+  /** The Windows process that shows many different Store apps under one name (focused_text_policy.UNIDENTIFIED_APPS). */
+  export const SHARED_FRAME = "applicationframehost";
+
   /** Why `name` cannot be added to `list`, or "" when it can. */
   export function addProblem(list: string[], name: string): string {
     const trimmed = name.trim();
@@ -29,19 +32,26 @@
 
 <script lang="ts">
   /**
-   * The apps Heliox never reads (`[timeline] excluded_apps`): one list, shown in the Live companion and in the
-   * activity timeline. Saving goes through the ordinary settings update; the daemon reads the list on every check.
-   * `place` picks the wording (what leaving an app out means in that panel); `liveOn` says the daemon knows the app
-   * that was in front before Heliox, which "Add the app in front" needs.
+   * One list of apps, shown in the Live companion and in the activity timeline: the apps Heliox never reads
+   * (`[timeline] excluded_apps`), or with `kind` "only" the only apps it may read (`[live] only_apps`). Saving goes
+   * through the ordinary settings update; the daemon reads the list on every check. `place` picks the wording (what
+   * the list means in that panel).
    */
+  import { tick } from "svelte";
+  import { _ } from "svelte-i18n";
   import { call } from "../api/daemon";
   import { settings } from "../stores/settings";
   import { NOT_CHANGED } from "../api/configSync";
 
-  type Props = { place: "live" | "timeline"; liveOn?: boolean };
-  let { place, liveOn = false }: Props = $props();
+  type Props = { place: "live" | "timeline"; kind?: "except" | "only"; onsaved?: () => void };
+  let { place, kind = "except", onsaved }: Props = $props();
 
-  let apps = $derived<string[]>($settings.timeline?.excluded_apps ?? []);
+  let apps = $derived<string[]>(
+    ((kind === "only" ? $settings.live?.only_apps : $settings.timeline?.excluded_apps) ?? []).map(String),
+  );
+  let title = $derived(kind === "only" ? $_("live_access.only_title") : "Apps Heliox never reads");
+  let field = $state<HTMLInputElement | null>(null);
+  let list = $state<HTMLUListElement | null>(null);
   let name = $state("");
   let message = $state("");
   let problem = $state("");
@@ -52,10 +62,14 @@
     busy = true;
     problem = "";
     message = "";
-    const result = await settings.updateSectionDetailed("timeline", { excluded_apps: next });
+    const result =
+      kind === "only"
+        ? await settings.updateSectionDetailed("live", { only_apps: next })
+        : await settings.updateSectionDetailed("timeline", { excluded_apps: next });
     busy = false;
     if (result.ok) {
       message = done;
+      onsaved?.();
       return true;
     }
     if (result.cancelled) message = NOT_CHANGED;
@@ -71,19 +85,30 @@
       return false;
     }
     const trimmed = candidate.trim();
-    return saveList([...apps, trimmed], `Added ${trimmed}. Heliox stops reading it at its next look.`);
+    if (kind === "only" && appKey(trimmed) === SHARED_FRAME) {
+      message = "";
+      problem = $_("live_access.shared_frame");
+      return false;
+    }
+    const done =
+      kind === "only"
+        ? $_("live_access.only_added", { values: { app: trimmed } })
+        : `Added ${trimmed}. Heliox stops reading it at its next look.`;
+    return saveList([...apps, trimmed], done);
   }
 
   async function addTyped(event: SubmitEvent) {
     event.preventDefault();
     if (await add(name)) name = "";
+    await tick();
+    field?.focus();
   }
 
   async function addFront() {
     problem = "";
     message = "";
     try {
-      const status = await call<{ status: string; last_app?: string }>("live_status");
+      const status = await call<{ status: string; last_app?: string }>("live_status", { front: true });
       const front = typeof status.last_app === "string" ? status.last_app.trim() : "";
       if (status.status !== "ok" || !front) {
         problem =
@@ -96,17 +121,27 @@
     }
   }
 
-  function remove(app: string) {
-    void saveList(
+  /** Takes one app off; the keyboard goes to the button that took its place, or to the name field after the last. */
+  async function remove(app: string, index: number) {
+    const done = kind === "only" ? $_("live_access.only_removed", { values: { app } }) : `Removed ${app}.`;
+    await saveList(
       apps.filter((item) => item !== app),
-      `Removed ${app}.`,
+      done,
     );
+    await tick();
+    const buttons = list?.querySelectorAll("button") ?? [];
+    (buttons[Math.min(index, buttons.length - 1)] ?? field)?.focus();
   }
 </script>
 
-<div class="excluded" data-testid={`excluded-apps-${place}`}>
-  <span class="block-label">Apps Heliox never reads</span>
-  {#if place === "live"}
+<div class="excluded" data-testid={`${kind === "only" ? "only" : "excluded"}-apps-${place}`}>
+  <span class="block-label">{title}</span>
+  {#if kind === "only"}
+    <p>{$_(place === "live" ? "live_access.only_live" : "live_access.only_timeline")}</p>
+    <p class="always">
+      {$_(place === "live" ? "live_access.only_always" : "live_access.only_always_timeline")}
+    </p>
+  {:else if place === "live"}
     <p>
       Heliox never reads these apps. While one is in front, Live does not read its text fields or the screen, and the
       activity timeline does not record it.
@@ -123,22 +158,25 @@
   {/if}
 
   {#if apps.length}
-    <ul aria-label="Apps Heliox never reads">
+    <ul aria-label={title} bind:this={list}>
       {#each apps as app, index (index)}
         <li>
           <span class="app">{app}</span>
-          <button type="button" disabled={busy} onclick={() => remove(app)} aria-label={`Remove ${app}`}>Remove</button>
+          <button type="button" disabled={busy} onclick={() => remove(app, index)} aria-label={`Remove ${app}`}
+            >Remove</button
+          >
         </li>
       {/each}
     </ul>
   {:else}
-    <p class="empty">No apps listed.</p>
+    <p class="empty">{kind === "only" ? $_("live_access.only_empty") : "No apps listed."}</p>
   {/if}
 
   <form class="add" onsubmit={addTyped}>
     <label class="visually-hidden" for={fieldId}>App name</label>
     <input
       id={fieldId}
+      bind:this={field}
       type="text"
       bind:value={name}
       maxlength={MAX_NAME}
@@ -148,16 +186,17 @@
     />
     <button type="submit" disabled={busy}>Add app</button>
     {#if place === "live"}
-      <button type="button" disabled={busy || !liveOn} onclick={addFront}>Add the app in front</button>
+      <button type="button" disabled={busy} onclick={addFront}>Add the app in front</button>
     {/if}
   </form>
-  <p class="hint">
-    A name leaves out every window whose app name or title contains it, in any letter case, so keep names specific. On
-    Windows, "slack" and "slack.exe" are the same; on macOS and Linux, use the app's name as the system shows it, such
-    as Notes or gnome-text-editor. Up to 50 apps.
-  </p>
-  {#if place === "live" && !liveOn}
-    <p class="hint">"Add the app in front" works while Live is on.</p>
+  {#if kind === "only"}
+    <p class="hint">{$_("live_access.only_hint_names")}</p>
+  {:else}
+    <p class="hint">
+      A name leaves out every window whose app name or title contains it, in any letter case, so keep names specific. On
+      Windows, "slack" and "slack.exe" are the same; on macOS and Linux, use the app's name as the system shows it, such
+      as Notes or gnome-text-editor. Up to 50 apps.
+    </p>
   {/if}
   {#if problem}
     <p class="problem" role="alert">{problem}</p>

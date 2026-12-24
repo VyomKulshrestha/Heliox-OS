@@ -756,6 +756,83 @@ def _count_lines(
     return build
 
 
+def _scheduled_program(command: str) -> str:
+    """The program a scheduled command starts, by its name."""
+    found = re.match(r"""\s*(?:"([^"]+)"|'([^']+)'|(\S+))""", command)
+    return name_of(next((part for part in found.groups() if part), "")) if found else "the program"
+
+
+def _spoken_schedule(program: str, form: dict[str, Any]) -> str:
+    """ "Run backup.cmd every weekday at 9:00.", in the room the approval sentence has: several named days are said by
+    their number and a long program name as "a program" when the whole would not fit (the card shows both)."""
+    from pilot.conversation.handover import step_room
+    from pilot.system.schedule_form import words
+
+    timings = [words(form, brief=True)]
+    if form["every"] == "week":
+        timings.append(f"{plural(len(form['on']), 'day')} a week at {timings[0].rpartition(' at ')[2]}")
+    lines = [f"Run {name} {when}." for when in timings for name in (program, "a program")]
+    return next((line for line in lines if len(for_ear(line, limit=10_000).split()) <= step_room()), lines[0])
+
+
+_NEXT_RUN = re.compile(r"^Next run: (\S+)$", re.MULTILINE)
+
+
+def _schedule_create(step: Step) -> Said:
+    """What was scheduled, and when it runs next only when the system said so (pilot.system.scheduler)."""
+    from datetime import datetime
+
+    from pilot.system import schedule_form
+
+    name = step.param("name") or "the task"
+    form = schedule_form.parse(getattr(step.p, "schedule", None))
+    if form is None:
+        return _said(f"Scheduled {name}.")
+    program = _scheduled_program(step.param("command"))
+    from pilot.system.scheduler import CRON_NOT_RUNNING
+
+    if CRON_NOT_RUNNING in step.out.splitlines():
+        # Written, and true to say so; nothing will start it until the service runs.
+        return Said(
+            shown=f"I wrote {name} to the scheduler: run {program} {schedule_form.words(form)}. This computer's cron "
+            "service doesn't seem to be running, so it won't run until cron is started.",
+            spoken=f"I wrote {name} to the scheduler, but cron doesn't seem to be running, so it won't run until cron "
+            "is started.",
+        )
+    found = _NEXT_RUN.search(step.out)
+    following = ""
+    if found and form["every"] != "once":
+        try:
+            following = f" Its next run is on {schedule_form.moment_words(datetime.fromisoformat(found.group(1)))}."
+        except ValueError:
+            following = ""
+    shown = f"Scheduled {name}: run {program} {schedule_form.words(form)}.{following}"
+    brief = f"Scheduled {name}: run {program} {schedule_form.words(form, brief=True)}."
+    from pilot.conversation.layer import SPOKEN_WORD_CAP
+
+    spoken = next((line for line in (shown, brief) if len(line.split()) <= SPOKEN_WORD_CAP), f"Scheduled {name}.")
+    return Said(shown=shown, spoken=spoken)
+
+
+def _schedule_list(step: Step) -> Said:
+    """The tasks Heliox made, each in the words of its card (the rest of the computer's tasks stay on the screen);
+    without any, how many tasks there are."""
+    from pilot.conversation.layer import SPOKEN_WORD_CAP
+    from pilot.system.scheduler import HELIOX_TASKS, OTHER_TASKS
+
+    if not step.out.startswith(HELIOX_TASKS):
+        return _count_lines("You have {n}", "scheduled task", empty="You have no scheduled tasks.", names=_first_word)(
+            step
+        )
+    own = step.out.split(f"\n{OTHER_TASKS}", 1)[0]
+    entries = [line[2:].partition(": ") for line in own.splitlines() if line.startswith("- ")]
+    lead = f"I've set up {plural(len(entries), 'scheduled task')}"
+    whole = "; ".join(f"{name}, {re.split(r', (?:run|skipping) ', rest)[0]}" for name, _colon, rest in entries)
+    named = f"{lead}: {_names([name for name, _colon, _rest in entries])}."
+    spoken = f"{lead}: {whole.rstrip('.')}."
+    return Said(shown=for_screen(step.out), spoken=spoken if len(spoken.split()) <= SPOKEN_WORD_CAP else named)
+
+
 def _workspace_name(line: str) -> str:
     found = re.match(r"^\s*\d+\.\s+(.+?)(?:\s+\([\d.]+\))?$", line)
     return name_of(found.group(1)) if found else ""
@@ -1626,12 +1703,8 @@ SENTENCES: dict[ActionType, Callable[[Step], Said]] = {
     ActionType.POWER_LOCK: _fixed("Locked the screen."),
     ActionType.POWER_LOGOUT: _fixed("Signing you out."),
     # schedules and environment
-    ActionType.SCHEDULE_CREATE: _fixed(
-        lambda s: f"Scheduled {s.param('name') or 'the task'}{f' for {sch}' if (sch := s.param('schedule')) else ''}."
-    ),
-    ActionType.SCHEDULE_LIST: _count_lines(
-        "You have {n}", "scheduled task", empty="You have no scheduled tasks.", names=_first_word
-    ),
+    ActionType.SCHEDULE_CREATE: _schedule_create,
+    ActionType.SCHEDULE_LIST: _schedule_list,
     ActionType.SCHEDULE_DELETE: _fixed(lambda s: f"Deleted the scheduled task {s.param('name', 'task_id')}."),
     ActionType.ENV_GET: _env_get,
     ActionType.ENV_SET: _fixed(lambda s: f"Set {s.param('name') or 'the variable'}."),
@@ -2145,17 +2218,31 @@ def _effect_trigger_delete(card: Card) -> str:
     return "Remove a trigger."
 
 
-def _command_job(command: str) -> str:
-    """What a stored command does, in the words a trigger's steps use (``_step_job``)."""
-    command = " ".join(str(command or "").split())
-    return _job(command) if _ECHO_INTO.match(command) else f"run the command {_quoted(command, 12)}"
+def _effect_schedule(card: Card) -> str | Said:
+    """The same words on every system, built from the step's schedule (pilot.system.schedule_form). Said aloud: the
+    program by its name, short enough for the approval sentence (the screen has the rest)."""
+    from pilot.system import schedule_form
+    from pilot.system.scheduler import schedule_refusal
 
+    command = card.param("command")
+    schedule = getattr(card.p, "schedule", None)
+    form = schedule_form.parse(schedule)
+    refused = schedule_refusal(card.param("name"), command, schedule)
+    if form is None or refused:
+        return Said(
+            shown=f"Nothing will be scheduled. {refused}",
+            spoken="Schedule nothing, because I can't set that schedule.",
+        )
+    from pilot.security.run_rules import LONG_COMMAND
 
-def _effect_schedule(card: Card) -> str:
-    name = card.param("name") or "a task"
-    when = card.param("schedule")
-    job = _command_job(card.param("command")) if card.param("command") else "run it"
-    return f"Schedule {name} to {job}{f' ({when})' if when else ''}, without asking you each time."
+    program = _scheduled_program(command)
+    run = f"run {command}" if len(command) <= LONG_COMMAND else f"run {program} with the arguments shown below"
+    when = schedule_form.words(form)
+    replaces = f" It replaces the task {card.param('name')} I set up earlier." if card.p._replaces else ""
+    return Said(
+        shown=f"{when[:1].upper()}{when[1:]}, {run}, without asking you each time.{replaces}",
+        spoken=_spoken_schedule(program, form),
+    )
 
 
 def _effect_env(card: Card) -> str:

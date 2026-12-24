@@ -124,6 +124,12 @@ class Measures:
     stop_taken: bool = False
 
 
+def output_delay(event: Event) -> float:
+    """The output device's part of a sound (``output_delay_s`` on its event): from the samples handed over to the
+    speaker. 0 where the run did not include the device."""
+    return float(event.data.get("output_delay_s") or 0.0)
+
+
 def measure(events: list[Event]) -> Measures:
     """Read one scenario's events (already cut to that scenario)."""
     m = Measures()
@@ -142,7 +148,7 @@ def measure(events: list[Event]) -> Measures:
 
     if m.last_word is not None:
         reply = next((e for e in own_audio if e.t >= m.last_word), None)
-        m.reply_start = None if reply is None else reply.t - m.last_word
+        m.reply_start = None if reply is None else reply.t + output_delay(reply) - m.last_word
         markers = [
             e
             for e in events
@@ -162,7 +168,8 @@ def measure(events: list[Event]) -> Measures:
     if cut is not None and firsts:
         over = [f for f in firsts if f.t <= cut.t]
         if over:
-            m.stop_time = cut.t - over[-1].t
+            sounding = [e for e in all_of(events, AUDIO_STARTS) if e.t <= cut.t]
+            m.stop_time = cut.t + (output_delay(sounding[-1]) if sounding else 0.0) - over[-1].t
     m.interrupted_heard = bool(all_of(events, BARGE_IN))
     m.transcripts = [e.detail for e in all_of(events, TRANSCRIPT) if e.detail.strip()]
     m.woken = bool(all_of(events, WAKE))
