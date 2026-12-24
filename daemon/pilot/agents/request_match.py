@@ -178,6 +178,11 @@ _RELATIVE = re.compile(rf"(?<![{_W}:\\/.-])[{_W}.-]+(?:[\\/][{_W}.-]+)+")
 _BARE = re.compile(
     rf"(?<![{_W}\\/.-])[{_W}-]+(?:\.[{_W}-]+)*\.[A-Za-z][A-Za-z0-9]{{0,7}}(?=$|[{_NO_SPACE}]|[^{_W}\\/-])"
 )
+# Command switches: they say how a command runs, and name nothing. A dash form is one to every shell ("-f", "-Force",
+# "--no-clobber", "-i.bak"; of "--config=app.toml" only the part before the value). A slash form is one to cmd ("/Y",
+# "/-Y", "/s/q", "/XD:old") and the start of a path to every other shell.
+_DASH_SWITCH = re.compile(r"(?<!\S)-{1,2}[A-Za-z?][\w-]*(?:=|(?:[.:][\w-]*)?(?=[\s`\"',;)]|$))")
+_SLASH_SWITCH = re.compile(r"(?<!\S)(?:/-?[A-Za-z?][\w-]*(?::[^\s`]*)?|(?:/-?[A-Za-z?]){2,})(?=[\s`\"',;)]|$)")
 _NOT_FILE_NAMES = frozenset({"e.g", "i.e", "etc", "a.m", "p.m", "vs"})
 
 
@@ -258,8 +263,21 @@ def _glued_tail(path: str) -> str:
     return folder
 
 
-def places_in(text: str) -> tuple[str, ...]:
-    """The full paths written in ``text``, spelled as they are there and in order (a home path as "~/...")."""
+def _without_switches(text: str, windows: bool | None) -> str:
+    """``text`` with its command switches blanked out. ``windows``: the system whose shells read them (None: this
+    computer's)."""
+    windows = os.name == "nt" if windows is None else windows
+
+    def blank(match: re.Match[str]) -> str:
+        return " " * len(match.group(0))
+
+    text = _DASH_SWITCH.sub(blank, text)
+    return _SLASH_SWITCH.sub(blank, text) if windows else text
+
+
+def places_in(text: str, *, windows: bool | None = None) -> tuple[str, ...]:
+    """The full paths written in ``text``, spelled as they are there and in order (a home path as "~/...").
+    ``windows`` as in ``named_in``."""
     text = unicodedata.normalize("NFC", str(text or ""))
     found: list[tuple[int, str]] = []
     for match in _QUOTED.finditer(text):
@@ -267,21 +285,23 @@ def places_in(text: str) -> tuple[str, ...]:
         if _WIN_ABS.fullmatch(inner) or inner.startswith(("/", "~/")):
             found.append((match.start(), inner))
     rest = _URL.sub(lambda match: " " * len(match.group(0)), _QUOTED.sub(lambda m: " " * len(m.group(0)), text))
+    rest = _without_switches(rest, windows)
     for pattern in (_WIN_ABS, _POSIX_ABS):
-        found += [(match.start(), match.group(0).strip().rstrip(".,;:!?)")) for match in pattern.finditer(rest)]
+        found += [(match.start(), match.group(0).strip().rstrip(".,;:!?)`")) for match in pattern.finditer(rest)]
         rest = pattern.sub(lambda match: " " * len(match.group(0)), rest)
     return tuple(dict.fromkeys(path for _at, path in sorted(found) if len(path) > 1))
 
 
-def named_in(request: str) -> Named:
-    """The targets, quoted text and verbs of one request. The verbs are English words only: a request in another
+def named_in(request: str, *, windows: bool | None = None) -> Named:
+    """The targets, quoted text and verbs of one request. ``windows``: the system whose shells would run a command in
+    it, which decides what is a switch and what a path ("/Y"); None: this computer's. The verbs are English words only: a request in another
     language gets the target checks and no kind check, so it is never refused for words that were not understood."""
     text = unicodedata.normalize("NFC", str(request or ""))
     quoted = [next(group for group in match.groups() if group) for match in _QUOTED.finditer(text)]
     # A quoted path is one path, spaces and all.
     rest = _QUOTED.sub(" ", text)
     rest = _URL.sub(" ", rest)
-    rest = _EMAIL.sub(" ", rest)
+    rest = _without_switches(_EMAIL.sub(" ", rest), windows)
     absolute: list[str] = []
     for chunk in [q for q in quoted if _WIN_ABS.fullmatch(q.strip()) or q.strip().startswith(("/", "~"))]:
         absolute.append(_norm(chunk))
@@ -525,6 +545,8 @@ class Mismatch:
 _CODE_CHARACTERS = re.compile(r"[#\[\]*>:=$^\\/]|\.\w")
 _LINE_COUNT = re.compile(r"\b(?:last|first|top|final) (\d{1,6}) lines?\b", re.IGNORECASE)
 _BACKTICKED = re.compile(r"`([^`\n]{1,200})`")
+# A command the person wants run as they wrote it: "run `move /Y a.txt b.txt`".
+_COMMAND = re.compile(r"\b(?:run|execute|enter)\b[^`\n]{0,40}`([^`\n]{1,2000})`", re.IGNORECASE)
 
 
 def given_values(request: str) -> tuple[str, ...]:
@@ -532,7 +554,8 @@ def given_values(request: str) -> tuple[str, ...]:
     code (".price-table td.amount", "*.log"), and a line count ("the last 5 lines" gives "5")."""
     text = unicodedata.normalize("NFC", str(request or ""))
     quoted = [next(group for group in match.groups() if group) for match in _QUOTED.finditer(text)]
-    quoted += [match.group(1) for match in _BACKTICKED.finditer(text)]
+    commands = _commands(text)
+    quoted += [value for match in _BACKTICKED.finditer(text) if (value := match.group(1)) not in commands]
     values = [
         " ".join(value.split())
         for value in quoted
@@ -542,6 +565,28 @@ def given_values(request: str) -> tuple[str, ...]:
     ]
     values += [match.group(1) for match in _LINE_COUNT.finditer(text)]
     return tuple(dict.fromkeys(value for value in values if value))
+
+
+def _commands(text: str) -> list[str]:
+    """The commands of several words the request asks to run as they are. A plan holds one as a command and its
+    arguments, so its words are looked for one by one."""
+    return [match.group(1) for match in _COMMAND.finditer(text) if len(match.group(1).split()) > 1]
+
+
+def _dropped_word(request: str, actions: Sequence[Action]) -> Mismatch | None:
+    """An argument of a command the person gave that no step has: a typed move in place of "move /Y a.txt b.txt". The
+    program's own name may be gone: a plain "move" may be planned as Heliox's own (pilot.agents.typed_steps)."""
+    for command in _commands(unicodedata.normalize("NFC", str(request or ""))):
+        for word in command.split()[1:]:
+            bare = word.strip("\"'")
+            if bare and not _carries(bare, actions):
+                return Mismatch(
+                    "value_dropped",
+                    f"The person gave a command to run as it is, and no step has its {bare!r}. Plan it as one "
+                    f"shell_command step with exactly that command and those arguments, in their order: {command}",
+                    step=f"leave out {bare!r}, which you asked for",
+                )
+    return None
 
 
 def _carries(value: str, actions: Sequence[Action]) -> bool:
@@ -558,6 +603,8 @@ def dropped_value(request: str, actions: Sequence[Action]) -> Mismatch | None:
     scrape that drops the selector the person typed returns the whole page as if it were the answer."""
     if not actions:
         return None
+    if (word := _dropped_word(request, actions)) is not None:
+        return word
     for value in given_values(request):
         if not _carries(value, actions):
             return Mismatch(
@@ -575,17 +622,18 @@ def check_plan(
     *,
     earlier: Sequence[str] = (),
     done: Sequence[Action] = (),
+    windows: bool | None = None,
 ) -> Mismatch | None:
     """The first way ``actions`` contradicts ``request``, or None. ``earlier``: the texts "it" or "that one" may
     point back to (see ``resolved``). ``done``: for a repair, the failed plan, whose steps already used some of the
-    named things (a repair redoes only the failed copy of three)."""
+    named things (a repair redoes only the failed copy of three). ``windows`` as in ``named_in``."""
     dropped = dropped_value(request, actions)
     if dropped is not None:
         return dropped
     steps = changing_steps(actions)
     if not steps:
         return None
-    named = named_in(request)
+    named = named_in(request, windows=windows)
     scope = resolved(named, earlier)
     by_index = {step.index: step for step in steps}
 
