@@ -6,6 +6,8 @@ history lives in memory only: it is never written to disk, never included in bac
 and a restart or turning the setting off forgets it. Nothing is kept while a password
 manager or a private browsing window is in front (the activity timeline's excluded
 apps), and text that looks like a password, key, token or card number is never kept.
+The clipboard is not opened at all before the person has chosen which apps Heliox may
+read, or after "None for now".
 
 Putting an earlier item back on the clipboard is the person's own request about their
 own text, so it happens right away, like pressing Copy.
@@ -159,8 +161,10 @@ class ClipboardHistory:
         foreground: Callable[[], tuple[str, str]] = _foreground,
         clock: Callable[[], float] = time.time,
         changed: Callable[[], bool] | None = None,
+        may_look: Callable[[], bool] = lambda: True,
     ) -> None:
         self._enabled = enabled
+        self._may_look = may_look  # the person's choice of apps (AppAccess.may_look), asked before each read
         self._changed = changed
         self._excluded = excluded
         self._read = read
@@ -218,7 +222,7 @@ class ClipboardHistory:
                 self.clear()
             self._last_seen = None
             return False
-        if self._read is None:
+        if self._read is None or not self._may_look():
             return False
         if self._changed is not None and not self._changed():
             return False

@@ -108,8 +108,9 @@ def never_read(app: str, title: str, excluded: Iterable[str] = (), *, is_heliox:
 
 EVERY_APP_EXCEPT = "except"  # `[live] app_mode`: every app except `[timeline] excluded_apps`
 ONLY_THESE = "only"  # only `[live] only_apps`
-NOT_CHOSEN = ""  # the person has not been asked yet: Live reads nothing until they choose
-APP_MODES = (EVERY_APP_EXCEPT, ONLY_THESE)
+NONE_FOR_NOW = "none"  # the person was asked and chose that Heliox reads no app by itself
+NOT_CHOSEN = ""  # the person has not been asked yet: Heliox reads nothing by itself until they choose
+APP_MODES = (EVERY_APP_EXCEPT, ONLY_THESE, NONE_FOR_NOW)  # what a person can choose
 MAX_APPS = 50
 MAX_APP_NAME = 80
 
@@ -150,17 +151,21 @@ class AppAccess:
     only: tuple[str, ...] = ()
     problem: str = ""
 
-    def refuses(self, app: str, title: str = "", *, is_heliox: bool = False, live: bool = False) -> bool:
-        """Whether this window is off limits to what Heliox reads by itself: the one answer every reader asks for. The
-        rules of ``never_read`` hold in every mode, whatever the lists say, and an app that cannot be named is refused in
-        every mode, since no list could match it. ``live`` is for Live's own readers, which read nothing before the
-        person has chosen a mode."""
-        if self.problem or not identified(app) or never_read(app, title, (), is_heliox=is_heliox):
+    @property
+    def may_look(self) -> bool:
+        """Whether Heliox may look at which window is in front, by itself, at all. False before the person has chosen,
+        after "None for now", and while the setting cannot be used. A reader asks this first: it says no before the name
+        or the title of the window in front is read, which ``refuses`` needs."""
+        return not self.problem and self.mode in (EVERY_APP_EXCEPT, ONLY_THESE)
+
+    def refuses(self, app: str, title: str = "", *, is_heliox: bool = False) -> bool:
+        """Whether this window is off limits to what Heliox reads by itself: the one answer every reader asks for. With
+        no choice made, or "None for now", every app is refused. The rules of ``never_read`` hold in every mode, whatever
+        the lists say, and an app that cannot be named is refused in every mode, since no list could match it."""
+        if not self.may_look or not identified(app) or never_read(app, title, (), is_heliox=is_heliox):
             return True
         if self.mode == ONLY_THESE:
             return is_heliox_name(app) or not on_list(app, self.only)
-        if live and self.mode == NOT_CHOSEN:
-            return True
         return never_read(app, title, self.excluded)
 
     def never(self, app: str, title: str = "") -> bool:
@@ -170,12 +175,20 @@ class AppAccess:
 
     @property
     def reads_nothing(self) -> bool:
-        """Whether Live reads no app at all as this stands."""
-        return (
-            bool(self.problem)
-            or self.mode == NOT_CHOSEN
-            or (self.mode == ONLY_THESE and not any(map(excluded_name, self.only)))
-        )
+        """Whether Heliox reads no app at all by itself as this stands."""
+        return not self.may_look or (self.mode == ONLY_THESE and not any(map(excluded_name, self.only)))
+
+
+def why_unnoticed(access: AppAccess, name: str) -> str:
+    """Why something that waits for ``name`` to come to the front (an app reminder, a focus heads-up) may never see it,
+    in one sentence to say when it is set; "" when nothing stands in its way."""
+    if not access.may_look:
+        return "That starts once you choose which apps Heliox may read, in Settings, under Live companion."
+    if access.mode == ONLY_THESE and not on_list(name, access.only):
+        return "Heliox sees only the apps on your list, so this works only in those."
+    if never_read(name, "", access.excluded):
+        return "Heliox never reads that app, so it won't notice it."
+    return ""
 
 
 def access_of(config: Any) -> AppAccess:
@@ -242,29 +255,40 @@ def is_heliox_name(app: str) -> bool:
     return _bare_name(excluded_name(app)) in ("heliox os", "heliox")
 
 
+def _access_now() -> AppAccess:
+    found = _excluded_source()
+    return found if isinstance(found, AppAccess) else AppAccess(excluded=tuple(str(name) for name in found))
+
+
+def may_look() -> bool:
+    """``AppAccess.may_look`` for a reader that has no settings of its own at hand (call detection, the clipboard
+    buffer of the cognitive hub). False when the choice cannot be had."""
+    try:
+        return _access_now().may_look
+    except Exception:
+        return False
+
+
 def may_touch(app: str, title: str = "") -> bool:
     """Whether a reader may act on an app it has not read yet, such as asking it to share its page with assistive
     tools: the person's choice of apps (``AppAccess``) with the fixed rules, and Heliox's own window by name or title.
     ``title`` can be a window title or, on macOS, the bundle id. False when the choice cannot be had: Heliox does not
     touch an app it cannot tell is allowed."""
     try:
-        found = _excluded_source()
-        access = found if isinstance(found, AppAccess) else AppAccess(excluded=tuple(str(name) for name in found))
+        access = _access_now()
     except Exception:
         return False
     is_heliox = is_heliox_name(app) or _bare_name(title) == "heliox os" or title.strip().casefold() == HELIOX_BUNDLE_ID
     if _asked_step.get():
         return not never_read(app, title, access.excluded, is_heliox=is_heliox)
-    return not access.refuses(app, title, is_heliox=is_heliox, live=True)
+    return not access.refuses(app, title, is_heliox=is_heliox)
 
 
 def title_for_an_answer(app: str, title: str) -> str:
     """``title``, or "" for an app Heliox never reads, for an answer to what the person asked about the screen or its
     windows: a model may word that answer, and the app's name is all it needs of such a window."""
     with contextlib.suppress(Exception):
-        found = _excluded_source()
-        access = found if isinstance(found, AppAccess) else AppAccess(excluded=tuple(str(name) for name in found))
-        return "" if access.never(app, title) else title
+        return "" if _access_now().never(app, title) else title
     return ""
 
 

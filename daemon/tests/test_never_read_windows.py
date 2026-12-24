@@ -75,7 +75,7 @@ def with_feature(agent: ScreenVisionAgent) -> AsyncMock:
 @pytest.mark.parametrize("app", ["Unknown", "", "ApplicationFrameHost"])
 def test_an_app_that_cannot_be_named_is_refused_in_both_modes(app):
     for access in (AppAccess(), AppAccess(mode="only", only=(app,)), AppAccess(mode="", excluded=("Slack",))):
-        assert access.refuses(app, "Something") and access.refuses(app, "", live=True)
+        assert access.refuses(app, "Something") and access.refuses(app, "")
 
 
 def test_the_daemon_gives_every_reader_the_same_answer():
@@ -83,8 +83,9 @@ def test_the_daemon_gives_every_reader_the_same_answer():
 
     source = inspect.getsource(PilotServer)
     assert "ScreenPace(access=self._app_access)" in source
-    # Supervision and the timeline take the same function; nothing else in the daemon applies the list by itself.
-    assert source.count("access=self._app_access") == 3 and "never_read(" not in source
+    # Supervision, the timeline, the focus heads-up and app reminders take the same function; nothing else in the
+    # daemon applies the list by itself.
+    assert source.count("access=self._app_access") == 5 and "never_read(" not in source
 
 
 def test_the_pace_follows_the_mode_and_both_lists():
@@ -259,6 +260,7 @@ async def test_a_password_managers_title_reaches_neither_the_task_loop_nor_the_t
     assert SECRET not in " ".join(await AutonomousExecutor._observe_screen_context(loop))
 
     config = PilotConfig()
+    config.live.app_mode = "except"
     monkeypatch.setattr(adapters, "_active_window", lambda: screen[0])
     focus = await adapters.FocusSource(SimpleNamespace(_live=None, config=config)).focus()
     assert focus.title == VAULT[1]  # what the system says; the gate below is what the model gets

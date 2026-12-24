@@ -91,6 +91,7 @@ LIVE_WAITS = "Live is waiting for your approval in Heliox's window. It stays off
 LIVE_OPEN = "Live needs your approval: open Heliox and approve it there. It stays off until then."
 # Live is on but no app may be read yet: said instead of "I'm with you", and shown on Live's pill.
 LIVE_NOT_CHOSEN = "Live is on, but it reads nothing until you choose which apps it may read, in Settings, under Live."
+LIVE_NONE = "Live is on, but you chose that Heliox reads no apps for now. Change it in Settings, under Live companion."
 LIVE_LIST_EMPTY = "Live is on, but your list of apps is empty, so it reads nothing. Add an app in Settings, under Live."
 LIVE_SETTING_BROKEN = "Live is on, but its settings can't be read, so it reads nothing. Settings says why, under Live."
 LIVE_OFF = 'Okay, Live is off: no more corrections. Say "be my live companion" to turn it back on.'
@@ -118,14 +119,14 @@ def _live_enabled(config: Any) -> bool:
 
 def reads_nothing_because(config: Any) -> str:
     """Why Live, when it is on, reads no app at all as the settings stand, in one sentence; "" when it may read some."""
-    from pilot.live.focused_text_policy import NOT_CHOSEN, access_of
+    from pilot.live.focused_text_policy import NONE_FOR_NOW, NOT_CHOSEN, access_of
 
     access = access_of(config)
     if not access.reads_nothing:
         return ""
     if access.problem:
         return LIVE_SETTING_BROKEN
-    return LIVE_NOT_CHOSEN if access.mode == NOT_CHOSEN else LIVE_LIST_EMPTY
+    return {NOT_CHOSEN: LIVE_NOT_CHOSEN, NONE_FOR_NOW: LIVE_NONE}.get(access.mode, LIVE_LIST_EMPTY)
 
 
 def waits_for_approval(config: Any, section: str, values: dict[str, Any], *, window_open: bool) -> str:

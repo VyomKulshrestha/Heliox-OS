@@ -130,6 +130,10 @@ class FocusSource:
         return getter() if callable(getter) else getattr(live, "_last_obs", None)
 
     async def focus(self) -> Focus | None:
+        from pilot.live.focused_text_policy import access_of
+
+        if not access_of(getattr(self._server, "config", None)).may_look:
+            return None  # the person has not chosen which apps, or chose none: the window in front is not looked at
         obs = self._live_observation()
         if obs is not None:
             return Focus(

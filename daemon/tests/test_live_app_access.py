@@ -121,7 +121,7 @@ def entries(server):
     ],
 )
 def test_only_these_apps(app, title, names, read):
-    assert AppAccess(mode="only", only=tuple(names)).refuses(app, title, live=True) is not read
+    assert AppAccess(mode="only", only=tuple(names)).refuses(app, title) is not read
 
 
 def test_heliox_own_window_is_refused_on_either_list():
@@ -129,10 +129,12 @@ def test_heliox_own_window_is_refused_on_either_list():
         assert access.refuses("Notepad", "Heliox-OS", is_heliox=True)
 
 
-def test_before_a_choice_live_reads_nothing_and_the_other_readers_keep_the_never_list():
-    access = AppAccess(mode="", excluded=("Slack",))
-    assert access.refuses("Notepad", live=True) and access.reads_nothing
-    assert not access.refuses("Notepad") and access.refuses("Slack")
+@pytest.mark.parametrize("mode", ["", "none"])
+def test_before_a_choice_and_after_none_for_now_every_app_is_refused(mode):
+    access = AppAccess(mode=mode, only=("Notepad",), excluded=("Slack",))
+    assert access.refuses("Notepad") and access.refuses("Slack")
+    assert access.reads_nothing and not access.may_look and not access.problem
+    assert access.never("Slack") and not access.never("Notepad")  # a step the person asked for keeps its own rule
 
 
 @pytest.mark.parametrize(
@@ -149,10 +151,10 @@ def test_before_a_choice_live_reads_nothing_and_the_other_readers_keep_the_never
 def test_a_choice_that_cannot_be_read_reads_nothing_and_says_why(change, problem):
     config = PilotConfig()
     config.live.app_mode = "except"
-    assert not access_of(config).refuses("Notepad", live=True)
+    assert not access_of(config).refuses("Notepad")
     change(config)
     access = access_of(config)
-    assert access.problem == problem and access.refuses("Notepad") and access.refuses("Notepad", live=True)
+    assert access.problem == problem and access.refuses("Notepad") and not access.may_look
 
 
 def test_only_the_list_in_force_has_to_be_readable():
@@ -182,11 +184,10 @@ def _load(monkeypatch, tmp_path, text):
     return PilotConfig.load()
 
 
-def test_live_already_on_before_this_version_keeps_reading_and_a_new_install_has_not_chosen(monkeypatch, tmp_path):
-    before = _load(monkeypatch, tmp_path, "[live]\nenabled = true\n")
-    assert before.live.app_mode == "except" and before._live_carried_over
-    off = _load(monkeypatch, tmp_path, "[live]\nenabled = false\n")
-    assert off.live.app_mode == "" and not hasattr(off, "_live_carried_over")
+def test_loading_settings_never_makes_the_choice(monkeypatch, tmp_path):
+    for text in ("[live]\nenabled = true\n", "[live]\nenabled = false\n", "first_run_complete = true\n"):
+        before = _load(monkeypatch, tmp_path, text)  # the daemon's first start decides (test_first_choice.py)
+        assert before.live.app_mode == "" and before._app_mode_missing and access_of(before).reads_nothing
     saved = _load(monkeypatch, tmp_path, '[live]\nenabled = true\napp_mode = ""\n')
     assert saved.live.app_mode == "" and access_of(saved).reads_nothing
 
@@ -296,7 +297,7 @@ def test_the_timeline_and_the_clipboard_history_follow_the_mode(server, tmp_path
     assert [span["app"] for span in timeline.spans(0, 1000)] == ["Notepad"]
     assert clipboard.remember("one", "Notepad", "notes") and not clipboard.remember("two", "Slack", "general")
     server.config.live.app_mode = ""
-    assert timeline.excludes("Slack", "general") and not timeline.excludes("Code", "x")
+    assert timeline.excludes("Slack", "general") and timeline.excludes("Code", "x")  # not chosen: nothing is read
     timeline.close()
 
 
@@ -558,7 +559,7 @@ def clocked(tmp_path):
 
 def test_carried_over_once_then_edits_made_while_off(tmp_path):
     record = clocked(tmp_path)
-    assert record.start(Reading()) is None  # Live is off: nothing to write down
+    assert record.start(Reading()) is None  # Live is off and nothing is chosen: nothing to write down
     on = Reading(live=True, mode="except", excluded=("Slack",))
     first = record.start(on, carried_over=True)
     assert first["how"] == "carried over from before this version" and first["at"] == "2026-12-24T14:02:00+00:00"
@@ -645,7 +646,7 @@ async def test_your_data_counts_exports_and_clears_the_record(server, tmp_path):
 
     await server._handle_privacy_clear({"key": "live_consent"}, MagicMock())
     asked = server.dialog.asked[-1][0]
-    assert asked["target"] == "Delete What Live may read, and when you agreed" and "1 item" in asked["description"]
+    assert asked["target"] == "Delete What Heliox may read, and when you agreed" and "1 item" in asked["description"]
     assert entries(server) == [] and server.config.live.ocr_fallback is True  # the setting itself is not touched
 
     restored = privacy.restore_backup(tmp_path, out, backup.name)
@@ -668,6 +669,9 @@ async def test_the_window_learns_the_choice_the_problem_and_whether_apps_can_be_
         "mode": "??", "problem": "unknown_mode", "reads_nothing": True, "reads_front_window_picture": False,
         "knows_windows": True,
     }  # fmt: skip
+    unread = await server._handle_live_status({"check_names": True}, MagicMock())
+    assert "names_front_app" not in unread["app_access"]  # nothing may be read, so the window in front is not asked
+    server.config.live.app_mode = "except"
     assert (await server._handle_live_status({"check_names": True}, MagicMock()))["app_access"]["names_front_app"]
     server.front.update(app="Unknown", title="Unknown")
     status = await server._handle_live_status({"check_names": True}, MagicMock())

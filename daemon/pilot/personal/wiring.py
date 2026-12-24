@@ -705,11 +705,14 @@ async def live_hold(server: Any, text: str) -> Any:
 def shell_server_for(server: Any) -> Any:
     found = getattr(server, "_shell_lines_server", None)
     if found is None:
+        from pilot.live.focused_text_policy import access_of
         from pilot.live.shell_line import ShellLines, ShellLineServer
 
-        found = ShellLineServer(
-            ShellLines(), enabled=lambda: bool(getattr(getattr(server.config, "live", None), "enabled", False))
-        )
+        def listens() -> bool:  # Live is on, and the person has let Heliox read apps by itself
+            live = getattr(server.config, "live", None)
+            return bool(getattr(live, "enabled", False)) and access_of(server.config).may_look
+
+        found = ShellLineServer(ShellLines(), enabled=listens)
         server._shell_lines_server = found
     return found
 
@@ -814,7 +817,7 @@ def named_terminal_line(server: Any, app: str, access: Any) -> Any:
         return None
     found = getattr(server, "_shell_lines_server", None)
     latest = found.lines.latest() if found is not None and found.listening else None
-    if latest is None or _GENERIC_TERM.match(latest[1].term) or access.refuses(latest[1].term, live=True):
+    if latest is None or _GENERIC_TERM.match(latest[1].term) or access.refuses(latest[1].term):
         return None
     return shell_observation(server, latest[1].term, "")
 

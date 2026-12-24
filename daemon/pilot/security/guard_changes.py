@@ -477,7 +477,14 @@ def _live_apps(
     """Which apps Live may read after a change of ``[live]``: the sentence that goes with each capture it turns on, and
     a widening for each app, or for every app, that Heliox could not read before. ``chosen_now``: this change also
     turns Live on, so its captures already say which apps and a first choice needs no line of its own."""
-    from pilot.live.focused_text_policy import APP_MODES, EVERY_APP_EXCEPT, NOT_CHOSEN, ONLY_THESE, excluded_name
+    from pilot.live.focused_text_policy import (
+        APP_MODES,
+        EVERY_APP_EXCEPT,
+        NONE_FOR_NOW,
+        NOT_CHOSEN,
+        ONLY_THESE,
+        excluded_name,
+    )
 
     was, will = now.get("app_mode", EVERY_APP_EXCEPT), values.get("app_mode", now.get("app_mode", EVERY_APP_EXCEPT))
     old = [str(name).strip() for name in now.get("only_apps") or []]
@@ -489,12 +496,17 @@ def _live_apps(
     everywhere = f"In every app except {', '.join(never)}." if never else "In every app."
     if will == NOT_CHOSEN:
         says = " Nothing is read until you choose which apps, in Settings, under Live companion."
+    elif will == NONE_FOR_NOW:
+        says = ' Nothing is read while you have chosen "None for now", in Settings, under Live companion.'
     elif will == EVERY_APP_EXCEPT:
         says = f" {everywhere} Never a password field or a password manager."
     else:
         says = f" Only in {', '.join(new)}." if new else " Your list of apps is empty, so nothing is read yet."
 
-    others = "Live, and the activity timeline, clipboard history and supervision if you use them,"
+    if will in (NOT_CHOSEN, NONE_FOR_NOW):
+        return says, []  # nothing is read by itself after this change
+
+    others = "Live, screen awareness, and the activity timeline, clipboard history and supervision if you use them,"
     first_choice = was == NOT_CHOSEN
     if will != ONLY_THESE:
         if was == will or (first_choice and (chosen_now or not now.get("enabled"))):

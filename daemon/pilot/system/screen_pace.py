@@ -148,9 +148,16 @@ class ScreenPace:
         """Whether the window is off limits to a step the person asked for too (``AppAccess.never``)."""
         return self._access().never(app, title)
 
+    def may_look(self) -> bool:
+        """Whether a loop may look at all (``AppAccess.may_look``): not before the person has chosen which apps Heliox
+        may read. Asked before the name of the window in front is."""
+        return self._access().may_look
+
     async def front_refused(self) -> bool:
         """``refuses`` for the window in front now. The answer is kept for up to a second while the system says the
         same window is in front."""
+        if not self.may_look():
+            return True
         front = self.reading.front
         now = self.clock()
         if front is not None and self._refused is not None:
@@ -163,7 +170,7 @@ class ScreenPace:
 
     async def refused_now(self) -> bool:
         """``refuses`` for the window in front at this moment, for a loop that has just looked."""
-        return self.refuses(*await asyncio.to_thread(self._front_window))
+        return not self.may_look() or self.refuses(*await asyncio.to_thread(self._front_window))
 
     def _read(self, battery: bool) -> tuple[Reading, bool | None]:
         def ask(name: str) -> Any:
@@ -173,7 +180,9 @@ class ScreenPace:
                 logger.debug("Screen pace: %s could not be read", name, exc_info=True)
                 return None
 
-        found = Reading(ask("idle_seconds"), ask("front"), ask("locked"), ask("display_off"))
+        # Which window is in front (its number alone) is asked only once the person's choice of apps allows a look.
+        front = ask("front") if self._access().may_look else None
+        found = Reading(ask("idle_seconds"), front, ask("locked"), ask("display_off"))
         return found, ask("on_battery") if battery else None
 
     async def read(self, max_age: float) -> None:

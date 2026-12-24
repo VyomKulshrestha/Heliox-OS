@@ -143,6 +143,12 @@ def _processes() -> list[str]:
 
 
 def _window_titles() -> list[str]:
+    """The titles of the windows on the screen, or none while Heliox may not look at windows by itself: a call is then
+    told by its microphone use and its processes alone."""
+    from pilot.live.focused_text_policy import may_look
+
+    if not may_look():
+        return []
     import win32gui
 
     titles: list[str] = []

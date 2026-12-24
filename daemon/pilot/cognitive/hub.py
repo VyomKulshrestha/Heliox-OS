@@ -36,6 +36,18 @@ from pilot.cognitive.quantum_cognitive import CognitiveOutput, QuantumCognitiveP
 logger = logging.getLogger("pilot.cognitive.hub")
 
 
+def _may_read_clipboard() -> bool:
+    """Whether the person's choice of apps lets Heliox read the clipboard by itself now: a choice was made, and the
+    window in front is one Heliox may read (the clipboard may hold what was copied there)."""
+    from pilot.live.focused_text_policy import may_look, may_touch
+
+    if not may_look():
+        return False
+    from pilot.agents.screen_vision import _get_active_window
+
+    return may_touch(*_get_active_window())
+
+
 # ── Data Structures ──
 
 
@@ -212,7 +224,7 @@ class CognitiveHub:
             state.is_overloaded = self._offloader._state.is_overloaded
             state.active_anchors = len(self._offloader.get_relevant_anchors())
 
-        if state.is_overloaded or state.load > 0.80:
+        if (state.is_overloaded or state.load > 0.80) and _may_read_clipboard():
             try:
                 import pyperclip
 

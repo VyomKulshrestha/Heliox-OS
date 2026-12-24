@@ -632,8 +632,9 @@ class LiveConfig:
     grounded_model: str = "qwen3.5:4b"
     muted_kinds: list[str] = field(default_factory=list)
     # Which apps Heliox may read by itself (pilot.live.focused_text_policy.AppAccess): "except" is every app except
-    # ``timeline.excluded_apps``, "only" is only ``only_apps``, and "" is not chosen yet, when Live reads nothing.
-    # Any other value reads nothing. Each mode keeps its own list.
+    # ``timeline.excluded_apps``, "only" is only ``only_apps``, "none" is none for now, and "" is not chosen yet. With
+    # the last two, and with any other value, nothing is read: not by Live, screen awareness, the timeline, clipboard
+    # history or supervision. Each mode keeps its own list.
     app_mode: str = ""
     only_apps: list[str] = field(default_factory=list)
 
@@ -648,7 +649,7 @@ class ConversationConfig:
     other provider the model already configured for it. share_screen_text decides whether the end of the text
     field you are typing in (read by Heliox Live, never a password field) goes with a question: "auto" shares it
     with a model on this computer and not with a cloud model, "on" always, "off" never. The focused app's name
-    is sent in every case except for apps Live never reads.
+    is sent in every case once the person has let Heliox read that app by itself (live.app_mode).
 
     provisional_answers: Heliox starts answering a question you said after "Hey Heliox" (or with the microphone
     button) before it is sure you have finished, and says nothing unless your final words are the same; a start it
@@ -1055,6 +1056,9 @@ class PilotConfig:
         typo can no longer turn into a silent overwrite of the person's settings.
         """
         config = cls()
+        # Until a file says which apps Heliox may read. The daemon's first start tells a new profile from one that an
+        # earlier version ran with (pilot.live.first_choice.settle); anywhere else it means "not chosen".
+        config._app_mode_missing = True
         errors: list[str] = []
 
         if CONFIG_FILE.exists():
@@ -1062,7 +1066,9 @@ class PilotConfig:
                 raw = tomllib.loads(CONFIG_FILE.read_text(encoding="utf-8"))
                 _validate_config_types(raw)
                 # Merge into a fresh object so a failure part-way leaves the defaults intact.
-                config = _merge_config(cls(), raw)
+                merged = cls()
+                merged._app_mode_missing = True
+                config = _merge_config(merged, raw)
             except Exception as e:
                 backup = _keep_unreadable_copy(CONFIG_FILE)
                 logger.error(f"Failed to load config.toml: {e}. Falling back to safe defaults.")
@@ -1974,10 +1980,7 @@ def _merge_config(config: PilotConfig, raw: dict[str, Any]) -> PilotConfig:
             config.live.only_apps = list(l_raw["only_apps"])
         if "app_mode" in l_raw:
             config.live.app_mode = str(l_raw["app_mode"])  # an unknown value is kept and reads nothing (access_of)
-        elif config.live.enabled:
-            # Live was on in a file from before this setting existed: it goes on reading as it did.
-            config.live.app_mode = "except"
-            config._live_carried_over = True  # type: ignore[attr-defined]
+            config._app_mode_missing = False  # type: ignore[attr-defined]
 
     if "conversation" in raw and isinstance(raw["conversation"], dict):
         c_raw = raw["conversation"]

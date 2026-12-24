@@ -1,8 +1,9 @@
 """Screen Vision Agent — a paced computer-vision loop for screen awareness.
 
-Takes periodic screenshots, detects the active application, and
-maintains a context buffer so the planner knows what the user is
-currently looking at.  When the user says "summarize this" or
+Once the person has chosen which apps Heliox may read (AppAccess), takes
+periodic screenshots, detects the active application, and maintains a
+context buffer so the planner knows what the user is currently looking at.
+Before that, and after "None for now", the loop looks at nothing.  When the user says "summarize this" or
 "close that", the agent already knows the target.
 
 Architecture:
@@ -25,6 +26,7 @@ import asyncio
 import ctypes
 import hashlib
 import logging
+import re
 import subprocess
 import sys
 import time
@@ -35,7 +37,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from pilot.config import SCREENSHOTS_DIR
-from pilot.live.focused_text_policy import AppAccess
+from pilot.live.focused_text_policy import AppAccess, identified, is_heliox_name
 from pilot.system import window_picture
 from pilot.timeouts import bounded
 
@@ -50,6 +52,25 @@ MAX_CAPTURE_INTERVAL_SECONDS = 60.0
 ACTIVE_TASK_OCR_TIMEOUT_SECONDS = 12.0
 ACTIVE_TASK_OCR_MAX_CHARS = 1600
 REQUEST_LOOK_TIMEOUT_SECONDS = 1.0
+
+
+# A request that means what is in front without naming it: "close this window", "what is this page", "summarise this".
+_THING = (
+    r"(?:window|page|tab|app|application|program|document|doc|file|screen|site|website|article|email|message|video|"
+    r"folder|photo|picture|image|error|dialog|form)"
+)
+_POINTS_AT_FRONT = re.compile(
+    rf"\b(?:this|that|the (?:current|active|open|front)|my (?:current|active)|current|active) {_THING}\b"
+    r"|\b(?:in front(?: of me)?|on (?:my|the) screen|i m (?:looking at|reading|viewing|watching))\b"
+    r"|^(?:please )?(?:close|minimi[sz]e|maximi[sz]e|summari[sz]e|explain|translate|read|describe|save|print) "
+    r"(?:this|that|it)$"
+    r"|^what (?:is|s) (?:this|that)$"
+)
+
+
+def points_at_front(words: str) -> bool:
+    """Whether a request means the window in front without saying which one it is. Pure."""
+    return bool(_POINTS_AT_FRONT.search(" ".join(re.sub(r"[^\w\s]", " ", str(words).casefold()).split())))
 
 
 def _world_embedding_from_frame(frame: Any) -> list[float]:
@@ -80,6 +101,8 @@ class ScreenState:
     # never included in to_dict(), logs, planner context, or persisted state.
     world_embedding: list[float] = field(default_factory=list, repr=False)
     screen_bounds: tuple[int, int, int, int] | None = field(default=None, repr=False)
+    # A look a task took at a window Heliox may not read by itself: it belongs to that task and is kept nowhere.
+    asked_only: bool = field(default=False, repr=False)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -178,10 +201,12 @@ class ScreenVisionAgent:
         # choice of apps, or without one the fixed rules (focused_text_policy.AppAccess).
         self._refuses: Any = pace.refuses if pace is not None else AppAccess().refuses
         self._never: Any = pace.never if pace is not None else AppAccess().never
+        self._may_look: Any = pace.may_look if pace is not None else (lambda: True)
         # When the loop looks (pilot.system.screen_pace). None: every interval, whatever happens on the screen.
         self._pace: LoopPace | None = pace.loop() if pace is not None else None
         self._last_window: tuple[str, str] | None = None
         self._told_stopped = False
+        self._told_blind = False
         self._last_hash: str = ""
         self._screenshot_dir = SCREENSHOTS_DIR
         self._enable_llm_describe = False
@@ -270,8 +295,33 @@ class ScreenVisionAgent:
         """Why the loop takes no pictures now ("locked", "display_off"), or ""."""
         return self._pace.stopped if self._pace is not None else ""
 
+    async def _tell_nothing_in_front(self) -> None:
+        """The observer hears that no window is seen, so what it was timing ends."""
+        if self._state_observer is not None:
+            try:
+                await asyncio.to_thread(self._state_observer, "", "")
+            except Exception:
+                logger.debug("Screen state observer failed", exc_info=True)
+
+    def _forget(self) -> None:
+        """What was seen while Heliox might look goes when it may not: the names, the titles and the last picture."""
+        self._context.states = []
+        self._last_window = None
+        self._last_hash, self._last_frame_array = "", None
+        self._current_world_embedding, self._current_screen_bounds = [], None
+
     async def _until_due(self, pace: LoopPace) -> None:
         while True:
+            if not self._may_look():
+                # No choice of apps yet, or "None for now": nothing is asked of the system, not even which window is
+                # in front. The setting is read again every few seconds, so a choice applies at once.
+                if not self._told_blind:
+                    self._told_blind = True
+                    self._forget()
+                    await self._tell_nothing_in_front()
+                await asyncio.sleep(max(self._interval_seconds, MIN_CAPTURE_INTERVAL_SECONDS))
+                continue
+            self._told_blind = False
             # Paused after timeouts: the poll keeps its own interval and does not grow.
             base = max(self._interval_seconds, PAUSED_POLL_INTERVAL) if self._paused else self._interval_seconds
             most = base if self._paused else None
@@ -280,11 +330,7 @@ class ScreenVisionAgent:
                 return
             if pace.stopped and not self._told_stopped:
                 self._told_stopped = True
-                if self._state_observer is not None:
-                    try:
-                        await asyncio.to_thread(self._state_observer, "", "")  # nothing is in front: the span ends
-                    except Exception:
-                        logger.debug("Screen state observer failed", exc_info=True)
+                await self._tell_nothing_in_front()
             await asyncio.sleep(pace.nap(base, most))
 
     def _changed_since_last_look(self, state: ScreenState) -> bool:
@@ -537,10 +583,11 @@ class ScreenVisionAgent:
         return current.active_app if current else ""
 
     def _for_a_model(self) -> str:
-        """The summary, without what an app Heliox never reads left in it before it was put on the list."""
+        """The summary, without any window the person's choice of apps refuses now, such as one seen before the list
+        was narrowed."""
         states = [
             replace(state, active_app="", active_window_title="", description="")
-            if self._never(state.active_app, state.active_window_title) and state.active_window_title
+            if self._refuses(state.active_app, state.active_window_title)
             else state
             for state in self._context.states
         ]
@@ -625,7 +672,7 @@ class ScreenVisionAgent:
     async def ready_for_request(self) -> None:
         """The person asked for something: the loop goes back to its fast interval, and when it had slowed down one
         look is taken now, so what the planner reads is no older than it would have been."""
-        if self._pace is None or not self._running or self._paused:
+        if self._pace is None or not self._running or self._paused or not self._may_look():
             return
         slowed = self._pace.slowed
         self._note_activity()
@@ -636,16 +683,44 @@ class ScreenVisionAgent:
         except Exception:
             logger.debug("No fresh look for the request", exc_info=True)
 
+    async def look_for_request(self) -> str:
+        """The app in front and its window's title, looked up now, for one request that means that window
+        (``points_at_front``): "" when it cannot be told. This is a look the person asked for, so their choice of apps
+        does not apply to it; the apps Heliox never reads still give no title. Nothing is pictured, and the answer goes
+        to this request alone: it is not kept in the buffer."""
+        if not self._running or self._paused:
+            return ""
+        try:
+            app, title = await bounded(asyncio.to_thread(_get_active_window), timeout=REQUEST_LOOK_TIMEOUT_SECONDS)
+            if is_heliox_name(app):  # typed in Heliox's own window: the app behind it is the one that is meant
+                app = await bounded(
+                    asyncio.to_thread(window_picture.app_behind_heliox), timeout=REQUEST_LOOK_TIMEOUT_SECONDS
+                )
+                title = ""
+        except Exception:
+            logger.debug("The window in front could not be looked up for a request", exc_info=True)
+            return ""
+        if not identified(app):
+            return ""
+        if not title or self._never(app, title):
+            return f"Currently viewing: {app}"
+        return f'Currently viewing: {app} — "{title}"'
+
     async def observe_now(self) -> ScreenState:
         """Capture fresh foreground state for an active reasoning loop.
 
         The periodic monitor is deliberately low-frequency. Autonomous app
         control cannot wait for that cadence after opening a window or clicking
         a control, so task loops request one bounded observation explicitly.
+
+        The task that asked gets what was seen. A window Heliox may not read by itself is not kept in the buffer, so
+        it reaches no later request, no suggestion and no record.
         """
         self._note_activity()
         state = await bounded(self._capture_state(), timeout=self._capture_timeout)
-        self._context.add(state)
+        state.asked_only = bool(self._refuses(state.active_app, state.active_window_title))
+        if not state.asked_only:
+            self._context.add(state)
         self._consecutive_timeouts = 0
         self._last_active_timestamp = time.time()
         return state

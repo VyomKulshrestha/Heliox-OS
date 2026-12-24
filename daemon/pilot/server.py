@@ -1902,6 +1902,7 @@ class PilotServer:
         from pilot.models.model_place import look_up_ahead
 
         look_up_ahead(self.config.model)
+        await asyncio.to_thread(self._settle_app_choice)  # before anything opens a store in the data folder
         # The heavy imports first, in a worker thread: the loop keeps answering ping and startup_status meanwhile.
         await import_off_loop(*INITIALIZE_IMPORTS)
         from pilot.agents.background import BackgroundTaskManager
@@ -2136,6 +2137,7 @@ class PilotServer:
             read=clipboard_read,
             write=clipboard_write,
             changed=change_detector(),
+            may_look=lambda: self._app_access().may_look,
         )
         self._clipboard_history.start()
         from pilot.workflows.snippets import SnippetStore
@@ -2252,11 +2254,14 @@ class PilotServer:
             DATA_DIR / "focus_distractions.json",
             focus_status=lambda: self._focus.status() if self._focus is not None else {"active": False},
             deliver=self._deliver_distraction,
+            access=self._app_access,
         )
         self._focus_guard.start()
         from pilot.workflows.app_reminders import AppReminders
 
-        self._app_reminders = AppReminders(DATA_DIR / "app_reminders.json", deliver=self._deliver_app_reminder)
+        self._app_reminders = AppReminders(
+            DATA_DIR / "app_reminders.json", deliver=self._deliver_app_reminder, access=self._app_access
+        )
         self._app_reminders.start()
         from pilot.workflows.focus import QuietHours
 
@@ -5184,6 +5189,7 @@ class PilotServer:
         # of turn and waits for them together, at most PLAN_PART_WAIT_SECONDS (pilot.system.late_start).
         await self._ensure_plan_parts("screen_vision", "subconscious", "strategy_evolution")
         await self._screen_ready_for_request()
+        front_look = await self._look_at_what_is_meant(task_request.words, interaction_source)
         improvement_ctx = await self._reflector.get_improvement_context(request_text)
         if self._strategy_evolution is not None and self._late_parts().ready("strategy_evolution"):
             promoted_strategy = await self._strategy_evolution.get_active_text("planner.primary")
@@ -5302,7 +5308,7 @@ class PilotServer:
                 _screen_ctx = ""
                 if self._screen_vision:
                     try:
-                        _screen_ctx = self._screen_vision.get_context_for_planner()
+                        _screen_ctx = front_look or self._screen_vision.get_context_for_planner()
                         review_screen_context = self._screen_vision.get_recent_text_context()
                         await self._append_experience(
                             ExperienceEventType.OBSERVATION,
@@ -10076,9 +10082,13 @@ class PilotServer:
 
         def refuses(name: str, its_title: str) -> bool:
             found = access_of(self.config)  # the settings as they are at each check
-            return found.refuses(name, its_title, is_heliox=_is_heliox_window_title(its_title), live=True)
+            return found.refuses(name, its_title, is_heliox=_is_heliox_window_title(its_title))
 
         cfg = self.config.live
+        if not access_of(self.config).may_look:
+            # No choice of apps yet, or "None for now": the system is not asked which window is in front.
+            self._live_last_app = ""
+            return None
         app, title = await asyncio.to_thread(_get_active_window)
         if not app and not title:
             return None
@@ -10090,7 +10100,7 @@ class PilotServer:
         only_these = access.mode == ONLY_THESE
         from pilot.personal.wiring import named_terminal_line, shell_observation
 
-        if access.refuses(app, title, is_heliox=is_heliox, live=True):
+        if access.refuses(app, title, is_heliox=is_heliox):
             # Heliox's own window, password managers, an app that cannot be named, and every app outside the person's
             # choice. A terminal whose own shell names it is still that terminal where the system cannot say so.
             line = None if is_heliox else named_terminal_line(self, app, access)
@@ -10166,8 +10176,18 @@ class PilotServer:
 
         return ConsentRecord(DATA_DIR / FILE_NAME)
 
+    def _settle_app_choice(self) -> None:
+        """At the first start of this version: an install an earlier version ran with keeps what it read, a new one has
+        chosen nothing yet (pilot.live.first_choice)."""
+        from pilot.changelog import get_last_version
+        from pilot.live.first_choice import settle
+
+        found = settle(self.config, DATA_DIR, get_last_version())
+        logger.info("Which apps Heliox may read by itself: %s", found)
+
     def _begin_live_record(self) -> None:
-        """At start: Live already on is written down the first time; an edit made while Heliox was off, after that."""
+        """At start: a carried-over choice, or one from before the record, is written down once; an edit made while
+        Heliox was off, after that."""
         from pilot.live.consent_record import Reading
 
         if self._app_access().problem == "settings_unreadable":
@@ -10183,7 +10203,7 @@ class PilotServer:
         from pilot.system.storage_health import storage
 
         logger.warning("The record of what Live may read could not be written", exc_info=True)
-        storage().report("live_consent", error, "the record of what Live may read")
+        storage().report("live_consent", error, "the record of what Heliox may read")
 
     async def _note_live_reading(self, before: Any, how: str = "") -> str:
         """Write down what changed in what Live may read since ``before``. Returns "" when it is written, when nothing
@@ -10316,7 +10336,7 @@ class PilotServer:
 
         status["app_access"]["reads_front_window_picture"] = window_picture.available()
         status["app_access"]["knows_windows"] = window_picture.knows_windows()
-        if params.get("check_names") is True:
+        if params.get("check_names") is True and access.may_look:
             # Whether this system can say which app is in front: "only these apps" depends on it.
             from pilot.agents.screen_vision import _get_active_window
             from pilot.live.focused_text_policy import identified
@@ -12645,8 +12665,8 @@ class PilotServer:
                         return {"status": "error", "message": "live.grounded_model must be an Ollama model name"}
                 if section == "live" and k == "level" and v not in ("quiet", "balanced", "proactive"):
                     return {"status": "error", "message": "live.level must be quiet, balanced or proactive"}
-                if section == "live" and k == "app_mode" and v not in ("except", "only"):
-                    return {"status": "error", "message": "live.app_mode must be except or only"}
+                if section == "live" and k == "app_mode" and v not in ("except", "only", "none"):
+                    return {"status": "error", "message": "live.app_mode must be except, only or none"}
                 if section == "live" and k == "only_apps":
                     if not _app_names_ok(v, target.only_apps):
                         return {
@@ -14839,6 +14859,23 @@ class PilotServer:
             self._screen_pace.note_activity()
         if isinstance(self._screen_vision, ScreenVisionAgent):
             await self._screen_vision.ready_for_request()
+
+    async def _look_at_what_is_meant(self, words: str, source_name: str) -> str:
+        """For a request the person typed or said that means the window in front ("close this window") while Heliox
+        does not follow that window by itself: one look, for this request only. "" for any other request, and wherever
+        the app in front is already known because the person's choice of apps allows it."""
+        from pilot.agents.screen_vision import ScreenVisionAgent, points_at_front
+        from pilot.security.gateway import InvocationSource
+
+        vision = self._screen_vision
+        if not isinstance(vision, ScreenVisionAgent) or vision.get_current_app() or not points_at_front(words):
+            return ""
+        if self._execution_scope_for_source(source_name)[0] not in (
+            InvocationSource.INTERACTIVE,
+            InvocationSource.VOICE,
+        ):
+            return ""
+        return await vision.look_for_request()
 
     async def _ensure_plan_parts(self, *names: str) -> None:
         """Start these after-ready parts now if they have not started, and wait for all of them together, at most
@@ -20409,7 +20446,10 @@ class PilotServer:
         # The flags above are what the client asks for; the consent is the person's answer in the daemon's dialog,
         # asked each time a recording starts (a recording of everything typed never starts on an old approval).
         if not await self._ask_about_data(
-            ws, self._recording_lines(str(params.get("name", "")), capture_visual, capture_manual)
+            ws,
+            self._recording_lines(
+                str(params.get("name", "")), capture_visual, capture_manual, by_itself=self._app_access().may_look
+            ),
         ):
             return {"status": "cancelled", "message": "Nothing is being recorded."}
         try:
@@ -20441,8 +20481,11 @@ class PilotServer:
         return {"status": "ok", **session}
 
     @staticmethod
-    def _recording_lines(name: str, capture_visual: bool, capture_manual: bool) -> list[dict[str, Any]]:
-        """What a recording keeps, one approval line each, in words."""
+    def _recording_lines(
+        name: str, capture_visual: bool, capture_manual: bool, *, by_itself: bool = True
+    ) -> list[dict[str, Any]]:
+        """What a recording keeps, one approval line each, in words. ``by_itself``: the person has let Heliox read apps
+        by itself, which the pictures taken on a timer between steps need."""
         kept = "kept encrypted on this computer"
         lines = [
             {
@@ -20466,8 +20509,13 @@ class PilotServer:
                     "target": "Take pictures of the screen while recording",
                     "description": (
                         "Heliox will capture what is on screen "
-                        + ("several times a second" if capture_manual else "around each step")
+                        + ("several times a second" if capture_manual and by_itself else "around each step")
                         + f" until you stop recording, {kept}."
+                        + (
+                            " It takes none while you work, because you have not chosen any apps it may read by itself."
+                            if capture_manual and not by_itself
+                            else ""
+                        )
                     ),
                 }
             )

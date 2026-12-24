@@ -54,7 +54,7 @@ def build(monkeypatch, share: str):
     config = PilotConfig()
     config.model.provider = "cloud"
     config.model.cloud_provider = "claude"
-    config.live.enabled = True
+    config.live.enabled, config.live.app_mode = True, "except"
     config.conversation.share_screen_text = share
 
     async def get_key(_name):

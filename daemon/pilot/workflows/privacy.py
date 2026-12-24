@@ -62,9 +62,9 @@ STORES: dict[str, tuple[str, str, str]] = {
         "How long you pause mid-sentence (numbers only, no text), so Heliox waits for a real break.",
     ),
     "live_consent": (
-        "What Live may read, and when you agreed",
+        "What Heliox may read, and when you agreed",
         "live_consent.jsonl",
-        "Each time Live, its screen reading or its list of apps changed. Never any text it read.",
+        "Each time Live, its screen reading or your choice of apps changed. Never any text it read.",
     ),
     "habits": ("Habits", "habits.json", "When you logged each habit."),
     "focus_history": ("Focus history", "focus_history.json", "When each focus session started and ended."),
@@ -248,7 +248,7 @@ def restore_backup(data_dir: Path, target_dir: Path, name: str) -> list[str]:
                     _write_atomic(target, archive.read(receipt_name))
             restored.append(f"{len(receipt_names)} receipts")
         if any(name_in_zip in names for name_in_zip in BACKUP_ONLY_FILES):
-            restored.append("what Live may read (left out: this computer keeps its own record)")
+            restored.append("what Heliox may read (left out: this computer keeps its own record)")
         if "timeline/timeline.db" in names:
             restored.append("timeline (left out: restore it by hand while Heliox is stopped)")
     return restored

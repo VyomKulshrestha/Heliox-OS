@@ -160,6 +160,10 @@ class UserSupervisionEngine:
         access = self._access() if self._access is not None else None
         before = ("", "")
         if access is not None:
+            if not access.may_look:
+                # No choice of apps yet, or "None for now": not even the window in front is asked about.
+                await asyncio.to_thread(self._hook.discard)
+                return {"triggered": False, "signals": signals}
             before = await asyncio.to_thread(self._front)
             if self._refuses(*before):
                 # An app the person keeps Heliox out of: the screen is not read, and the keys typed are thrown away

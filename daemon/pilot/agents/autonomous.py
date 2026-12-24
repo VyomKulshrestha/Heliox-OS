@@ -1075,6 +1075,9 @@ class AutonomousExecutor:
                 screen_description = f"Content: {description}"
                 fresh_parts.append(screen_description)
                 completion_parts.append(screen_description)
+        if fresh_parts and getattr(observation, "asked_only", False) is True:
+            # A window Heliox does not read by itself: this task looked at it, and only this task is told.
+            context = "\n".join(fresh_parts)
         if not fresh_parts:
             context = f"Fresh screen observation unavailable. Previous context (not completion evidence): {context}"
         if observation is not None and getattr(observation, "screen_hash", ""):

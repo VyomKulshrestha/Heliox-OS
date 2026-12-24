@@ -1,10 +1,11 @@
-"""The record of what the person agreed Live may read, and when.
+"""The record of what the person agreed Heliox may read by itself, and when.
 
 One line is added to ``live_consent.jsonl`` in the data folder each time Live or its screen reading is turned on or
-off, the mode changes ("only these apps" or "every app except these"), or an app joins or leaves either list. A line
-holds the time, what changed, the mode and both lists as they are after the change, and how it was done. The words in
-it come from the settings and from this file: nothing that was read from an app can reach it, because nothing here
-takes any such text.
+off, the mode changes ("only these apps", "every app except these" or "none for now"), or an app joins or leaves either
+list. A line holds the time, what changed, the mode and both lists as they are after the change, and how it was done.
+A change that lets Heliox read less also says what happens to the window names it recorded before (``KEPT_NAMES``). The
+words in it come from the settings and from this file: nothing that was read from an app can reach it, because nothing
+here takes any such text.
 
 The record never decides what is read (``focused_text_policy.access_of`` does, from the settings). It is on this
 computer only, a person can open it in any text editor, and "Your data" shows it, exports it and clears it.
@@ -23,6 +24,7 @@ from typing import Any
 
 from pilot.live.focused_text_policy import (
     EVERY_APP_EXCEPT,
+    NONE_FOR_NOW,
     NOT_CHOSEN,
     ONLY_THESE,
     access_of,
@@ -44,13 +46,23 @@ BY_RESET = "resetting the settings, in the window"
 BY_CARRY_OVER = "carried over from before this version"
 BY_START = "already set when this record began"
 
-MODE_WORDS = {EVERY_APP_EXCEPT: "every app except these", ONLY_THESE: "only these apps", NOT_CHOSEN: "not chosen yet"}
+MODE_WORDS = {
+    EVERY_APP_EXCEPT: "every app except these",
+    ONLY_THESE: "only these apps",
+    NONE_FOR_NOW: "none for now",
+    NOT_CHOSEN: "not chosen yet",
+}
+# Reading less deletes nothing. Which clear action removes what was recorded, and where names stay.
+KEPT_NAMES = (
+    'Window names recorded earlier are kept. Settings, Your data: Clear on "Activity timeline" removes the ones in the '
+    "timeline. The experience ledger (experience.db in the data folder), which Heliox never deletes from, keeps its own."
+)
 UNKNOWN_MODE = "not understood, so nothing is read"
 
 
 @dataclass(frozen=True)
 class Reading:
-    """What Live may read, as the settings stand at one moment."""
+    """What Heliox may read by itself, as the settings stand at one moment."""
 
     live: bool = False
     screen: bool = False
@@ -95,15 +107,34 @@ def changes(before: Reading, after: Reading) -> list[dict[str, str]]:
     return found
 
 
-def only_narrows(before: Reading, after: Reading) -> bool:
-    """Whether Live may read nothing after the change that it could not read before."""
-    if not after.live:
-        return True
-    if not before.live or (after.screen and not before.screen) or before.mode != after.mode:
+def _apps_narrow(before: Reading, after: Reading) -> bool:
+    """Whether Heliox may read no app after the change that it could not read before."""
+    if after.mode not in (EVERY_APP_EXCEPT, ONLY_THESE):
+        return True  # nothing is read
+    if before.mode != after.mode:
         return False
     if after.mode == ONLY_THESE:
         return not _gone(after.only, before.only)
     return not _gone(before.excluded, after.excluded)
+
+
+def only_narrows(before: Reading, after: Reading) -> bool:
+    """Whether Heliox may read nothing after the change that it could not read before. The apps count with Live off
+    too: screen awareness and the timeline follow the same choice."""
+    if after.live and (not before.live or (after.screen and not before.screen)):
+        return False
+    return _apps_narrow(before, after)
+
+
+def reads_less(before: Reading, after: Reading) -> bool:
+    """Whether some app that Heliox could read before is off limits after the change."""
+    if before.mode not in (EVERY_APP_EXCEPT, ONLY_THESE):
+        return False
+    if before.mode != after.mode:
+        return after.mode != EVERY_APP_EXCEPT or bool(after.excluded)
+    if after.mode == ONLY_THESE:
+        return bool(_gone(before.only, after.only))
+    return bool(_gone(after.excluded, before.excluded))
 
 
 class ConsentRecord:
@@ -117,15 +148,20 @@ class ConsentRecord:
     def add(self, before: Reading, after: Reading, how: str) -> dict[str, Any] | None:
         """Write one entry for everything that changed together, or nothing when nothing did."""
         found = changes(before, after)
-        return self._write(found, after, how) if found else None
+        return self._write(found, after, how, KEPT_NAMES if reads_less(before, after) else "") if found else None
 
     def start(self, now: Reading, *, carried_over: bool = False) -> dict[str, Any] | None:
-        """At start: Live that was already on is written down the first time, and a difference from the last entry
-        is an edit of the settings file made while Heliox was not running."""
+        """At start: a choice carried over from an earlier version is written down once, so is one that was there
+        before this record began, and a difference from the last entry is an edit of the settings file made while Heliox
+        was not running."""
         entries = self._entries()
-        if not entries:
-            how = BY_CARRY_OVER if carried_over else BY_START
-            return self._write([{"what": "live was already on"}], now, how) if now.live else None
+        if carried_over and entries and entries[-1].get("how") == BY_CARRY_OVER:
+            carried_over = False  # written at an earlier start, which could not save the settings
+        if carried_over or not entries:
+            found = [{"what": "live was already on"}] if now.live else []
+            if now.mode != NOT_CHOSEN:
+                found.append({"what": "mode kept", "to": MODE_WORDS.get(now.mode, UNKNOWN_MODE)})
+            return self._write(found, now, BY_CARRY_OVER if carried_over else BY_START) if found else None
         return self.add(self._reading_in(entries[-1]), now, BY_FILE_AT_START)
 
     def list(self, limit: int = SHOWN) -> list[dict[str, Any]]:
@@ -137,7 +173,7 @@ class ConsentRecord:
 
     # ── the file ──
 
-    def _write(self, found: list[dict[str, str]], after: Reading, how: str) -> dict[str, Any]:
+    def _write(self, found: list[dict[str, str]], after: Reading, how: str, kept: str = "") -> dict[str, Any]:
         entry = {
             "at": self._now().isoformat(timespec="seconds"),
             "changed": found,
@@ -147,6 +183,7 @@ class ConsentRecord:
             "only these apps": [name.strip() for name in after.only],
             "every app except these": [name.strip() for name in after.excluded],
             "how": how,
+            **({"recorded before": kept} if kept else {}),
         }
         line = json.dumps(entry, ensure_ascii=False) + "\n"
         with self._lock:
@@ -208,8 +245,10 @@ __all__ = [
     "BY_VOICE",
     "BY_VOICE_APPROVED",
     "FILE_NAME",
+    "KEPT_NAMES",
     "ConsentRecord",
     "Reading",
     "changes",
     "only_narrows",
+    "reads_less",
 ]
