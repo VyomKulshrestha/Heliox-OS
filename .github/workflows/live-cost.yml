@@ -60,7 +60,7 @@ jobs:
           case "$RUNNER_OS" in
             Linux) pip install -e ".[linux]" ;;
             macOS) pip install -e ".[macos]" ;;
-            *) pip install -e . pyautogui ;;
+            *) pip install -e . pyautogui==0.9.54 ;;
           esac
 
       - name: Install the Linux accessibility stack (AT-SPI, GTK 3, Xvfb, xdotool)

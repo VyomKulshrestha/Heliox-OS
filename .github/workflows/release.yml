@@ -96,7 +96,7 @@ jobs:
           done
 
       - name: Install packaging tools
-        run: python -m pip install --disable-pip-version-check build twine
+        run: python -m pip install --disable-pip-version-check build==1.6.1 twine==7.0.0
 
       - name: Build and validate daemon distributions
         working-directory: daemon
@@ -151,7 +151,7 @@ jobs:
           TWINE_USERNAME: __token__
           TWINE_PASSWORD: ${{ secrets.PYPI_API_TOKEN }}
         run: |
-          python -m pip install --disable-pip-version-check twine
+          python -m pip install --disable-pip-version-check twine==7.0.0
           python -m twine upload --verbose dist/*
 
   build-tauri:

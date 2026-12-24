@@ -51,7 +51,7 @@ jobs:
         env:
           PYTHONPATH: tests
         run: >
-          pip install pytest-timeout && pytest -p ci_names tests/ -v --tb=short
+          pip install --no-deps --require-hashes -r ../.github/requirements/pytest-timeout.txt && pytest -p ci_names tests/ -v --tb=short
           --timeout=300 --timeout-method=thread -o faulthandler_timeout=240
 
       # Which steps hold the event loop longer than 100 ms (asyncio debug mode, tests/loop_watch.py), with the test
@@ -379,7 +379,7 @@ jobs:
         env:
           PYTHONPATH: tests
         run: |
-          pip install pytest pytest-asyncio pytest-timeout sounddevice soundcard
+          pip install pytest==9.2.0 pytest-asyncio==1.5.0 pytest-timeout==2.4.0 sounddevice==0.5.6 soundcard==0.4.6
           sudo apt-get install -y -q --no-install-recommends pulseaudio pulseaudio-utils libportaudio2 libasound2-plugins
           pulseaudio --start --exit-idle-time=-1
           pactl load-module module-null-source source_name=heliox_mic
@@ -472,7 +472,7 @@ jobs:
           python tests/platform_real/protected_case_check.py || failed=$((failed + 1))
           sudo apt-get install -y -q --no-install-recommends tesseract-ocr scrot espeak-ng libnotify-bin dunst \
             gir1.2-gtk-4.0 openbox
-          pip install -q pyautogui
+          pip install -q pyautogui==0.9.54
           dbus-run-session -- bash -c '
             Xvfb :97 -screen 0 1280x800x24 >/tmp/xvfb-more.log 2>&1 &
             export DISPLAY=:97 GTK_A11Y=atspi
@@ -657,7 +657,7 @@ jobs:
         continue-on-error: true
         run: |
           set +e
-          pip install -q pyautogui
+          pip install -q pyautogui==0.9.54
           mkdir -p "$RUNNER_TEMP/electron"
           npm install --prefix "$RUNNER_TEMP/electron" --no-save --no-audit --no-fund electron@33.2.1 >/dev/null 2>&1
           export HELIOX_ELECTRON="$RUNNER_TEMP/electron/node_modules/.bin/electron"
@@ -674,7 +674,7 @@ jobs:
         run: |
           set +e
           failed=0
-          pip install -q pyautogui
+          pip install -q pyautogui==0.9.54
           python tests/platform_real/ocr_check.py render "$RUNNER_TEMP/line.png" || failed=$((failed + 1))
           python -m venv "$RUNNER_TEMP/no-pyobjc"
           "$RUNNER_TEMP/no-pyobjc/bin/pip" install -q --disable-pip-version-check -e . || failed=$((failed + 1))
@@ -723,7 +723,7 @@ jobs:
         if: ${{ !cancelled() && runner.os == 'Windows' }}
         continue-on-error: true
         run: |
-          pip install -q pyautogui
+          pip install -q pyautogui==0.9.54
           python tests/platform_real/windows_fields_check.py edge-default chrome-default chrome-forced
 
       # Live end to end on Windows: a slip typed into Edge becomes a card; Edge's password input, a window titled
@@ -733,7 +733,7 @@ jobs:
         if: ${{ !cancelled() && runner.os == 'Windows' }}
         continue-on-error: true
         run: |
-          pip install -q pyautogui
+          pip install -q pyautogui==0.9.54
           python tests/platform_real/live_end_to_end_check.py
 
       # Under 10 s on macOS. Each test's name is printed as it starts (tests/ci_names.py), a test blocked for 60 s prints every
@@ -744,7 +744,7 @@ jobs:
         env:
           PYTHONPATH: tests
         run: |
-          pip install pytest pytest-asyncio pytest-timeout
+          pip install --require-hashes -r ../.github/requirements/pytest.txt
           pytest -p ci_names tests/test_platform_readers.py tests/test_platform_quiet_failures.py \
             tests/test_live_shell_line.py tests/test_live_terminal_text.py -q \
             --timeout=120 --timeout-method=thread -o faulthandler_timeout=60
@@ -1118,7 +1118,7 @@ jobs:
 
       - name: Paths, and keyring for the runner's own Python
         run: |
-          python -m pip install --disable-pip-version-check --progress-bar off keyring
+          python -m pip install --disable-pip-version-check --progress-bar off keyring==25.7.0
           if [ "$RUNNER_OS" = "Windows" ]; then
             echo "ENVPY=$HOME/.config/heliox-os/env/Scripts/python.exe" >> "$GITHUB_ENV"
             echo "HELIOX_DAEMON_SOURCE=$(cygpath -w "$GITHUB_WORKSPACE/daemon")" >> "$GITHUB_ENV"
@@ -1418,7 +1418,8 @@ jobs:
         env:
           HELIOX_REAL_SCHEDULER: "1"
         run: |
-          python -m pip install --disable-pip-version-check --progress-bar off pytest pytest-asyncio pytest-timeout
+          python -m pip install --disable-pip-version-check --progress-bar off \
+            --require-hashes -r ../.github/requirements/pytest.txt
           python -m pytest tests/test_system_schedule_real.py -v -rs --timeout=120
 
   # ── The real desktop app, launched and driven (experimental, non-blocking) ──

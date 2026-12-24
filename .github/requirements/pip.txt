@@ -1,0 +1,6 @@
+# The pip that the voice jobs install PyTorch and the voice extra with.
+# Installed with --require-hashes: pip refuses any file whose SHA-256 is not here. Every one is a pure-Python wheel,
+# the same file on Windows, macOS and Linux. To move a version, change it and its hash together (the hash is on the
+# release's page on pypi.org).
+pip==26.3.1 \
+    --hash=sha256:5a08f47025d7d2502ca1434017098ba9ad26ab253cbfde8065aa4accc0d22afb

@@ -53,5 +53,5 @@ jobs:
       - name: Unit tests of the shell check
         if: always()
         run: |
-          pip install pytest pytest-asyncio pytest-timeout
+          pip install --require-hashes -r ../.github/requirements/pytest.txt
           pytest tests/test_live_shell_line.py -q --timeout=120
