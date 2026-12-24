@@ -16,6 +16,7 @@ import re
 import secrets
 import signal
 import sys
+import threading
 import time
 import uuid
 import zipfile
@@ -1727,6 +1728,7 @@ class PilotServer:
         self._suggestions: Any = None
         self._live: Any = None
         self._live_reader: Any = None
+        self._supervision_hook_lock = threading.Lock()  # one install or removal of its keyboard hook at a time
         self._screen_pace: Any = None  # when the loops that look at the screen look (pilot.system.screen_pace)
         self._live_ocr_pace: Any = None
         self._live_ocr_words: Any = None
@@ -2717,6 +2719,7 @@ class PilotServer:
                 broadcast_fn=self._supervision_broadcast,
                 access=self._app_access,
                 pace=self._screen_pace,
+                keep_hook=self._keep_supervision_hook,
             )
             self._background.register(
                 BackgroundTask(
@@ -2729,8 +2732,7 @@ class PilotServer:
                 )
             )
             if self.config.supervision.enabled:
-                if self.config.supervision.keyboard_mouse_hook_enabled:
-                    self._supervision_hook.start()
+                await asyncio.to_thread(self._keep_supervision_hook)
                 self._background.start("user_supervision")
             logger.info("UserSupervisionEngine initialized (enabled=%s)", self.config.supervision.enabled)
         except Exception:
@@ -12971,6 +12973,8 @@ class PilotServer:
             except Exception:
                 logger.exception("Could not persist the previous settings after the Live record failed")
             return {"status": "error", "message": problem}
+        if read_before is not None:
+            await asyncio.to_thread(self._keep_supervision_hook)  # the choice of apps decides whether it is installed
 
         if section == "typed_decision" and self._typed_decision_engine is not None:
             current_key = (
@@ -13342,6 +13346,7 @@ class PilotServer:
             logger.warning("Settings reset was not saved; the previous settings are back", exc_info=True)
             return {"status": "error", "message": f"Settings were not reset: {exc}"}
         await self._note_live_reading(read_before, BY_RESET)  # the defaults have Live off, so this only narrows
+        await asyncio.to_thread(self._keep_supervision_hook)
 
         # Bring the running subsystems in line with the defaults, as update_config does per section.
         model_router = self._model_router or (self._planner._model if self._planner is not None else None)
@@ -15669,6 +15674,23 @@ class PilotServer:
             "confirm_timeout_seconds": cfg.confirm_timeout_seconds,
         }
 
+    def _supervision_hook_wanted(self) -> bool:
+        """Supervision and its keyboard and mouse hook are on, and the person's choice of apps lets Heliox read some app
+        by itself. Before a choice, and after "None for now", the hook is not installed."""
+        cfg = self.config.supervision
+        if self.__dict__.get("_supervision_ends"):
+            return False  # Heliox is stopping: a last tick must not install it again
+        return bool(cfg.enabled and cfg.keyboard_mouse_hook_enabled and self._app_access().may_look)
+
+    def _keep_supervision_hook(self) -> None:
+        """Install or remove the hook as the settings are now: at start, when supervision or the choice of apps changes,
+        and on every supervision tick. Blocking for up to a second when it removes one: call it in a worker thread."""
+        hook = getattr(self, "_supervision_hook", None)
+        if hook is None:
+            return
+        with self._supervision_hook_lock:
+            (hook.start if self._supervision_hook_wanted() else hook.stop)()
+
     async def _handle_supervision_status(self, params: dict, ws: ServerConnection) -> dict:
         """Report User Manual Supervision's current config plus whether the
         keyboard/mouse hook (if enabled) is actually still alive.
@@ -15696,6 +15718,8 @@ class PilotServer:
             "cognitive_coaching_enabled": cfg.cognitive_coaching_enabled,
             "risk_pattern_detection_enabled": cfg.risk_pattern_detection_enabled,
             "hook_healthy": hook_healthy.is_running() if hook_healthy else False,
+            # Not installed because the person has let Heliox read no app by itself, which is not a fault.
+            "hook_waits_for_choice": not self._app_access().may_look,
         }
 
     async def _handle_supervision_config_update(self, params: dict, ws: ServerConnection) -> dict:
@@ -15724,7 +15748,6 @@ class PilotServer:
             return refusal  # it would start watching the person, and they did not approve it
         cfg = self.config.supervision
         was_enabled = cfg.enabled
-        was_hook_enabled = cfg.keyboard_mouse_hook_enabled
         try:
             enabled = _validated_bool(params, "enabled", cfg.enabled)
             hook_enabled = _validated_bool(
@@ -15816,11 +15839,7 @@ class PilotServer:
             or cfg.keystroke_buffer_max_chars != previous_supervision.keystroke_buffer_max_chars
         )
         supervision_hook = getattr(self, "_supervision_hook", None)
-        if supervision_hook is not None:
-            if cfg.enabled and cfg.keyboard_mouse_hook_enabled and not (was_enabled and was_hook_enabled):
-                supervision_hook.start()
-            elif not (cfg.enabled and cfg.keyboard_mouse_hook_enabled) and was_enabled and was_hook_enabled:
-                supervision_hook.stop()
+        await asyncio.to_thread(self._keep_supervision_hook)
 
         background = getattr(self, "_background", None)
         if background is not None:
@@ -15837,6 +15856,7 @@ class PilotServer:
             "cognitive_coaching_enabled": cfg.cognitive_coaching_enabled,
             "risk_pattern_detection_enabled": cfg.risk_pattern_detection_enabled,
             "hook_healthy": supervision_hook.is_running() if supervision_hook else False,
+            "hook_waits_for_choice": not self._app_access().may_look,
         }
 
     async def _handle_agent_routing(self, params: dict, ws: ServerConnection) -> dict:
@@ -17368,9 +17388,8 @@ class PilotServer:
         from pilot.system.asr_process import recognisers
 
         await self._bounded_stop_step("speech recognisers", asyncio.to_thread(recognisers().close))
-        supervision_hook = getattr(self, "_supervision_hook", None)
-        if supervision_hook is not None:
-            supervision_hook.stop()
+        self._supervision_ends = True
+        await self._bounded_stop_step("supervision hook", asyncio.to_thread(self._keep_supervision_hook))
         if self._scheduled_runs is not None:
             await self._bounded_stop_step("scheduled_runs.stop", self._scheduled_runs.stop())
         if self._daily_brief is not None:

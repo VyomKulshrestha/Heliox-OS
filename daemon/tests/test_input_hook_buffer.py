@@ -1,8 +1,11 @@
 import dataclasses
+import sys
 import time
 import types
 
-from pilot.system.input_hook import InputActivitySnapshot, InputSupervisionHook
+import pytest
+
+from pilot.system.input_hook import STOP_SECONDS, InputActivitySnapshot, InputSupervisionHook
 
 
 def _key(char: str | None = None, name: str = "") -> types.SimpleNamespace:
@@ -140,3 +143,68 @@ def test_input_activity_snapshot_is_a_plain_dataclass():
         keystroke_rate_per_min=1.0, click_rate_per_min=2.0, matched_pattern=None, hook_healthy=True
     )
     assert dataclasses.is_dataclass(snap)
+
+
+class _Listener:
+    """A stand-in for pynput's listener: a thread that ends when it is stopped and joined, unless it hangs."""
+
+    made: list["_Listener"] = []
+    hangs = False
+
+    def __init__(self, **callbacks):
+        self.callbacks, self.told, self.joined, self.alive = callbacks, [], None, False
+        _Listener.made.append(self)
+
+    def start(self):
+        self.alive = True
+
+    def stop(self):
+        self.told.append("stop")
+
+    def join(self, timeout=None):
+        self.joined = timeout
+        self.alive = self.hangs
+
+    def is_alive(self):
+        return self.alive
+
+
+@pytest.fixture
+def listeners(monkeypatch):
+    fake = types.ModuleType("pynput")
+    fake.keyboard = fake.mouse = types.SimpleNamespace(Listener=_Listener)
+    monkeypatch.setitem(sys.modules, "pynput", fake)
+    monkeypatch.setattr(_Listener, "made", [])
+    return _Listener
+
+
+def test_stop_unhooks_both_listeners_and_waits_for_their_threads(listeners):
+    hook = InputSupervisionHook()
+    hook.start()
+    hook.start()  # already installed: nothing more
+    keyboard, mouse = listeners.made
+    assert hook.is_running()
+    keyboard.callbacks["on_press"](_key(char="a"))
+    hook.stop()
+    for listener in (keyboard, mouse):
+        assert listener.told == ["stop"] and 0 <= listener.joined <= STOP_SECONDS and not listener.alive
+    assert not hook.is_running() and not hook._char_buffer
+    keyboard.callbacks["on_press"](_key(char="b"))  # a callback already on its way
+    mouse.callbacks["on_click"](1, 2, "left", True)
+    assert not hook._char_buffer and hook._keystroke_count == hook._click_count == 0
+    hook.stop()
+    assert keyboard.told == ["stop"]
+    hook.start()  # installed again with new listeners
+    assert len(listeners.made) == 4 and hook.is_running()
+    listeners.made[2].callbacks["on_press"](_key(char="c"))
+    assert "".join(hook._char_buffer) == "c"
+
+
+def test_a_listener_that_does_not_end_is_said_and_its_keys_are_not_kept(listeners, monkeypatch, caplog):
+    monkeypatch.setattr(listeners, "hangs", True)
+    hook = InputSupervisionHook()
+    hook.start()
+    hook.stop()
+    assert "has not ended yet" in caplog.text
+    listeners.made[0].callbacks["on_press"](_key(char="x"))
+    assert not hook._char_buffer

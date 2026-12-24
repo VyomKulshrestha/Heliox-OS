@@ -183,6 +183,21 @@ describe("companion settings result handling", () => {
     expect(screen.queryByText("✓ Saved")).toBeNull();
   });
 
+  it("says why the hook is not installed before a choice of apps, and not that it stopped", async () => {
+    daemonMocks.call.mockResolvedValue({
+      status: "ok",
+      enabled: true,
+      keyboard_mouse_hook_enabled: true,
+      cognitive_coaching_enabled: true,
+      risk_pattern_detection_enabled: true,
+      hook_healthy: false,
+      hook_waits_for_choice: true,
+    });
+    render(SupervisionPanel);
+    const line = await screen.findByText(/The hook is not installed, because you have not let Heliox read any app/);
+    expect(line.classList.contains("hook-status-bad")).toBe(false);
+  });
+
   it("puts supervision back off with no error when the person says no in Heliox's dialog", async () => {
     daemonMocks.call.mockImplementation((method: string) => {
       if (method === "supervision_status") {

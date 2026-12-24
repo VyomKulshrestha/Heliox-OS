@@ -2804,9 +2804,13 @@ Report current supervision config plus whether the keyboard/mouse hook (if enabl
   "keyboard_mouse_hook_enabled": false,
   "cognitive_coaching_enabled": true,
   "risk_pattern_detection_enabled": true,
-  "hook_healthy": false
+  "hook_healthy": false,
+  "hook_waits_for_choice": true
 }
 ```
+
+`hook_waits_for_choice`: the person has let Heliox read no app by itself, so the hook is not installed even when it is
+enabled.
 
 #### `supervision_config_update`
 Update supervision config. Unlike `narration_config_update`/`self_healing_config_update`, this handler actually starts/stops the background task and the keyboard/mouse hook on an `enabled`/`keyboard_mouse_hook_enabled` transition, not just a config-field flip — the thing being gated has real cost and privacy weight even when idle.

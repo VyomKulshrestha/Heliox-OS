@@ -425,6 +425,7 @@
     "supervision_hook_understood": "I understand this reads my keystrokes and clicks system-wide to check for risk patterns, and nothing else",
     "supervision_hook_enabled": "Enable Keyboard/Mouse Hook",
     "supervision_hook_enabled_desc": "Installs a global input hook for stronger risk detection",
+    "supervision_hook_waits": "The hook is not installed, because you have not let Heliox read any app by itself. Choose which apps under Live companion.",
     "supervision_hook_healthy": "Hook is running normally.",
     "supervision_hook_unhealthy": "Hook appears to have stopped — risk detection from typing/clicks is not currently active.",
     "pause": "Pause",

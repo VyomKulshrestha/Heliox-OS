@@ -66,6 +66,7 @@ async def test_supervision_reads_nothing_while_switched_off(monkeypatch):
     config.supervision.keyboard_mouse_hook_enabled = True
     task = user_supervision.UserSupervisionEngine.__new__(user_supervision.UserSupervisionEngine)
     task._cfg = lambda: config.supervision
+    task._keep_hook = None
     task._hook = SimpleNamespace(snapshot=MagicMock())
 
     result = await task.tick()

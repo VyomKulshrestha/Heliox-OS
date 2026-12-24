@@ -13,8 +13,23 @@ privacy contract lives, not just a design note elsewhere:
   - Mouse clicks are counted, never located -- click coordinates are never
     read, buffered, or stored anywhere in this module.
   - `start()`/`stop()` install/remove the OS-level hook; this module never
-    calls either on its own -- the caller (server.py, gated by
-    `config.supervision.keyboard_mouse_hook_enabled`) owns that decision.
+    calls either on its own -- the caller owns that decision
+    (server.py's `_keep_supervision_hook`: supervision and its hook are on,
+    and the person's choice of apps lets Heliox read by itself).
+  - `stop()` removes the hook and waits up to STOP_SECONDS for the listeners'
+    threads to end; from its first line on, a callback that still arrives
+    buffers nothing.
+
+The hook on each system, as pynput installs it:
+
+  - Windows: a low-level keyboard and a low-level mouse hook
+    (SetWindowsHookEx), each on its listener's thread, which unhooks
+    (UnhookWindowsHookEx) as its message loop ends.
+  - macOS: listen-only event taps on the listener threads' run loops, which
+    need the Input Monitoring or Accessibility permission. Stopping ends the
+    run loop, and the tap with it.
+  - Linux: X11's RECORD extension; stopping disables and frees the record
+    context. Under Wayland it sees only X11 windows (XWayland).
 
 See docs/SECURITY_DESIGN.md's "User Manual Supervision" section for the full privacy
 contract and known scope limits (UAC/elevation blind spot, AV/EDR risk,
@@ -23,6 +38,7 @@ silent hook death, Windows-only verified).
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import threading
 import time
@@ -32,6 +48,8 @@ from dataclasses import dataclass
 from pilot.security.risk_patterns import match_risk_pattern
 
 logger = logging.getLogger("pilot.system.input_hook")
+
+STOP_SECONDS = 1.0  # for both listeners' threads to end after stop
 
 
 @dataclass
@@ -59,6 +77,7 @@ class InputSupervisionHook:
         self._keyboard_listener: object | None = None
         self._mouse_listener: object | None = None
         self._import_failed = False
+        self._removed = False  # stopped since it was last installed: a late callback is ignored
 
     def start(self) -> None:
         """Install the OS-level keyboard + mouse hook. No-op if already
@@ -79,6 +98,7 @@ class InputSupervisionHook:
 
         with self._lock:
             self._last_snapshot_time = time.monotonic()
+            self._removed = False
 
         self._keyboard_listener = keyboard.Listener(on_press=self._on_key_press)
         self._mouse_listener = mouse.Listener(on_click=self._on_click)
@@ -87,18 +107,29 @@ class InputSupervisionHook:
         logger.info("User Manual Supervision keyboard/mouse hook installed")
 
     def stop(self) -> None:
-        """Uninstall the hook. Safe to call even if never started."""
-        if self._keyboard_listener is not None:
-            self._keyboard_listener.stop()
-            self._keyboard_listener = None
-        if self._mouse_listener is not None:
-            self._mouse_listener.stop()
-            self._mouse_listener = None
+        """Uninstall the hook and wait a moment for its threads to end, which is when the system has removed it. Safe
+        to call even if never started, or already stopped."""
         with self._lock:
+            self._removed = True
             self._char_buffer.clear()
             self._keystroke_count = 0
             self._click_count = 0
-        logger.info("User Manual Supervision keyboard/mouse hook removed")
+        listeners = [found for found in (self._keyboard_listener, self._mouse_listener) if found is not None]
+        self._keyboard_listener = self._mouse_listener = None
+        if not listeners:
+            return
+        for listener in listeners:
+            listener.stop()
+        until = time.monotonic() + STOP_SECONDS
+        for listener in listeners:
+            join = getattr(listener, "join", None)
+            if callable(join):
+                with contextlib.suppress(Exception):  # pynput's join raises what the thread died of
+                    join(max(0.0, until - time.monotonic()))
+        if any(getattr(listener, "is_alive", lambda: False)() for listener in listeners):
+            logger.warning("The keyboard/mouse hook was told to stop and its thread has not ended yet")
+        else:
+            logger.info("User Manual Supervision keyboard/mouse hook removed")
 
     def _on_key_press(self, key: object) -> None:
         """OS hook callback -- must stay O(1) and fast, or Windows will
@@ -115,6 +146,8 @@ class InputSupervisionHook:
             else:
                 return
         with self._lock:
+            if self._removed:
+                return
             self._char_buffer.append(char)
             self._keystroke_count += 1
 
@@ -124,6 +157,8 @@ class InputSupervisionHook:
         if not pressed:
             return
         with self._lock:
+            if self._removed:
+                return
             self._click_count += 1
 
     def discard(self) -> None:

@@ -19,6 +19,7 @@
   let cognitiveCoachingEnabled = $state(true);
   let riskPatternDetectionEnabled = $state(true);
   let hookHealthy = $state(false);
+  let hookWaits = $state(false); // no choice of apps lets Heliox read by itself, so the hook is not installed
   let screenReading = $state<{ available: boolean; reason: string; retry_in_seconds: number | null }>({
     available: true,
     reason: "",
@@ -49,7 +50,7 @@
 
   onMount(() => {
     void loadStatus();
-    return onConfigChange({ methods: ["supervision_config_update"] }, () => {
+    return onConfigChange({ methods: ["supervision_config_update", "live_set"], sections: ["live"] }, () => {
       if (!dirty && !saving) void loadStatus();
     });
   });
@@ -65,6 +66,7 @@
         cognitive_coaching_enabled: boolean;
         risk_pattern_detection_enabled: boolean;
         hook_healthy: boolean;
+        hook_waits_for_choice?: boolean;
         screen_reading?: { available: boolean; reason: string; retry_in_seconds: number | null };
       };
       requireOkResult(result, "Supervision status is unavailable.");
@@ -73,6 +75,7 @@
       cognitiveCoachingEnabled = result.cognitive_coaching_enabled ?? true;
       riskPatternDetectionEnabled = result.risk_pattern_detection_enabled ?? true;
       hookHealthy = result.hook_healthy ?? false;
+      hookWaits = result.hook_waits_for_choice ?? false;
       screenReading = result.screen_reading ?? { available: true, reason: "", retry_in_seconds: null };
       savedValues = formValues();
       statusAvailable = true;
@@ -100,6 +103,7 @@
         status?: string;
         message?: string;
         hook_healthy?: boolean;
+        hook_waits_for_choice?: boolean;
         restart_required?: boolean;
       };
       if (isCancelled(reply)) {
@@ -114,6 +118,7 @@
       }
       const result = requireOkResult(reply, "Supervision settings were not saved");
       hookHealthy = result.hook_healthy ?? false;
+      hookWaits = result.hook_waits_for_choice ?? false;
       savedValues = values;
       if (result.restart_required) restartNotice = "Saved. Restart Heliox for the new timing to take effect.";
       saved = true;
@@ -230,8 +235,12 @@
         </div>
 
         {#if keyboardMouseHookEnabled}
-          <p class="hook-status" class:hook-status-bad={!hookHealthy}>
-            {hookHealthy ? $_("settings.supervision_hook_healthy") : $_("settings.supervision_hook_unhealthy")}
+          <p class="hook-status" class:hook-status-bad={!hookHealthy && !hookWaits}>
+            {hookWaits
+              ? $_("settings.supervision_hook_waits")
+              : hookHealthy
+                ? $_("settings.supervision_hook_healthy")
+                : $_("settings.supervision_hook_unhealthy")}
           </p>
         {/if}
       </div>

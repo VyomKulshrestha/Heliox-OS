@@ -3,6 +3,8 @@ handlers -- including the start/stop-on-transition wiring that (unlike
 narration/self-healing's simpler config-flip-only handlers) actually starts
 or stops the background task and the keyboard/mouse hook."""
 
+from unittest.mock import AsyncMock
+
 import pytest
 
 from pilot.config import PilotConfig
@@ -169,6 +171,7 @@ async def test_disabling_stops_background_task(monkeypatch):
 async def test_enabling_hook_while_already_enabled_starts_hook(monkeypatch):
     config = PilotConfig()
     config.supervision.enabled = True
+    config.live.app_mode = "except"
     monkeypatch.setattr(config, "save", lambda: None)
     server = PilotServer(config)
     server._background = _FakeBackground()
@@ -267,3 +270,60 @@ def _the_person_approves_setting_changes(monkeypatch):
         return None
 
     monkeypatch.setattr(PilotServer, "_approve_widenings", approved)
+
+
+def _with_hook(mode: str, monkeypatch, tmp_path) -> PilotServer:
+    import pilot.server as server_module
+
+    monkeypatch.setattr(server_module, "DATA_DIR", tmp_path)
+    config = PilotConfig()
+    config.supervision.enabled = config.supervision.keyboard_mouse_hook_enabled = True
+    config.live.app_mode = mode
+    monkeypatch.setattr(config, "save", lambda: None)
+    server = PilotServer(config)
+    server._background = _FakeBackground()
+    server._supervision_hook = _FakeHook()
+    server._wait_for_confirmation = AsyncMock(return_value=(True, {0}, {0}))
+    server._task_receipts = None
+    return server
+
+
+async def _choose(server, mode):
+    return await server._handle_update_config({"section": "live", "values": {"app_mode": mode}}, None)
+
+
+@pytest.mark.parametrize("mode", ["", "none"])
+async def test_the_hook_is_not_installed_until_a_choice_lets_heliox_read(monkeypatch, tmp_path, mode):
+    server = _with_hook(mode, monkeypatch, tmp_path)
+    hook = server._supervision_hook
+    server._keep_supervision_hook()  # as at start, and on each tick
+    assert not hook.start_count
+    status = await server._handle_supervision_status({}, None)
+    assert status["hook_waits_for_choice"] is True and status["hook_healthy"] is False
+    result = await server._handle_supervision_config_update({"keyboard_mouse_hook_enabled": True}, None)
+    assert result["hook_waits_for_choice"] is True and not hook.start_count
+
+    assert (await _choose(server, "except"))["status"] == "ok" and hook.started
+    assert (await server._handle_supervision_status({}, None))["hook_waits_for_choice"] is False
+    assert (await _choose(server, "none"))["status"] == "ok" and not hook.started
+
+
+async def test_a_choice_alone_does_not_install_the_hook_and_a_stopping_heliox_never_does(monkeypatch, tmp_path):
+    server = _with_hook("", monkeypatch, tmp_path)
+    server.config.supervision.keyboard_mouse_hook_enabled = False
+    await _choose(server, "except")
+    assert not server._supervision_hook.start_count
+    server.config.supervision.keyboard_mouse_hook_enabled = True
+    server._supervision_ends = True
+    server._keep_supervision_hook()
+    assert not server._supervision_hook.start_count
+
+
+async def test_every_tick_follows_a_choice_changed_in_the_settings_file():
+    from pilot.agents.user_supervision import UserSupervisionEngine
+
+    config = PilotConfig()
+    kept = []
+    engine = UserSupervisionEngine(config, None, None, None, keep_hook=lambda: kept.append(1))
+    await engine.tick()  # also when supervision was turned off there
+    assert kept == [1]

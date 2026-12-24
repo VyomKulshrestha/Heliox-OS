@@ -76,7 +76,7 @@ async def test_factory_reset_reconciles_privileged_and_network_runtimes(monkeypa
     old_manager.clear_ephemeral.assert_awaited_once()
     mesh.stop.assert_awaited_once()
     assert server._mesh is None
-    hook.stop.assert_called_once_with()
+    hook.stop.assert_called()  # and again once the defaults are in force
     assert background.stopped == ["user_supervision", "monitor_cpu"]
     assert server._self_healing_started_monitors == set()
     assert config.air_handoff.enabled is False

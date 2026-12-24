@@ -75,6 +75,7 @@ class UserSupervisionEngine:
         front: Callable[[], tuple[str, str]] | None = None,
         picture: Callable[..., bytes | None] | None = None,
         pace: ScreenPace | None = None,
+        keep_hook: Callable[[], None] | None = None,
     ) -> None:
         self._config = config
         self._engine = cognitive_engine
@@ -83,6 +84,8 @@ class UserSupervisionEngine:
         self._broadcast_fn = broadcast_fn
         # Which apps Heliox may read by itself (the person's choice, read on every check); None reads as before.
         self._access = access
+        # Installs or removes the hook as the settings are now, asked on every tick: they may have changed in the file.
+        self._keep_hook = keep_hook
         self._front = front or _front_window
         self._picture = picture  # in place of window_picture.front_window_picture
 
@@ -153,6 +156,8 @@ class UserSupervisionEngine:
         snapshot floats ever appear in the returned signals."""
         cfg = self._cfg()
         signals: list[dict[str, Any]] = []
+        if self._keep_hook is not None:
+            await asyncio.to_thread(self._keep_hook)
         if not cfg.enabled:
             # Opt-in privacy feature: nothing is read, however the task was started.
             return {"triggered": False, "signals": signals}
