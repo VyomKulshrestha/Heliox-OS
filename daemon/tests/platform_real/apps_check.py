@@ -74,8 +74,11 @@ def macos() -> None:
     subprocess.run(["osascript", "-e", 'quit app "TextEdit"'], capture_output=True, check=False)
 
 
+# The file's path is written into the program: a program Heliox starts gets no HELIOX_ variable (security/child_env).
 PROBE = """#!/bin/sh
-for argument in "$@"; do printf '%s\\n' "$argument"; done > "$HELIOX_PROBE_OUT"
+for argument in "$@"; do printf '%s\\n' "$argument"; done > '{out}.part'
+printf '%s\\n' "HELIOX_PROBE_MARK=${{HELIOX_PROBE_MARK-unset}}" > '{out}.env'
+mv '{out}.part' '{out}'
 sleep 2
 """
 
@@ -87,11 +90,13 @@ def linux() -> None:
     bin_dir.mkdir(parents=True, exist_ok=True)
     apps_dir.mkdir(parents=True, exist_ok=True)
     probe = bin_dir / "heliox-probe-editor"
-    probe.write_text(PROBE, encoding="utf-8")
-    probe.chmod(0o755)
     out = Path(os.environ.get("RUNNER_TEMP", "/tmp")) / "heliox-probe-args.txt"
     out.unlink(missing_ok=True)
-    os.environ["HELIOX_PROBE_OUT"] = str(out)
+    given = Path(f"{out}.env")
+    given.unlink(missing_ok=True)
+    os.environ["HELIOX_PROBE_MARK"] = "held by Heliox"
+    probe.write_text(PROBE.format(out=out), encoding="utf-8")
+    probe.chmod(0o755)
     entry = apps_dir / "org.heliox.ProbeEditor.desktop"
     entry.write_text(
         f"[Desktop Entry]\nType=Application\nName=Heliox Probe Editor\nExec={probe} --new-window %F\nTerminal=false\n",
@@ -129,6 +134,8 @@ def linux() -> None:
             seen == ["--new-window", *arguments] and "desktop entry org.heliox.ProbeEditor" in output,
             f"{output}; the program got {seen!r}",
         )
+        mark = given.read_text(encoding="utf-8").strip() if given.exists() else "the program did not run"
+        check("apps/linux-launched-app-gets-no-heliox-variable", mark == "HELIOX_PROBE_MARK=unset", mark)
     finally:
         entry.unlink(missing_ok=True)
         probe.unlink(missing_ok=True)
