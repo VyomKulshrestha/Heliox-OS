@@ -148,6 +148,32 @@ def scan() -> bytes:
     )
 
 
+def draws_itself() -> bytes:
+    """A page that draws a form, and the form's own content draws the form again."""
+    return pdf(
+        [
+            CATALOG,
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R"
+            b" /Resources << /XObject << /Fm1 5 0 R >> >> >>",
+            stream(b"/Fm1 Do"),
+            stream(b"/Fm1 Do", b"/Type /XObject /Subtype /Form /BBox [0 0 612 792] "),
+        ]
+    )
+
+
+def its_own_parent() -> bytes:
+    """A page without a size, under a page list that names itself as the list above it."""
+    return pdf(
+        [
+            CATALOG,
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 /Parent 2 0 R >>",
+            b"<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>",
+            stream(b""),
+        ]
+    )
+
+
 def two_pages() -> bytes:
     """The two pages each call their font /F1, and it is not the same font: on the second page "#"
     is the letter e with an acute accent. The second page's content is compressed."""
@@ -259,6 +285,8 @@ def fixtures() -> dict[str, bytes]:
         "two_pages.pdf": pages,
         "truncated.pdf": pages[: len(pages) // 2],
         "no_page_size.pdf": without_page_size(),
+        "draws_itself.pdf": draws_itself(),
+        "its_own_parent.pdf": its_own_parent(),
         "no_password_needed.pdf": encrypted(b"", b"Anyone may open this."),
         "locked.pdf": encrypted(b"a password", b"This stays closed."),
     }

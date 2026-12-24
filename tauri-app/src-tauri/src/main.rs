@@ -7,6 +7,7 @@ mod folders;
 mod hotkey;
 mod navigation;
 mod outside_env;
+mod pdf_reader;
 #[cfg(test)]
 mod real_supervision;
 mod setup;
@@ -508,6 +509,8 @@ fn start_daemon_after_window(app: tauri::AppHandle) {
 }
 
 fn main() {
+    // The app starts itself again to read a PDF (pdf_reader): that process reads it or ends, and nothing else.
+    pdf_reader::serve_if_this_is_the_reader();
     // One copy of the app per person: a second launch brings the first window forward and exits, before it starts
     // a daemon, a tray or a supervisor of its own (instance.rs).
     let first_copy = match instance::claim(&get_app_data_dir()) {

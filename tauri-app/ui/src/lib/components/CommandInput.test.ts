@@ -39,7 +39,7 @@ import en from "../../locales/en.json";
 import hi from "../../locales/hi.json";
 import CommandInput from "./CommandInput.svelte";
 
-const KINDS = ["unsupported", "too_large", "locked", "damaged", "no_text", "unreadable"] as const;
+const KINDS = ["unsupported", "too_large", "too_slow", "locked", "damaged", "no_text", "unreadable"] as const;
 
 describe("CommandInput", () => {
   beforeEach(() => {

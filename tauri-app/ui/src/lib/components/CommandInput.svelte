@@ -45,7 +45,7 @@
   let isDragging = $state(false);
 
   /** The kinds src-tauri/src/commands.rs gives (ProblemKind), each with its sentence in the locale files. */
-  const FILE_PROBLEMS = ["unsupported", "too_large", "locked", "damaged", "no_text", "unreadable"];
+  const FILE_PROBLEMS = ["unsupported", "too_large", "too_slow", "locked", "damaged", "no_text", "unreadable"];
   /** The dropped files that are not attached: shown until the next drop or the next message. */
   let fileProblems = $state<{ name: string; kind: string }[]>([]);
 

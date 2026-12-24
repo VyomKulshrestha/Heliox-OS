@@ -885,16 +885,18 @@ pub fn get_auth_token() -> String {
 /// `detail` goes to its console.
 #[derive(Debug, serde::Serialize)]
 pub struct FileProblem {
-    kind: ProblemKind,
-    detail: String,
+    pub(crate) kind: ProblemKind,
+    pub(crate) detail: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
-enum ProblemKind {
+pub(crate) enum ProblemKind {
     /// Not a Word document, a PDF or plain text.
     Unsupported,
     TooLarge,
+    /// A PDF that was still being read at the deadline (pdf_reader).
+    TooSlow,
     /// Needs a password, or is encrypted in a way that is not read here.
     Locked,
     Damaged,
@@ -904,14 +906,14 @@ enum ProblemKind {
     Unreadable,
 }
 
-fn problem(kind: ProblemKind, detail: impl std::fmt::Display) -> FileProblem {
+pub(crate) fn problem(kind: ProblemKind, detail: impl std::fmt::Display) -> FileProblem {
     FileProblem {
         kind,
         detail: detail.to_string(),
     }
 }
 
-fn too_large() -> FileProblem {
+pub(crate) fn too_large() -> FileProblem {
     problem(
         ProblemKind::TooLarge,
         "This document is too large to read here",
@@ -959,7 +961,7 @@ async fn extract_text_in_background(path: String) -> Result<String, FileProblem>
 /// The most text one dropped document may give, in bytes. The window sends it to the daemon in one message, and the
 /// daemon takes messages up to 1 MiB: this much fits even when every character needs a backslash before it. It is
 /// some 80,000 English words.
-const MAX_TEXT_BYTES: usize = 500_000;
+pub(crate) const MAX_TEXT_BYTES: usize = 500_000;
 
 /// The most the XML of a Word document may expand to: its text and all of its formatting.
 const MAX_XML_BYTES: usize = 50 * 1024 * 1024;
@@ -1004,15 +1006,6 @@ fn zip_problem(error: zip::result::ZipError) -> FileProblem {
         _ => ProblemKind::Damaged,
     };
     problem(kind, error)
-}
-
-fn pdf_problem(error: pdf_extract::OutputError) -> FileProblem {
-    use pdf_extract::{Error, OutputError};
-    let kind = match error {
-        OutputError::PdfError(Error::Decryption(_)) => ProblemKind::Locked,
-        _ => ProblemKind::Damaged,
-    };
-    problem(kind, format!("Failed to parse PDF: {}", error))
 }
 
 /// Word keeps a document with a password in an OLE file under the same .docx name.
@@ -1134,7 +1127,7 @@ fn document_text(path: &str) -> Result<String, FileProblem> {
         .to_lowercase();
 
     if extension == "pdf" {
-        pdf_extract::extract_text(path).map_err(pdf_problem)
+        crate::pdf_reader::text_of(std::path::Path::new(path))
     } else if extension == "docx" {
         let unreadable = |e| problem(ProblemKind::Unreadable, e);
         let mut file = std::fs::File::open(path).map_err(unreadable)?;
@@ -1500,7 +1493,7 @@ mod tests {
         let image = extract_text_from_path(&path.to_string_lossy());
         std::fs::remove_file(&path).unwrap();
         assert_eq!(image.unwrap_err().kind, ProblemKind::Unsupported);
-        for name in ["missing.txt", "missing.docx"] {
+        for name in ["missing.txt", "missing.docx", "missing.pdf"] {
             let error = text_of_fixture(name).unwrap_err();
             assert_eq!(error.kind, ProblemKind::Unreadable, "{name}");
         }
@@ -1531,6 +1524,7 @@ mod tests {
         );
         for (kind, name) in [
             (ProblemKind::Unsupported, "unsupported"),
+            (ProblemKind::TooSlow, "too_slow"),
             (ProblemKind::Locked, "locked"),
             (ProblemKind::Damaged, "damaged"),
             (ProblemKind::NoText, "no_text"),
@@ -1659,15 +1653,14 @@ mod tests {
         }
     }
 
-    /// The PDF reader panics on a page without a size. The window gets an error for that file and the app goes on:
-    /// the next file is read.
+    /// The PDF library panics on a page without a size. The window gets an error for that file, and the next file
+    /// is read.
     #[tokio::test]
-    async fn a_pdf_the_reader_panics_on_is_an_error_and_the_next_file_is_read() {
+    async fn a_pdf_the_library_panics_on_is_an_error_and_the_next_file_is_read() {
         let read =
             |name: &str| extract_text_in_background(fixture(name).to_string_lossy().into_owned());
         let error = read("no_page_size.pdf").await.unwrap_err();
         assert_eq!(error.kind, ProblemKind::Damaged);
-        assert!(error.detail.starts_with("Task join error: "), "{error:?}");
         assert!(error.detail.contains("panicked"), "{error:?}");
         assert!(read("two_pages.pdf")
             .await
