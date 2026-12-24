@@ -192,16 +192,20 @@ def _canary(tmp_path: Path) -> tuple[str, Path]:
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="runs PowerShell")
-def test_in_real_powershell_a_hostile_title_or_key_runs_nothing(tmp_path):
+def test_in_real_powershell_a_hostile_title_or_key_runs_nothing(monkeypatch, tmp_path):
     from pilot.actions import ActionType
     from pilot.agents.executor import Executor
     from pilot.system import window_mgr
 
     payload, marker = _canary(tmp_path)
+    # The real script with one word changed: it holds the title against the programs' names, so no window's title on this
+    # computer is read (pilot.system.screen_guard refuses that in a test).
+    monkeypatch.setattr(window_mgr, "_SELECT", window_mgr._SELECT.replace("MainWindowTitle", "ProcessName"))
     assert asyncio.run(window_mgr.window_exists(title=payload)) is False
     # Get-Process refuses such a name with an error, as it did before; what matters is that none of it ran.
-    with pytest.raises(RuntimeError, match="Window observation failed"):
+    with pytest.raises(RuntimeError, match="Window observation failed") as refused:
         asyncio.run(window_mgr.window_exists(process_name=payload))
+    assert "Refused under a test" not in str(refused.value)  # PowerShell ran it
     executor = Executor.__new__(Executor)
     with pytest.raises(RuntimeError):
         asyncio.run(
