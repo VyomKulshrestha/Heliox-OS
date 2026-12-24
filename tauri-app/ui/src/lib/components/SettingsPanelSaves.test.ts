@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "../../i18n";
 import SettingsPanel from "./SettingsPanel.svelte";
 
@@ -285,6 +285,33 @@ describe("SettingsPanel saves", () => {
   it("says nothing about where the model runs when it runs on this computer", async () => {
     await renderPanel();
     expect(screen.queryByTestId("model-elsewhere")).toBeNull();
+  });
+
+  describe("the sound output on Windows", () => {
+    afterEach(() => vi.restoreAllMocks());
+
+    it("starts on Automatic, saves a choice and says what is used now", async () => {
+      vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+      settingsMocks.updateSectionDetailed.mockResolvedValue({ ok: true, message: "", restartRequired: false });
+      await renderPanel();
+      const choice = screen.getByRole("combobox", { name: "Sound output" }) as HTMLSelectElement;
+      expect(choice.value).toBe("auto");
+      expect([...choice.options].map((option) => option.text)).toEqual(["Automatic", "WASAPI", "Classic (MME)"]);
+
+      choice.value = "classic";
+      await fireEvent.change(choice);
+
+      await waitFor(() =>
+        expect(settingsMocks.updateSectionDetailed).toHaveBeenCalledWith("voice", { output_interface: "classic" }),
+      );
+      expect(await screen.findByText("Heliox speaks through Classic (MME).")).toBeTruthy();
+    });
+
+    it.each(["MacIntel", "Linux x86_64"])("is not shown on %s", async (platform) => {
+      vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
+      await renderPanel();
+      expect(screen.queryByRole("combobox", { name: "Sound output" })).toBeNull();
+    });
   });
 
   it("will not save an API key without a chosen cloud provider", async () => {

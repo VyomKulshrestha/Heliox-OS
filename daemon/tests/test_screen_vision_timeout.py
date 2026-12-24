@@ -34,7 +34,7 @@ class TestTimeoutPausesAgent:
 
     @pytest.mark.asyncio
     async def test_pauses_after_consecutive_timeouts(self, agent):
-        async def always_timeout():
+        async def always_timeout(_gate):
             raise asyncio.TimeoutError()
 
         agent._capture_state = always_timeout
@@ -50,7 +50,7 @@ class TestTimeoutPausesAgent:
     async def test_does_not_pause_before_threshold(self, agent):
         timeouts = 0
 
-        async def timeout_then_pass():
+        async def timeout_then_pass(_gate):
             nonlocal timeouts
             timeouts += 1
             if timeouts <= THRESHOLD - 1:
@@ -70,7 +70,7 @@ class TestTimeoutPausesAgent:
     async def test_resets_timeout_counter_on_success(self, agent):
         agent._consecutive_timeouts = 2
 
-        async def succeed():
+        async def succeed(_gate):
             return AsyncMock()
 
         agent._capture_state = succeed
@@ -104,7 +104,7 @@ class TestAutoResume:
     async def test_auto_resumes_after_timeout_clears(self, agent):
         call_count = 0
 
-        async def fail_then_succeed():
+        async def fail_then_succeed(_gate):
             nonlocal call_count
             call_count += 1
             if call_count <= THRESHOLD + 1:
@@ -128,7 +128,7 @@ class TestAutoResume:
     async def test_auto_resume_logs_message(self, agent):
         call_count = 0
 
-        async def fail_then_succeed():
+        async def fail_then_succeed(_gate):
             nonlocal call_count
             call_count += 1
             if call_count <= THRESHOLD + 1:
@@ -290,7 +290,7 @@ class TestCaptureLoopResilience:
     async def test_loop_continues_after_random_exception(self, agent):
         call_count = 0
 
-        async def fail_once():
+        async def fail_once(_gate):
             nonlocal call_count
             call_count += 1
             if call_count == 1:
@@ -309,7 +309,7 @@ class TestCaptureLoopResilience:
         agent._consecutive_timeouts = 99
         agent._paused = True
 
-        async def succeed():
+        async def succeed(_gate):
             return AsyncMock()
 
         agent._capture_state = succeed

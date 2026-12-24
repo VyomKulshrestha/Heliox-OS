@@ -266,7 +266,12 @@ suppressed while Heliox itself speaks so TTS cannot become a new command.
 
 Recognition uses Faster-Whisper when available, with OpenAI Whisper as the
 local fallback. The default `small` model balances desktop latency and
-accuracy; users can select the engine, model, and language. Endpointing keeps a
+accuracy; users can select the engine, model, and language. The recognisers and
+the end-of-turn model run in one process of their own
+(`pilot.system.asr_worker`), which the daemon starts when the first model is
+needed and which ends with the daemon. A crash in their native libraries costs
+the sentence being read; the process is started again once, then stays stopped
+until the person asks (`pilot.system.asr_process`). Endpointing keeps a
 short pre-roll and derives a bounded speech threshold from recent ambient
 audio, reducing clipped first syllables and fixed-threshold failures. Settings
 also exposes a one-utterance microphone test whose transcript is consumed by
@@ -556,6 +561,61 @@ launch is platform-specific and fail-closed: Windows resolves Start-menu,
 App-Paths, PATH, and registered apps; macOS uses Launch Services through
 `open -a`; Linux accepts a PATH executable or a verified `gtk-launch` desktop
 entry. No launcher reports success merely because a shell command was issued.
+
+### How often Heliox looks at the screen
+
+While you are active, Heliox takes a picture of the screen every 3 seconds (the Capture Interval in Settings).
+After a minute with no input and nothing new, the interval doubles with each unchanged look, up to 30 seconds, and
+the first key, pointer movement, change of window or request it is told of brings it back within about a second. While the computer is
+locked, the display is off, or an app Heliox may not read is in front, it takes no picture at all.
+
+What each reader does with what it captures:
+
+- Screen awareness shrinks the picture of the screen to 64 by 64 in memory, compares it with the one before and keeps
+  only whether something changed, and the shrunk picture until the next comparison. A 16 by 16 reduction goes to the
+  world model on this computer only when every window on the screen is known and may be read. On Wayland, and on macOS
+  without the `macos` extra, that cannot be known and it is not passed on. No picture stays on disk: a system tool that
+  needs a file writes it to a folder of its own, which is removed after each look.
+- Live's screen reader and supervision's read the window in front alone (on Linux as
+  [Platform support](PLATFORM_SUPPORT.md) says). Supervision keeps the name of the rule that matched and the scores,
+  never the text.
+- A task you asked for learns which app is in front. For an app on the "never" list it learns the name and nothing
+  else: no title and no picture. Its text of the screen comes from the window in front alone while such an app has a
+  window on the screen, and is left out where one window cannot be pictured. Wayland does not say which windows are
+  there, so a task reads the whole screen there.
+
+Every loop that looks at the screen by itself follows this one rule (`pilot.system.screen_pace`): screen awareness,
+Live, the periodic screen read of supervision, and the samples of a recording you started. The activity timeline has
+no loop of its own; it takes the window names from screen awareness. A look that a task you asked for needs is taken
+when the task needs it.
+
+The table is computed from the rule, not measured, by `daemon/tests/test_screen_pace.py`, which also checks these
+figures. It counts looks in an hour that starts with the last input, on a screen where nothing changes. "No idle
+time" is a system that does not tell programs when the last input was.
+
+| Loop | Interval while active | Looks in an idle hour before this rule | Now, on mains | Now, on battery | Now, no idle time | Longest wait, on mains | Longest wait, on battery | Longest wait, no idle time |
+|---|---|---|---|---|---|---|---|---|
+| Screen awareness | 3 s | 1,200 | 140 | 82 | 316 | 30 s | 60 s | 12 s |
+| Live, the field being typed in | 0.6 s | 6,000 | 692 | 398 | 6,000 | 6 s | 12 s | 0.6 s |
+| Live, reading the screen (OCR) | 5 s | 720 | 85 | 73 | 190 | 50 s | 60 s | 20 s |
+| Supervision, reading the screen (OCR) | 8 s | 450 | 69 | 69 | 119 | 60 s | 60 s | 32 s |
+
+The longest wait is the worst case for noticing something that changes on a screen nobody has touched for at least a
+minute. It is the loop's interval times `CEILING_TIMES` (10), `BATTERY_CEILING_TIMES` (20) or, with no idle time,
+`NO_SIGN_CEILING_TIMES` (4), and never more than `CEILING_SECONDS` (60). On battery the wait is longer because each
+look costs charge and nobody is at the computer. Live asks whether to read the screen only when it looks, so its
+screen read can come one Live look later: at most 56.2 s on mains, 72.2 s on battery and 20.8 s with no idle time,
+from the ceilings and `TICK_SECONDS` (0.2).
+
+Live is not slower for a person who is typing. Its interval stays 0.6 seconds until a minute has passed with no input.
+After that it checks for input every 0.6 seconds, so the first key after a pause is noticed as soon as it was before,
+and with no idle time to go by, its read of the field never slows down. The samples of a recording go from 0.2 to at
+most 0.6 seconds apart, so the one before a click is still fresh enough to use.
+
+While a loop has slowed down, it checks for signs of activity once a second (`SIGN_SECONDS`) without looking at the
+screen; while the screen is locked or off, every two seconds (`STOPPED_SECONDS`). The signs say when something
+happened and never what: no key, text or title is read for them. [Platform support](PLATFORM_SUPPORT.md) lists what
+each system can tell.
 
 ### Neural intent research boundary
 

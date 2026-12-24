@@ -58,6 +58,8 @@ class FailureKind(StrEnum):
     NO_REMOTE = "no_remote"
     MERGE_CONFLICT = "merge_conflict"
     GIT_SIGN_IN = "git_sign_in"
+    # The system's scheduler cannot run a task as asked (pilot.system.scheduler.schedule_refusal).
+    SCHEDULE_REFUSED = "schedule_refused"
 
 
 # Asking again cannot change these. NOT_FOUND is final only when the request itself named the missing thing (a path
@@ -83,15 +85,18 @@ FINAL_KINDS = frozenset(
         FailureKind.NO_REMOTE,
         FailureKind.MERGE_CONFLICT,
         FailureKind.GIT_SIGN_IN,
+        FailureKind.SCHEDULE_REFUSED,  # trying again would set another schedule than the one asked for
     }
 )
 
 # An HTTP answer as pilot.system.api_client.HttpStatusError writes it: "GET to https://host failed with HTTP 404 Not
 # Found (hint): <body excerpt>". The status and the server's short reason are kept; the body never is.
 _HTTP = re.compile(r"failed with HTTP (?P<status>\d{3})(?P<reason>(?: [A-Za-z][A-Za-z' -]*?)?)(?=\s*\(|:|$)")
+_SCHEDULE_REFUSED = re.compile(r"(?:^|Action \[\d+\]: )(?P<said>I can't schedule .+?)(?=; Action \[\d+\]: |$)", re.S)
 # Checked before the system's numbers and words, in order: an HTTP status, then a certificate or redirect problem,
 # then git's endings. Each pattern is one that only that source writes.
 EARLY_WORDS: tuple[tuple[FailureKind, re.Pattern[str]], ...] = (
+    (FailureKind.SCHEDULE_REFUSED, _SCHEDULE_REFUSED),
     (
         FailureKind.CERTIFICATE,
         re.compile(
@@ -386,6 +391,8 @@ _VERBS = {
     "service_restart": "restart",
     "package_install": "install",
     "package_remove": "remove",
+    "schedule_create": "schedule",
+    "schedule_delete": "delete the scheduled task",
 }
 _NETWORK_ACTIONS = frozenset(
     {"api_request", "api_scrape", "api_webhook", "api_github", "api_slack", "api_discord", "download_file", "open_url"}
@@ -429,6 +436,26 @@ def _thing(action: object, error: str) -> tuple[str, str]:
     return name_of(path), folder_of(path)
 
 
+# Heliox's own answer when no scheduled task has the name asked for (pilot.system.scheduler.schedule_delete).
+_NO_SUCH_SCHEDULE = "No scheduled task is called "
+
+
+def _kind_of(action: object, error: str, platform: str | None) -> FailureKind | None:
+    """``classify``, except that the words of the system's scheduler decide nothing: they are in the display language
+    of this computer. For its steps Heliox's own refusal and Python's error numbers count, and nothing else."""
+    kind = str(getattr(getattr(action, "action_type", None), "value", getattr(action, "action_type", "")))
+    text = str(error or "")
+    if not kind.startswith("schedule_"):
+        return classify(text, platform=platform)
+    if _SCHEDULE_REFUSED.search(text):
+        return FailureKind.SCHEDULE_REFUSED
+    numbered = _WINERROR.search(text)
+    if numbered:
+        return WINERROR.get(int(numbered.group(1)))
+    numbered = _ERRNO.search(text)
+    return ERRNO[platform_key(platform)].get(int(numbered.group(1))) if numbered else None
+
+
 def failure_sentence(action: object, error: str, *, platform: str | None = None) -> tuple[str, str]:
     """(shown, spoken) for a step that failed with ``error``. A common system failure gets a plain sentence that names
     the thing and says what a person can do; any other failure says what could not be done, the shown form adds the
@@ -439,7 +466,9 @@ def failure_sentence(action: object, error: str, *, platform: str | None = None)
     if action_type in _TRIGGER_STEPS and _WHICH_TRIGGER.match(str(error or "")):
         return str(error), for_ear(str(error))
     verb = _VERBS.get(action_type, "do")
-    kind = classify(error, platform=platform)
+    kind = _kind_of(action, error, platform)
+    if action_type.startswith("schedule_") and str(error or "").startswith(_NO_SUCH_SCHEDULE):
+        return str(error), for_ear(str(error))
     # A system failure names the path it hit; any other error is about the step's own target.
     thing, folder = _thing(action, error if kind is not None else "")
     where = f" in {folder}" if folder and folder != thing else ""
@@ -470,6 +499,10 @@ def failure_sentence(action: object, error: str, *, platform: str | None = None)
         FailureKind.SIGN_IN_REFUSED: f"I couldn't {did}: the sign-in was refused. Check the account in Settings.",
     }
     sentences.update(_web_and_git_sentences(action, thing, error))
+    if kind is FailureKind.SCHEDULE_REFUSED:
+        # Already a sentence for the person that says what can be scheduled instead; said whole.
+        refused = _SCHEDULE_REFUSED.search(str(error or ""))
+        sentences[kind] = " ".join(refused["said"].split()) if refused else f"I couldn't {did}."
     if kind is not None:
         sentence = sentences[kind]
         answered = http_status(error)
@@ -570,7 +603,7 @@ def _local_refusal(thing: str, error: str) -> str:
 def is_final(action: object, error: str, request: str = "", *, platform: str | None = None) -> bool:
     """Whether asking again cannot change this failure: no permission, read-only, a refused sign-in, or a thing not
     found that the request itself named."""
-    kind = classify(error, platform=platform)
+    kind = _kind_of(action, error, platform)
     if kind not in FINAL_KINDS:
         return False
     if kind is not FailureKind.NOT_FOUND:

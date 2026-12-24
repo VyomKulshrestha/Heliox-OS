@@ -112,7 +112,7 @@ async def run_jobs(args: argparse.Namespace, todo: list[tuple[Scenario, str, str
     from .driver import Harness, model_kind
 
     harness = Harness(audio_root=args.audio, data_dir=chosen_root(args.root, results), model=model_kind("cloud"),
-                      pace=args.pace, owner_settings=True)  # fmt: skip
+                      pace=args.pace, owner_settings=True, output_delay=args.output_delay)  # fmt: skip
     await harness.build()
     outcomes = []
     cpu: list[float] = []
@@ -138,6 +138,7 @@ async def run_jobs(args: argparse.Namespace, todo: list[tuple[Scenario, str, str
                 {
                     "worker_spawns": harness.worker_spawns,
                     "voice_load_s": harness.voice_load_s,
+                    "output_line": harness.output_line,
                     "pump_lag_s": harness.pump.max_lag if harness.pump else 0,
                     "machine_cpu_percent_median": sorted(cpu)[len(cpu) // 2] if cpu else None,
                 }
@@ -199,6 +200,8 @@ def main(argv: list[str] | None = None) -> int:
     run_p.add_argument("--models", default="")
     run_p.add_argument("--only", default="")
     run_p.add_argument("--na-blocks", type=int, default=None)
+    run_p.add_argument("--output-delay", choices=("line", "none"), default="line",
+                       help="count the output line's reported latency in the times (it is opened once, with silence)")  # fmt: skip
     run_p.add_argument("--no-benches", action="store_true")
     run_p.add_argument("--real-model", action="store_true", help="opt-in, costs money: quality cases on a real model")
     sub.choices["soak"].add_argument("--minutes", type=float, default=120.0)

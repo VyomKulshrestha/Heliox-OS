@@ -75,8 +75,7 @@ class StreamingTranscriber:
             if self._recognizer is not None:
                 return True
             try:
-                import sherpa_onnx
-
+                from pilot.system.asr_process import sherpa_onnx  # in the recognisers' process, never in the daemon
                 from pilot.system.speech_models import local_path
 
                 folder = local_path("streaming-zipformer-en")  # downloaded from Settings or the first-run screen

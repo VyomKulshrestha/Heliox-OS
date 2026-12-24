@@ -28,17 +28,29 @@ import logging
 import time
 from typing import TYPE_CHECKING, Any, Callable, Coroutine
 
+from pilot.live.focused_text_policy import ONLY_THESE
 from pilot.security.risk_patterns import match_risk_pattern
+from pilot.system.screen_pace import ScreenPace, WordChange
 from pilot.system.vision import screen_ocr
+from pilot.system.window_picture import read_by_itself, still_allowed
 from pilot.timeouts import bounded
+from pilot.workflows.manual_workflow_hook import _is_heliox_window_title
 
 if TYPE_CHECKING:
     from pilot.agents.screen_vision import ScreenVisionAgent
     from pilot.cognitive.cognitive_engine import CognitiveEngine, CognitiveSnapshot
     from pilot.config import PilotConfig, SupervisionConfig
+    from pilot.live.focused_text_policy import AppAccess
     from pilot.system.input_hook import InputSupervisionHook
 
 logger = logging.getLogger("pilot.agents.user_supervision")
+
+
+def _front_window() -> tuple[str, str]:
+    from pilot.agents.screen_vision import _get_active_window
+
+    return _get_active_window()
+
 
 # One OCR read may take this long before it counts as a failure.
 _OCR_TIMEOUT_SECONDS = 30.0
@@ -59,12 +71,24 @@ class UserSupervisionEngine:
         screen_vision: ScreenVisionAgent,
         hook: InputSupervisionHook,
         broadcast_fn: Callable[[str, Any], Coroutine[Any, Any, None]] | None = None,
+        access: Callable[[], AppAccess] | None = None,
+        front: Callable[[], tuple[str, str]] | None = None,
+        picture: Callable[..., bytes | None] | None = None,
+        pace: ScreenPace | None = None,
     ) -> None:
         self._config = config
         self._engine = cognitive_engine
         self._screen_vision = screen_vision
         self._hook = hook
         self._broadcast_fn = broadcast_fn
+        # Which apps Heliox may read by itself (the person's choice, read on every check); None reads as before.
+        self._access = access
+        self._front = front or _front_window
+        self._picture = picture  # in place of window_picture.front_window_picture
+
+        # When the screen is read (pilot.system.screen_pace). None: every interval, whatever happens on the screen.
+        self._pace = pace.loop() if pace is not None else None
+        self._words = WordChange()
 
         self._last_ocr_check = 0.0
         # cooldown key ("risk:<pattern>" or "coaching") -> last-fired time.
@@ -102,6 +126,18 @@ class UserSupervisionEngine:
         self._last_ocr_check = now
         return True
 
+    async def _time_to_read(self) -> bool:
+        if self._pace is None:
+            return self._due_for_ocr()
+        if self._ocr_running or time.time() < self._ocr_retry_at:
+            return False
+        if not await self._pace.due(max(self._cfg().ocr_interval_seconds, 0.1)):
+            return False
+        if await self._pace.shared.front_refused():
+            self._pace.looked(False)  # an app Heliox never reads is in front: no picture is taken
+            return False
+        return self._due_for_ocr()
+
     def _crosses_coaching_threshold(self, snapshot: CognitiveSnapshot) -> bool:
         cfg = self._cfg()
         return (
@@ -121,8 +157,24 @@ class UserSupervisionEngine:
             # Opt-in privacy feature: nothing is read, however the task was started.
             return {"triggered": False, "signals": signals}
 
-        if cfg.keyboard_mouse_hook_enabled:
+        access = self._access() if self._access is not None else None
+        before = ("", "")
+        if access is not None:
+            before = await asyncio.to_thread(self._front)
+            if self._refuses(*before):
+                # An app the person keeps Heliox out of: the screen is not read, and the keys typed are thrown away
+                # unread.
+                await asyncio.to_thread(self._hook.discard)
+                return {"triggered": False, "signals": signals}
+        only_these = access is not None and access.mode == ONLY_THESE
+
+        if cfg.keyboard_mouse_hook_enabled and only_these:
+            # Keys come from the whole computer, with no word of which app they went to, so in this mode none are read.
+            await asyncio.to_thread(self._hook.discard)
+        elif cfg.keyboard_mouse_hook_enabled:
             hook_snap = await asyncio.to_thread(self._hook.snapshot)
+            if access is not None and not await still_allowed(self._refuses, before, self._front):
+                return {"triggered": False, "signals": signals}
             # Real keystroke/click cadence -- an independent, objective signal
             # for CognitiveEngine's cognitive-load estimate, distinct from the
             # risk-pattern matching below (which never touches CognitiveEngine).
@@ -130,14 +182,35 @@ class UserSupervisionEngine:
             if hook_snap.matched_pattern and not self._in_cooldown("risk", hook_snap.matched_pattern):
                 signals.append({"kind": "risk", "pattern": hook_snap.matched_pattern, "source": "keystroke"})
 
-        if self._due_for_ocr():
-            signals.extend(await self._ocr_signals(cfg))
+        if await self._time_to_read():
+            signals.extend(await self._ocr_signals(cfg, before, only_these=only_these))
 
         return {"triggered": bool(signals), "signals": signals}
 
-    async def _ocr_signals(self, cfg: SupervisionConfig) -> list[dict[str, Any]]:
+    def _refuses(self, app: str, title: str) -> bool:
+        """The person's choice of apps as it is now, for one window."""
+        return self._access is not None and self._access().refuses(app, title, is_heliox=_is_heliox_window_title(title))
+
+    async def _ocr_signals(
+        self, cfg: SupervisionConfig, before: tuple[str, str], *, only_these: bool = False
+    ) -> list[dict[str, Any]]:
         signals: list[dict[str, Any]] = []
-        ocr_text = await self._read_screen()
+        if self._access is None:
+            ocr_text = await self._read_screen()
+        else:
+            # Only the window in front is read, never the ones beside it.
+            ocr_text = await read_by_itself(
+                self._refuses,
+                self._read_screen,
+                whole_screen=not only_these,
+                picture=self._picture,
+            )
+            if ocr_text and not await still_allowed(self._refuses, before, self._front):
+                if self._pace is not None:
+                    self._pace.looked(False)
+                return signals
+        if self._pace is not None:
+            self._pace.looked(bool(ocr_text) and self._words.moved(ocr_text or ""))
         if ocr_text is None:
             # No fast engine worked: skip this tick's OCR-based checks.
             return signals
@@ -171,11 +244,16 @@ class UserSupervisionEngine:
             "retry_in_seconds": max(0, round(self._ocr_retry_at - time.time())),
         }
 
-    async def _read_screen(self) -> str | None:
+    async def _read_screen(self, picture: bytes | None = None) -> str | None:
         """OCR with the fast engines only. Returns None when screen reading failed."""
         self._ocr_running = True
         try:
-            text = await bounded(screen_ocr(allow_slow_fallback=False), timeout=_OCR_TIMEOUT_SECONDS)
+            reading = (
+                screen_ocr(allow_slow_fallback=False)
+                if picture is None
+                else screen_ocr(allow_slow_fallback=False, picture=picture)
+            )
+            text = await bounded(reading, timeout=_OCR_TIMEOUT_SECONDS)
         except asyncio.CancelledError:
             raise
         except asyncio.TimeoutError:

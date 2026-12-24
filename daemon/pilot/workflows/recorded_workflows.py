@@ -22,12 +22,15 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, Awaitable, Callable
+from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from pilot.actions import Action, ActionResult, ActionType
+
+if TYPE_CHECKING:
+    from pilot.system.screen_pace import ScreenPace
 
 logger = logging.getLogger("pilot.workflows.recorded_workflows")
 
@@ -46,6 +49,8 @@ MAX_WORKFLOWS = 50
 VISUAL_SETTLE_SECONDS = 0.15
 MANUAL_VISUAL_INTERVAL_SECONDS = 0.2
 MANUAL_PRE_MAX_AGE_SECONDS = 0.75
+# While nothing happens the samples slow down to this, still fresh enough for a click that comes without warning.
+MANUAL_VISUAL_SLOWEST_SECONDS = 0.6
 MIN_REPEAT_SECONDS = 300
 MAX_REPEAT_SECONDS = 365 * 24 * 60 * 60
 WORKFLOW_ACTION_TYPES = frozenset(action.value for action in ActionType) | {"manual_text"}
@@ -137,6 +142,7 @@ class RecordedWorkflowStore:
         key_provider: Callable[[], bytes] = _key_from_os_keyring,
         capture_feature: Callable[[], Awaitable[dict[str, Any] | None]] | None = None,
         allow_manual_event: Callable[[], bool] | None = None,
+        pace: ScreenPace | None = None,
     ) -> None:
         self.path = path
         self._key_provider = key_provider
@@ -144,6 +150,7 @@ class RecordedWorkflowStore:
         self._key_lock = threading.Lock()
         self._capture_feature = capture_feature
         self._allow_manual_event = allow_manual_event
+        self._pace = pace
         self._active: dict[str, Any] | None = None
         self._session_lock = threading.Lock()
         self._records_lock = threading.RLock()
@@ -294,13 +301,25 @@ class RecordedWorkflowStore:
 
     async def _sample_manual_visual(self, session_id: str) -> None:
         warned = False
+        pace = self._pace.loop() if self._pace is not None else None
+        before: list[int] | None = None
         try:
             while True:
                 with self._session_lock:
                     if self._active is None or self._active["id"] != session_id:
                         return
+                if pace is not None:
+                    if not await pace.due(MANUAL_VISUAL_INTERVAL_SECONDS, MANUAL_VISUAL_SLOWEST_SECONDS):
+                        await asyncio.sleep(pace.nap(MANUAL_VISUAL_INTERVAL_SECONDS, MANUAL_VISUAL_SLOWEST_SECONDS))
+                        continue
+                    if await pace.shared.front_refused():
+                        pace.looked(False, wait_from_now=True)  # an app Heliox never reads is in front: no picture
+                        continue
+                values = None
                 try:
                     feature = await self._capture_feature() if self._capture_feature else None
+                    if feature and pace is not None and await pace.shared.refused_now():
+                        feature = None  # an app Heliox may not read came to the front meanwhile
                     values = _feature_bytes(feature) if feature else None
                     bounds = tuple(feature.get(key) for key in ("left", "top", "width", "height")) if feature else ()
                     if (
@@ -322,7 +341,11 @@ class RecordedWorkflowStore:
                     if not warned:
                         logger.warning("Manual visual feature capture failed", exc_info=True)
                         warned = True
-                await asyncio.sleep(MANUAL_VISUAL_INTERVAL_SECONDS)
+                if pace is not None:
+                    pace.looked(values != before, wait_from_now=True)
+                    before = values
+                else:
+                    await asyncio.sleep(MANUAL_VISUAL_INTERVAL_SECONDS)
         except asyncio.CancelledError:
             raise
         finally:

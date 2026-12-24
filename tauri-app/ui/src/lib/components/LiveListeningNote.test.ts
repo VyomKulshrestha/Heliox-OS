@@ -1,6 +1,7 @@
 import { render, screen } from "@testing-library/svelte";
 import { writable } from "svelte/store";
 import { describe, expect, it, vi } from "vitest";
+import "../../i18n";
 
 const mocks = vi.hoisted(() => ({
   call: vi.fn(async () => ({ status: "ok", kinds: [] })),

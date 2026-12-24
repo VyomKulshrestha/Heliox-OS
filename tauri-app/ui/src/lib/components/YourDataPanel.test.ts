@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import "../../i18n";
 
 const daemonMocks = vi.hoisted(() => ({ call: vi.fn() }));
 
@@ -82,6 +83,31 @@ describe("YourDataPanel", () => {
     await fireEvent.click(restore);
     await waitFor(() => expect(screen.getByRole("status").textContent).toContain("Restored: notes.json."));
     expect(daemonMocks.call).toHaveBeenCalledWith("backup_restore", { name: "heliox-backup-20261024-120000.zip" });
+  });
+
+  it("shows the record of what Live may read, newest first, a few lines until asked for all", async () => {
+    const entry = (app: string) => ({
+      at: "2026-12-24T14:02:11+00:00",
+      changed: [{ what: "app added", list: "only these apps", app }],
+      live: "on",
+      "may read": "only these apps",
+      "only these apps": [app],
+      how: "a click in the window",
+    });
+    const row = { key: "live_consent", label: "What Live may read", about: "", size: "1.0 KB", items: 7 };
+    daemonMocks.call.mockImplementation(async (method: string) => {
+      if (method === "privacy_inventory") return { status: "ok", stores: [...stores, row] };
+      if (method === "live_consent_record")
+        return { status: "ok", entries: ["G", "F", "E", "D", "C", "B", "A"].map(entry), total: 7 };
+      return { status: "ok", backups: [] };
+    });
+    render(YourDataPanel);
+    const list = await screen.findByRole("list", { name: "What Live may read, newest first" });
+    expect(list.children).toHaveLength(5);
+    expect(list.children[0].textContent).toContain('Added G to "Only these apps". May read: only G.');
+    await fireEvent.click(screen.getByRole("button", { name: "Show all 7" }));
+    expect(list.children).toHaveLength(7);
+    expect(screen.getByRole("button", { name: "Clear What Live may read" })).toBeTruthy();
   });
 
   it("turns clipboard history on from its row and shows it is memory only", async () => {

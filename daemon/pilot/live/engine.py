@@ -64,6 +64,7 @@ from pilot.live.stuck import KIND as STUCK
 from pilot.live.stuck import StuckWatcher
 from pilot.live.timing import PersonalTiming, at_boundary
 from pilot.system.app_names import app_label
+from pilot.system.screen_pace import WordChange
 from pilot.timeouts import bounded
 
 logger = logging.getLogger("pilot.live.engine")
@@ -367,8 +368,11 @@ class LiveCompanion:
         window_exists: Callable[[int], bool] = focused_text.window_exists,
         floor: Any = None,
         in_call: Callable[[], str] = lambda: "",
+        reading_note: Callable[[], str] = lambda: "",
+        pace: Any = None,
     ) -> None:
         self._settings = settings
+        self._reading_note = reading_note  # why no app at all may be read as things are set, or ""
         self._observe = observe
         self._emit = emit
         self._speak = speak
@@ -379,6 +383,10 @@ class LiveCompanion:
         self._mute_kind = mute_kind
         self._on_disable = on_disable
         self._was_on = False
+        # When Live looks (a pilot.system.screen_pace.LoopPace). None: every PERCEIVE_EVERY_SECONDS.
+        self._pace = pace
+        self._seen: Any = None  # what the last look that was not a screen read found
+        self._screen_words = WordChange()
         self._clock = clock
         self._today = today
         self._wallclock = wallclock
@@ -516,10 +524,18 @@ class LiveCompanion:
         self._was_on = True
 
         voicing = self._voice is not None and not self._voice.done()
-        if voicing or now - self._last_perceive >= PERCEIVE_EVERY_SECONDS:
+        look = now - self._last_perceive >= PERCEIVE_EVERY_SECONDS
+        if self._pace is not None:
+            look = look and await self._pace.due(PERCEIVE_EVERY_SECONDS)
+            if self._pace.stopped:  # locked, or the display is off: nothing is read
+                look = voicing = False
+                self._last_obs = None
+        if voicing or look:
             # While a remark about typed text is being said, every tick: the first keystroke has to cut it at once.
             self._last_perceive = now
             await self._perceive(now)
+            if look and self._pace is not None:
+                self._pace.looked(self._saw_something_new())
             if voicing and self._last_text_change > self._voice_asked_at:
                 self._cut_voice()
             self._maybe_ground(now)
@@ -529,6 +545,18 @@ class LiveCompanion:
         self._expire(now)
         await self._deliver_due(now)
         await self._publish_state(now)
+
+    def _saw_something_new(self) -> bool:
+        """Whether the last look found anything the one before it did not. Reads of the screen come only every few looks,
+        so they are compared with each other, and by words: a taskbar clock moving on is not something new."""
+        obs = self._last_obs
+        if obs is not None and obs.source == "screen_ocr":
+            return self._screen_words.moved(obs.text)
+        seen = None if obs is None else (obs.window, obs.field_key, hash(obs.text))
+        before, self._seen = self._seen, seen
+        if obs is not None and before is not None and seen[:2] == before[:2] and seen != before:
+            self._pace.shared.note_activity()  # the text in the field changed: someone is typing
+        return seen != before
 
     async def _perceive(self, now: float) -> None:
         try:
@@ -1469,7 +1497,7 @@ class LiveCompanion:
             "answers": self.answers(),
             "answers_of_last": RECENT_LIMIT,
             "blind_spots": self.blind.notices(),
-            "blind_note": self.blind.current,
+            "blind_note": self._reading_note() or self.blind.current,
             "grounded": {"enabled": self._grounding(), **(self.grounded.stats() if self.grounded else {})},
             "timing": self.timing.snapshot(LEVELS.get(getattr(cfg, "level", ""), LEVELS[DEFAULT_LEVEL]).pause_seconds),
         }
@@ -1491,7 +1519,9 @@ class LiveCompanion:
             "watching": app_label(self._last_obs.app) if self._last_obs and getattr(cfg, "enabled", False) else "",
             "user_state": self._user_state(now) if getattr(cfg, "enabled", False) else "off",
             # The first time Live finds it cannot see into the app in front, one sentence for the pill's tooltip.
-            "blind_note": self.blind.current if getattr(cfg, "enabled", False) and not self._paused else "",
+            "blind_note": (self._reading_note() or self.blind.current)
+            if getattr(cfg, "enabled", False) and not self._paused
+            else "",
         }
         if state != self._state:
             self._state = state

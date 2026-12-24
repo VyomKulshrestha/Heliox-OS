@@ -14,6 +14,7 @@ The full description, how to run it on Windows, macOS and Linux, and the latest 
 | `timeline.py` | the event timeline and what is measured from it | stdlib |
 | `scoring.py` | WER, tolerance matching, scenario scoring, the scorecard | stdlib |
 | `rubric.py` | the plain-speech rubric and the opt-in model-judge prompt | stdlib |
+| `tail.py` | p90 beside the median, and the fewest turns it is given for | stdlib |
 | `targets.py` | scorecard lines and targets from the program brief | stdlib |
 | `corpus.py` | the hour of not-addressed speech, as text | stdlib |
 | `quality.py` | fast-layer quality cases (pending until `pilot.conversation.bench_reply` exists) | stdlib |
