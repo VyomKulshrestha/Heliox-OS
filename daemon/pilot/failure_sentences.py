@@ -50,6 +50,7 @@ class FailureKind(StrEnum):
     # did not name themselves (pilot.system.outbound).
     LOCAL_ADDRESS_REFUSED = "local_address_refused"
     NO_ELEMENT = "no_element"  # a page loaded, and nothing on it matches the selector asked for
+    PROTECTED_FOLDER = "protected_folder"  # the person's own list (restrictions.protected_folders)
     # Git's common endings.
     PUSH_BEHIND = "push_behind"  # the remote has commits the local branch lacks
     PUSH_PROTECTED = "push_protected"
@@ -234,6 +235,10 @@ WORDS: tuple[tuple[FailureKind, re.Pattern[str]], ...] = (
             r"bad credentials|\b401\b.*unauthori[sz]ed|unauthori[sz]ed.*\b401\b|username and password not accepted",
             re.I,
         ),
+    ),
+    (
+        FailureKind.PROTECTED_FOLDER,
+        re.compile(r"^(?:Validation failed: )?(?:Action \[\d+\]: )?Path .+ is in protected folder "),
     ),
     (FailureKind.READ_ONLY, re.compile(r"read-only file system|write[- ]protected|is read-only", re.I)),
     (
@@ -483,6 +488,8 @@ def failure_sentence(action: object, error: str, *, platform: str | None = None)
     sentences = {
         FailureKind.NO_PERMISSION: f"I couldn't {did}: permission was denied. You can change its permissions, or "
         "choose another place.",
+        FailureKind.PROTECTED_FOLDER: f"I couldn't {did}: that folder is protected. You can change that in Settings, "
+        "or choose another place.",
         FailureKind.READ_ONLY: f"I couldn't {did}: that place is read-only. Choose a folder you can write to.",
         FailureKind.NOT_FOUND: f"I couldn't find {thing}{where}. Check the name, or tell me where it is.",
         FailureKind.ALREADY_EXISTS: f"{thing[:1].upper() + thing[1:]} already exists{where}. Tell me to replace it, "

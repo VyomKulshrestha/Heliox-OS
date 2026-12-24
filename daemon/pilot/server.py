@@ -5229,6 +5229,9 @@ class PilotServer:
         # The first failed attempt of the plan the person asked for: the failure reply leads with its failure, never
         # with a repair step's.
         asked_outcome: tuple[list, Any] | None = None
+        # The steps that went well in the rounds after it, and what became of each step asked for (pilot.agents.accounted).
+        done_since: list[Any] = []
+        accounted: Any = None
         # The plan whose step failed, while a repair round re-plans it; the repair is held to its targets.
         _repair_of = None
         _last_failed_plan = None
@@ -6444,6 +6447,22 @@ class PilotServer:
                 await self._late_verifications_or_none().drop(late_checks)
                 late_checks = None
 
+            if asked_outcome is not None and not dry_run:
+                from pilot.agents.accounted import account
+
+                failed_now = set(verification.failed_actions)
+                done_since += [r for i, r in enumerate(results) if r.success and i not in failed_now]
+                asked_check = asked_outcome[1]
+                failed_first = asked_check.failed_actions if asked_check else ()
+                accounted = account(asked_outcome[0], failed_first, done_since, request_text)
+                if verification.passed and accounted.missing:
+                    # The last plan went well by leaving a step out: the task is what the person asked for, and that
+                    # step was not done.
+                    logger.info("The repair left out %d step(s) of the request", len(accounted.missing))
+                    await self._late_verifications_or_none().drop(late_checks)
+                    late_checks = None
+                    break
+
             if verification.passed:
                 if emit:
                     await emit.phase_complete(
@@ -6516,6 +6535,12 @@ class PilotServer:
                     from pilot.result_sentences import all_read_said
 
                     outcome_said = all_read_said(results)
+                if accounted is not None:
+                    from pilot.agents.accounted import all_done, another_way_said
+
+                    outcome_said = all_done(accounted, results, plan.raw_input, outcome_said)
+                    if accounted.another_way:
+                        outcome_said = another_way_said(accounted, asked_outcome[0], outcome_said)
                 message = outcome_said.shown
                 self._recent_companion_context_by_session[chat_session_id] = (
                     f"Previous request: {_sanitize_summary(request_text, limit=300)}\n"
@@ -6652,6 +6677,27 @@ class PilotServer:
             else:
                 break
 
+        if accounted is not None and accounted.missing and last_verification.passed and not accounted.helped:
+            # What the repair ran was none of what was asked: the first attempt's failure is the outcome.
+            all_results, last_verification = asked_outcome
+            results = all_results
+        elif accounted is not None and accounted.missing and accounted.helped:
+            # Some of what was asked is done and some is not: the record, the receipt and the reply hold every step.
+            from pilot.actions import VerificationResult
+
+            all_results = [*accounted.steps, *accounted.extra]
+            plan = plan.model_copy(update={"actions": [r.action for r in all_results], "raw_input": request_text})
+            last_verification = VerificationResult(
+                passed=False,
+                details=[
+                    f"Action {i} ({all_results[i].action.action_type.value}) FAILED — {all_results[i].error}"
+                    for i in accounted.missing
+                ],
+                failed_actions=list(accounted.missing),
+            )
+            results = all_results
+            self._record_not_done(last_plan_id, [all_results[i] for i in accounted.missing])
+
         if emit:
             mem_final = await emit.phase_start("memory_update", MEMORY_STORE_STARTED)
             await emit.phase_complete("memory_update", MEMORY_STORE_COMPLETE, {"partial": True}, parent_id=mem_final)
@@ -6694,7 +6740,12 @@ class PilotServer:
             )
         )
 
-        outcome_said = failure_reply(all_results, last_verification, follow_up=repair_prose, asked=asked_outcome)
+        if accounted is not None and accounted.missing and accounted.helped:
+            from pilot.agents.accounted import not_all_done
+
+            outcome_said = not_all_done(accounted, request_text, follow_up=repair_prose)
+        else:
+            outcome_said = failure_reply(all_results, last_verification, follow_up=repair_prose, asked=asked_outcome)
         message = outcome_said.shown
         if _repair_refused:
             # The repair round planned something other than the request: said after the failure, shown and spoken.
@@ -8096,11 +8147,18 @@ class PilotServer:
         """The receipt lists the steps the card left out, as not run, with the reason."""
         from pilot.agents.left_out import LEFT_OUT
 
+        self._record_not_done(plan_id, [result for result in results if result.skip_reason == LEFT_OUT])
+
+    def _record_not_done(self, plan_id: str, results: Sequence[Any]) -> None:
+        """The receipt lists steps that were asked for and never ran, with the reason. (A step that ran and failed is
+        in it already, from the executor.)"""
+        from pilot.agents.left_out import LEFT_OUT, NOT_STARTED, VALIDATION_FAILED
+
         if self._task_receipts is None:
             return
         task_key = get_experience_context().task_id or plan_id
         for result in results:
-            if result.skip_reason == LEFT_OUT:
+            if result.skip_reason in {LEFT_OUT, NOT_STARTED, VALIDATION_FAILED}:
                 try:
                     self._task_receipts.record_action(task_key, plan_id, result.action, result)
                 except Exception:  # noqa: BLE001 - the reply still says it
