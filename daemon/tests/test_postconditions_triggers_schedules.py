@@ -12,6 +12,7 @@ import asyncio
 import base64
 import json
 import plistlib
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
@@ -484,6 +485,9 @@ async def test_a_stored_trigger_refused_by_todays_rules_loads_disabled_and_never
 # ── schedule_create, mirroring the schedule_delete tests ─────────────
 
 
+_DAILY = {"every": "day", "at": "09:00"}
+
+
 def _schedule_result(command: str = "python backup.py", schedule: str = "0 9 * * *") -> ActionResult:
     action = Action(
         action_type=ActionType.SCHEDULE_CREATE,
@@ -497,7 +501,7 @@ def _schedule_result(command: str = "python backup.py", schedule: str = "0 9 * *
 async def test_schedule_create_uses_observed_state(monkeypatch: pytest.MonkeyPatch) -> None:
     observe = AsyncMock(
         side_effect=[
-            scheduler.ObservedSchedule(command="python backup.py", schedule="0 9 * * *"),
+            scheduler.ObservedSchedule(command="python backup.py", schedule="0 9 * * *", form=_DAILY),
             None,
         ]
     )
@@ -514,7 +518,11 @@ async def test_schedule_create_uses_observed_state(monkeypatch: pytest.MonkeyPat
     ("observed", "words"),
     [
         (scheduler.ObservedSchedule(command="rm -rf ~", schedule="0 9 * * *"), "different command"),
-        (scheduler.ObservedSchedule(command="python backup.py", schedule="*/5 * * * *"), "not on the requested"),
+        (
+            scheduler.ObservedSchedule(command="python backup.py", form={"every": "minutes", "count": 5}),
+            "runs every 5 minutes, not on the requested schedule (every day at 9:00)",
+        ),
+        (scheduler.ObservedSchedule(command="python backup.py"), "at times I can't read back"),
         (scheduler.ObservedSchedule(command=None, loaded=False), "cannot read"),
         (scheduler.ObservedSchedule(command="python backup.py", loaded=False), "has not loaded"),
     ],
@@ -547,7 +555,7 @@ async def test_schedule_create_failure_is_a_failed_action(monkeypatch: pytest.Mo
     monkeypatch.setattr(scheduler, "run_command", AsyncMock(return_value=(1, "", "ERROR: Access is denied.")))
 
     result = await _run(
-        ActionType.SCHEDULE_CREATE, ScheduleParams(name="controlled-task", command="notepad.exe", schedule="DAILY")
+        ActionType.SCHEDULE_CREATE, ScheduleParams(name="controlled-task", command="notepad.exe", schedule=_DAILY)
     )
 
     assert result.success is False
@@ -562,7 +570,12 @@ def _windows_answer(payload: dict) -> tuple[int, str, str]:
 async def test_windows_schedule_is_read_from_the_task_scheduler_service(monkeypatch: pytest.MonkeyPatch) -> None:
     run = AsyncMock(
         return_value=_windows_answer(
-            {"found": True, "actions": [{"path": '"C:\\Program Files\\Tool\\tool.exe"', "arguments": "--sync"}]}
+            {
+                "found": True,
+                "actions": [{"path": '"C:\\Program Files\\Tool\\tool.exe"', "arguments": "--sync"}],
+                "xml": scheduler._windows_definition("tool.exe", _DAILY, datetime(2026, 12, 24, 8, 0)),
+                "next": "2026-12-25T09:00:00",
+            }
         )
     )
     monkeypatch.setattr(scheduler, "CURRENT_PLATFORM", Platform.WINDOWS)
@@ -570,10 +583,12 @@ async def test_windows_schedule_is_read_from_the_task_scheduler_service(monkeypa
 
     observed = await scheduler.observe_schedule("controlled-task")
     verification = await _verify(
-        _schedule_result(command='"C:\\Program Files\\Tool\\TOOL.exe" --sync', schedule="DAILY")
+        _schedule_result(command='"C:\\Program Files\\Tool\\TOOL.exe" --sync', schedule="DAILY /ST 09:00")
     )
 
-    assert observed == scheduler.ObservedSchedule(command='"C:\\Program Files\\Tool\\tool.exe" --sync')
+    assert observed == scheduler.ObservedSchedule(
+        command='"C:\\Program Files\\Tool\\tool.exe" --sync', form=_DAILY, next_run="2026-12-25T09:00:00"
+    )
     # The task name is data ($HelioxArgs), never part of the script text.
     assert run.await_args.kwargs["values"] == {"name": "controlled-task"}
     assert "controlled-task" not in run.await_args.args[0]
@@ -608,9 +623,11 @@ async def test_linux_schedule_is_read_from_the_installed_crontab(monkeypatch: py
     monkeypatch.setattr(scheduler, "run_command", AsyncMock(return_value=(0, crontab, "")))
 
     assert await scheduler.observe_schedule("controlled-task") == scheduler.ObservedSchedule(
-        command="python backup.py", schedule="0 9 * * *"
+        command="python backup.py", schedule="0 9 * * *", form=_DAILY
     )
-    assert await scheduler.observe_schedule("daily") == scheduler.ObservedSchedule(command="echo hi", schedule="@daily")
+    assert await scheduler.observe_schedule("daily") == scheduler.ObservedSchedule(
+        command="echo hi", schedule="@daily", form={"every": "day", "at": "00:00"}
+    )
     assert await scheduler.observe_schedule("controlled") is None
     _assert_verified(await _verify(_schedule_result()))
 
@@ -629,7 +646,7 @@ async def test_linux_marker_of_a_longer_name_is_not_this_task(monkeypatch: pytes
 @pytest.mark.asyncio
 async def test_linux_without_a_crontab_reads_as_absent(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(scheduler, "CURRENT_PLATFORM", Platform.LINUX)
-    monkeypatch.setattr(scheduler, "run_command", AsyncMock(return_value=(1, "", "no crontab for user")))
+    monkeypatch.setattr(scheduler, "run_command", AsyncMock(side_effect=[(1, "", "aucune crontab"), (0, "", "")]))
 
     assert await scheduler.observe_schedule("controlled-task") is None
 
@@ -660,17 +677,18 @@ async def test_macos_schedule_is_read_from_the_plist_and_launchd(
 
 
 @pytest.mark.asyncio
-async def test_macos_plist_written_by_create_is_valid_for_shell_characters(
+async def test_macos_plist_written_by_create_hands_each_argument_over_as_it_is(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     target = tmp_path / "com.pilot.controlled-task.plist"
     monkeypatch.setattr(scheduler, "CURRENT_PLATFORM", Platform.MACOS)
     monkeypatch.setattr(scheduler.os.path, "expanduser", lambda path: str(target))
-    monkeypatch.setattr(scheduler, "run_command", AsyncMock(return_value=(0, "", "")))
+    answers = AsyncMock(side_effect=[(113, "", "Could not find service"), (0, "", "")])  # list, load
+    monkeypatch.setattr(scheduler, "run_command", answers)
 
-    await scheduler.schedule_create("controlled-task", "a && b < c", "0 9 * * *")
+    await scheduler.schedule_create("controlled-task", "note 'a && b < c'", "0 9 * * *")
 
-    assert plistlib.loads(target.read_bytes())["ProgramArguments"] == ["/bin/bash", "-c", "a && b < c"]
+    assert plistlib.loads(target.read_bytes())["ProgramArguments"] == ["note", "a && b < c"]
 
 
 @pytest.mark.asyncio
@@ -696,11 +714,9 @@ async def test_linux_delete_keeps_the_task_whose_name_only_starts_the_same(monke
 _NOT_DELETED = "No scheduled task is called 'controlled-task', so nothing was deleted. List them first."
 
 
-def _windows_delete_runner(exists: bool, calls: list[list[str]]):
+def _windows_delete_runner(calls: list[list[str]]):
     async def run(args, **_kwargs):
         calls.append(list(args))
-        if args[:2] == ["schtasks", "/query"]:
-            return (0, "TaskName: controlled-task", "") if exists else (1, "", "ERROR: The system cannot find the file")
         return 0, "SUCCESS", ""
 
     return run
@@ -711,7 +727,8 @@ def _windows_delete_runner(exists: bool, calls: list[list[str]]):
 async def test_windows_delete_fails_for_a_name_that_matches_nothing(monkeypatch: pytest.MonkeyPatch, exists: bool):
     calls: list[list[str]] = []
     monkeypatch.setattr(scheduler, "CURRENT_PLATFORM", Platform.WINDOWS)
-    monkeypatch.setattr(scheduler, "run_command", _windows_delete_runner(exists, calls))
+    monkeypatch.setattr(scheduler, "run_command", _windows_delete_runner(calls))
+    monkeypatch.setattr(scheduler, "run_powershell", AsyncMock(return_value=_windows_answer({"found": exists})))
 
     result = await _run(ActionType.SCHEDULE_DELETE, ScheduleParams(name="controlled-task"))
 
@@ -752,7 +769,7 @@ async def test_macos_delete_fails_for_a_name_that_matches_nothing(
 @pytest.mark.parametrize(
     "crontab",
     [
-        (1, "", "no crontab for user"),
+        (1, "", "keine Crontab für diese Person"),
         (0, "0 9 * * * true # pilot-task:controlled-task-old\n", ""),
     ],
 )
@@ -761,7 +778,7 @@ async def test_linux_delete_fails_for_a_name_that_matches_nothing(monkeypatch: p
 
     async def run(args, **_kwargs):
         calls.append(list(args))
-        return crontab
+        return (0, "", "") if args == ["crontab", "-e"] else crontab  # an empty file was edited and left as it was
 
     monkeypatch.setattr(scheduler, "CURRENT_PLATFORM", Platform.LINUX)
     monkeypatch.setattr(scheduler, "run_command", run)
@@ -770,7 +787,7 @@ async def test_linux_delete_fails_for_a_name_that_matches_nothing(monkeypatch: p
 
     assert result.success is False
     assert result.error == _NOT_DELETED
-    assert all(call == ["crontab", "-l"] for call in calls)  # nothing was installed
+    assert all(call[1] in {"-l", "-e"} for call in calls)  # nothing was installed
 
 
 @pytest.mark.asyncio

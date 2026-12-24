@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { tick } from "svelte";
 import { writable } from "svelte/store";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import "../../i18n";
 
 type Handler = (method: string, params: unknown) => void;
 const mocks = vi.hoisted(() => ({ call: vi.fn(), handlers: [] as Handler[] }));

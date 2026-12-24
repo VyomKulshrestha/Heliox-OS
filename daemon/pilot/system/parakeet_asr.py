@@ -9,7 +9,7 @@ The model is about 640 MB once unpacked and is not shipped: put the folder
 ``sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8`` (encoder.int8.onnx, decoder.int8.onnx, joiner.int8.onnx,
 tokens.txt; from the sherpa-onnx GitHub releases, tag asr-models) in ``<Heliox data>/models/``, or point
 ``voice.parakeet_model_dir`` at it, and set ``voice.final_pass = "parakeet"``. Without it Whisper stays the final
-pass. sherpa-onnx is imported only when the model is loaded.
+pass. sherpa-onnx runs in the recognisers' own process (pilot.system.asr_process), never in the daemon.
 """
 
 from __future__ import annotations
@@ -154,7 +154,11 @@ class ParakeetTranscriber:
         return not missing_files(self.folder)
 
     def load(self) -> bool:
+        from pilot.system import asr_process
+
         with self._lock:
+            if self.provider != "cpu" and asr_process.recognisers().card_failed:
+                self._recognizer, self.provider, self.device_reason = None, "cpu", asr_process.CARD_REASON
             if self._recognizer is not None:
                 return True
             missing = missing_files(self.folder)
@@ -162,9 +166,7 @@ class ParakeetTranscriber:
                 self.error = f"Parakeet model files missing in {self.folder}: {', '.join(missing)}"
                 return False
             try:
-                import sherpa_onnx
-
-                self._recognizer = self._open(sherpa_onnx)
+                self._recognizer = self._open(asr_process.sherpa_onnx)
                 self.error = ""
                 # One decode of silence: the first real sentence otherwise pays for the runtime's first-run setup.
                 import numpy as np

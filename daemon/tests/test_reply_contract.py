@@ -425,11 +425,16 @@ CASES: dict[ActionType, tuple[object, str, str]] = {
     ActionType.POWER_LOCK: (PowerParams(), "", "Screen locked"),
     ActionType.POWER_LOGOUT: (PowerParams(), "", "User logout initiated"),
     ActionType.SCHEDULE_CREATE: (
-        ScheduleParams(name="backup", command="robocopy a b", schedule="daily 09:00"),
+        ScheduleParams(name="backup", command="robocopy a b", schedule={"every": "day", "at": "09:00"}),
         "backup",
-        r"Created scheduled task: backup (C:\Users\me\AppData\Roaming\heliox\backup.xml)",
+        "Created scheduled task: backup\nNext run: 2026-12-25T09:00:00",
     ),
-    ActionType.SCHEDULE_LIST: (ScheduleParams(), "", "Pilot tasks:\nbackup  daily 09:00\ncleanup  weekly"),
+    ActionType.SCHEDULE_LIST: (
+        ScheduleParams(),
+        "",
+        "Scheduled by Heliox:\n- backup: every day at 9:00, run robocopy a b\n"
+        "- cleanup: every Sunday at 3:00, run cleanup.cmd\nOther scheduled tasks:\nUpdater  N/A  Ready",
+    ),
     ActionType.SCHEDULE_DELETE: (ScheduleParams(name="backup"), "backup", "Deleted scheduled task: backup"),
     ActionType.ENV_GET: (EnvParams(name="JAVA_HOME"), "JAVA_HOME", r"JAVA_HOME=C:\Program Files\Java\jdk-21"),
     ActionType.ENV_SET: (

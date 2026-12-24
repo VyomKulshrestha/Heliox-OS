@@ -12,7 +12,7 @@ The Heliox OS UI and daemon communicate over a local WebSocket using the [JSON-R
 | Request timeout | 5 minutes |
 | Reconnect interval | 3 seconds (auto-reconnect on close) |
 
-The daemon currently registers **346 WebSocket RPC methods**. That is the API
+The daemon currently registers **348 WebSocket RPC methods**. That is the API
 surface count, not the action catalog: Heliox exposes **162 action
 types** through the guarded planner/executor system. This document names every
 registered RPC method; grouped tables are used where several methods share one
@@ -693,7 +693,7 @@ released, before there is anything to say; the daemon reads nothing about other 
 are ignored, and a load is refused when memory is short, so a second or stale window can do no harm. An unknown
 reason returns `{"status": "error"}`.
 
-#### `live_status` / `live_set` / `live_feedback` / `live_explain` (Heliox Live, `[live]`)
+#### `live_status` / `live_set` / `live_feedback` / `live_explain` / `live_consent_record` (Heliox Live, `[live]`)
 The always-on companion (`pilot.live`). Off by default; `[live] enabled` or "be my live companion" turns it on.
 Every 200 ms it decides, per correction it has noticed, whether to wait, show a card, speak, or let it go.
 
@@ -715,10 +715,22 @@ Every 200 ms it decides, per correction it has noticed, whether to wait, show a 
   Heliox's own window, as the platform reports it (`""` while Live is off or before it has looked); Settings uses it
   for "Add the app in front" to `[timeline] excluded_apps`, the apps Heliox never reads. Taking an app off that list,
   or emptying it, waits for the person's approval in the daemon's setting dialog, from any caller (`update_config`
-  returns `cancelled` when it is not approved); adding an app applies at once.
+  returns `cancelled` when it is not approved); adding an app applies at once. `app_access` is
+  `{mode, problem, reads_nothing, reads_front_window_picture, knows_windows}`: `mode` is `[live] app_mode`, `except` (every app
+  except `excluded_apps`), `only` (only `[live] only_apps`) or `""` (not chosen yet, when Live reads nothing);
+  `problem` is why the choice cannot be used (`settings_unreadable`, `unknown_mode`, `list_unreadable`,
+  `list_too_long`, and then nothing is read) or `""`; `reads_front_window_picture` says whether this system can
+  picture one window, which is then all the OCR reader reads, in either mode. Where it cannot (Linux), the OCR reader
+  reads nothing in `only`, and in `except` reads the screen only while every window on it may be read; `knows_windows`
+  says whether this system tells which windows those are (X11 does, Wayland does not, and nothing is read there). An
+  app that cannot be named is refused in either mode. `live_status {check_names: true}` adds
+  `app_access.names_front_app`, whether the system can say which app is in front. `live_status {front: true}` fills
+  `last_app` also while Live is off, with the app behind Heliox's window (`""` on Linux).
 - `live_set` takes any of `enabled`, `paused` (this session only), `level` (`quiet`, `balanced`, `proactive`),
   `read_focused_text`, `ocr_fallback`, `listen_to_speech`, `personal_timing`, `grounded_checks`, `grounded_model`
-  (an Ollama model name), `muted_kinds`, `reset_timing: true` (forget the learned pauses) and `unsnooze: <kind>`
+  (an Ollama model name), `muted_kinds`, `app_mode` (`except`, `only`), `only_apps` (up to 50 names of 1 to 80
+  characters; a change that lets Heliox read an app it could not read before waits for the person's approval, as
+  taking an app off `excluded_apps` does), `reset_timing: true` (forget the learned pauses) and `unsnooze: <kind>`
   (lift a "not now"), and returns `live_status`, whose `held_back` lists `[{kind, label, sentence, seconds_left}]`
   for the kinds "not now" holds back. Corrections from grounded checks arrive as ordinary `live_interjection` cards with kind
   `personal_fact`.
@@ -727,6 +739,10 @@ Every 200 ms it decides, per correction it has noticed, whether to wait, show a 
   shown or held back. `dismissed` on a card that is not urgent ("Not now") also holds that kind back for half an
   hour and returns `held: {kind, sentence, seconds}`, shown in the card's place with an Undo.
 - `live_explain {id?}` -> `{status, text}`: the correction, its detail and its fix, for "why?".
+- `live_consent_record` -> `{status, entries, total}`: what the person agreed Live may read, and when, newest first
+  (at most 200 of `total`). An entry is a line of `live_consent.jsonl` in the data folder: `{at, changed: [{what,
+  to?, list?, app?}], live, "screen reading", "may read", "only these apps": [...], "every app except these": [...],
+  how}`. It never holds text read from an app.
 
 Notifications: `live_interjection {id, kind, title, message, detail, evidence, fix, fix_kind, urgency, spoken,
 source, app}`, where `fix_kind` is `replace` (corrected text), `command` (a safer command) or `ask` (a request to
@@ -1364,7 +1380,8 @@ The voice bar reads it on opening and every five seconds.
   `"loading"` ("Getting ready to listen…") while the recognisers have their first inference (the listener's
   own flag, `get_stats()["hears"]`), `"fault"` with the microphone message while the microphone has a fault
   (it wins over loading), `"on"` otherwise. A recogniser that failed its warm-up still counts as done; its own
-  status says what is missing.
+  status says what is missing. Speech recognition that stopped is a `"fault"` too, with `recogniser` beside the
+  reason (the object of `voice_listener_stats`).
 - `speaks`: `"on"` when the chosen voice can make sound now: the system voice always, a local voice once
   loaded; `"loading"` ("Getting my voice ready…") while a local voice loads; `"not_loaded"` before a local
   voice's first sentence; `"system_voice"` (ok) while a failed local voice is replaced by the system voice.
@@ -2018,7 +2035,9 @@ Return the currently active application name.
 Return screen vision statistics.
 
 **Params:** `{}`
-**Result:** stats dict.
+**Result:** stats dict. `interval_seconds` is the setting. `current_interval_seconds` is the interval now: the same
+while the person is active, longer while nothing changes. `not_looking` is `"locked"` or `"display_off"` while no
+picture is taken for that reason, else `""`.
 
 #### `screen_vision_toggle`
 Start or stop the screen vision agent.
@@ -2124,6 +2143,21 @@ when the listener is off too. `last_voiced_seconds` is the voice in the last utt
 trailing silence. `follow_up_counts` is `{ "since": "YYYY-MM-DD", "taken": n, "at_least_1": n, "at_least_2": n,
 "at_least_3": n }`: follow-ups Heliox took, and how many came after at least 1, 2 or 3 utterances the listener left
 out since Heliox last spoke. Four numbers and a day, kept on this computer only (pilot.conversation.follow_up_counts).
+`recogniser` is present when the listener is off too: `{ "stopped": false }`, or, once the process the local speech
+recognisers run in (`pilot.system.asr_process`) has crashed or hung twice within a day,
+`{ "stopped": true, "message": "...", "detail": "...", "advice": "...", "at": 1766534400.0 }`: the sentence the person
+sees, what happened with the versions of the packages involved, what to try, and when (Unix time).
+
+While listening, a stop arrives as `voice_status`: `"hearing_loading"` with "Speech recognition stopped. Starting it
+again…" when it is started again (then `"hearing_ready"`), or `"recogniser_stopped"` with `message`, `detail`, `advice`
+and `new` (false when the stop was remembered from an earlier start of Heliox) when it stays stopped.
+
+#### `voice_recogniser_retry`
+The person's "Try again" after speech recognition stopped: one more try, at once when listening is on. A further stop
+within a day leaves it stopped again.
+
+**Params:** `{}`
+**Result:** `{ "status": "ok", "message": "Starting speech recognition again." }`
 
 #### `voice_follow_up_counts_reset`
 Start the follow-up counts again from zero, from today.
@@ -4119,8 +4153,9 @@ audio still ahead of it plus the line's latency) and `envelope`.
 
 - `seconds`: the piece's length (null for the system voice, which plays by itself).
 - `lead_ms`: the daemon's estimate of the time from `sent_ms` to the piece's
-  first sample at the speaker: the output line's latency, or the device's own
-  figure for the first block after the line opened. Null when unknown.
+  first sample at the speaker: the latency the open output line reports, or the
+  device's own figure for the first block after the line opened (never on
+  Windows through WASAPI, where that figure is 0). Null when unknown.
 - `sent_ms`: wall-clock milliseconds when the piece was handed over.
 - `mouth`: what moves a face's mouth.
   - `"visemes"`: `visemes` is a list of `[shape, start_ms, end_ms]` from 0 to the

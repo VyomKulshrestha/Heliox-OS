@@ -89,6 +89,9 @@ export interface PilotSettings {
     grounded_checks?: boolean;
     grounded_model?: string;
     muted_kinds: string[];
+    /** Which apps Heliox may read by itself: "except" (all but the timeline's list), "only", or "" (not chosen). */
+    app_mode?: string;
+    only_apps?: string[];
   };
   typed_decision: {
     enabled: boolean;
@@ -142,6 +145,8 @@ export interface PilotSettings {
     tts_engine: string;
     tts_voice: string;
     light_on_small_memory?: boolean;
+    /** Windows only: how Heliox's voice reaches the speakers. Absent means "auto". */
+    output_interface?: "auto" | "wasapi" | "classic";
     /** Heliox says things out loud; off, everything stays text and no voice is loaded. Absent means on. */
     speak_aloud?: boolean;
     engine_suggestion_dismissed?: boolean;
@@ -265,6 +270,8 @@ const defaultSettings: PilotSettings = {
     grounded_checks: false,
     grounded_model: "qwen3.5:4b",
     muted_kinds: [],
+    app_mode: "",
+    only_apps: [],
   },
   typed_decision: {
     enabled: false,

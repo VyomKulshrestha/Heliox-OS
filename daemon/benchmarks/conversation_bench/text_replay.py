@@ -38,7 +38,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import bench_root, machine, stack
+from . import bench_root, machine, stack, tail
 
 VOICE_FLOOR_S = 0.45
 VOICE_PER_WORD_S = 0.03
@@ -215,7 +215,7 @@ def summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
         values = sorted(r[key] for r in rows if r.get(key) is not None)
         if values:
             out[key] = {"median": round(statistics.median(values), 3), "min": values[0], "max": values[-1],
-                        "n": len(values)}  # fmt: skip
+                        "p90": tail.p90(values), "n": len(values)}  # fmt: skip
     out["first piece"] = {kind: sum(r.get("first_piece") == kind for r in rows) for kind in ("hold", "content")}
     for key in ("output_tokens", "reply_chars", "first_sentence_words"):
         values = sorted(r[key] for r in rows if r.get(key) is not None)

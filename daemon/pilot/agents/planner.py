@@ -289,6 +289,15 @@ ENVIRONMENT VARIABLES:
 - env_set Params: {{"name": "MY_VAR", "value": "hello", "persistent": false}}
 - env_list Params: {{"name": "optional-prefix-filter"}}
 
+SYSTEM SCHEDULE (this computer's own scheduler starts one program later, also while Heliox is closed):
+- schedule_create — Params: {{"name": "nightly-backup", "command": "C:\\\\path\\\\backup.cmd", "schedule": {{"every": "day",
+  "at": "21:30"}}}}. "schedule" is exactly one of: {{"every": "once", "date": "2027-03-05", "at": "09:00"}},
+  {{"every": "minutes", "count": 30}}, {{"every": "hours", "count": 2}}, {{"every": "day", "at": "21:30"}}, {{"every":
+  "week", "on": ["mon", "wed"], "at": "18:05"}}, {{"every": "month", "day": 31, "at": "06:00"}} (a month without that
+  day is skipped). "at" is 24-hour local time. Write the schedule asked for, never a near one: Heliox says when it
+  can't be set. "command" is one program and its arguments: no pipes, redirects, variables or wildcards.
+- schedule_delete — Params: {{"name": "nightly-backup"}}
+
 OPEN URL / APP / NOTIFY:
 - open_url Params: {{"url": "https://example.com"}} -- ONLY opens in user's external browser window. CANNOT READ TEXT.
 - open_application Params: {{"name": "app-name", "args": []}}
@@ -955,6 +964,19 @@ def _mcp_tool_params(params: dict[str, Any]) -> dict[str, Any]:
 
 # Seconds a Windows script running slow system commands (systeminfo, wmic, tasklist...) is given.
 SLOW_SCRIPT_TIMEOUT = 180
+
+
+def _schedule_refused(actions: list[Action]) -> str:
+    """Why the first system schedule of a plan cannot be set up on this computer, or ""."""
+    from pilot.system.scheduler import schedule_refusal
+
+    for action in actions:
+        if action.action_type == ActionType.SCHEDULE_CREATE and isinstance(action.parameters, ScheduleParams):
+            step = action.parameters
+            refused = schedule_refusal(step.name, step.command, step.schedule)
+            if refused:
+                return refused if len(actions) == 1 else f"{refused} I haven't started the other steps."
+    return ""
 
 
 class Planner:
@@ -1998,6 +2020,11 @@ class Planner:
                 raw_input=user_input,
             )
 
+        refused = _schedule_refused(actions)
+        if refused:
+            # Said before any card is shown: nothing of the plan has started, and no other schedule is put in its place.
+            return ActionPlan(actions=[], explanation=refused, raw_input=user_input)
+
         return ActionPlan(actions=actions, explanation=explanation, raw_input=user_input)
 
     # ------------------------------------------------------------------
@@ -2564,7 +2591,7 @@ class Planner:
                 p["name"] = target
 
         # Schedule
-        if action_type == ActionType.SCHEDULE_DELETE and "name" not in p and target:
+        if action_type in (ActionType.SCHEDULE_CREATE, ActionType.SCHEDULE_DELETE) and "name" not in p and target:
             p["name"] = target
 
         # Window

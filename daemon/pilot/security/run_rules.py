@@ -32,6 +32,7 @@ A = ActionType
 # ── 1. Code and commands ──
 
 ISOLATED_ONLY = "isolated_only"  # runs only in an isolating backend; refused anywhere else
+LONG_COMMAND = 150  # characters: the most of a scheduled command that its card sentence quotes
 ASKS_EVERY_TIME = "asks_every_time"  # the card shows the code or command and asks every time
 INSTALLED = "installed"  # code the person installed (a skill, a plugin, an MCP server); the step passes arguments
 ASKS = "asks"  # a card by its tier (SYSTEM_MODIFY), with the package or settings named
@@ -264,7 +265,13 @@ def asks_every_time_reason(action: Any, *, type_lines: bool = True) -> str:
             "programs or change settings with your own access."
         )
     if kind == A.SCHEDULE_CREATE:
-        return "The system will run this command by itself on its schedule, outside Heliox, until the task is removed."
+        line = (
+            "The system will run this command by itself on its schedule, in this computer's local time, outside "
+            "Heliox, until the task is removed."
+        )
+        command = " ".join(str(getattr(action.parameters, "command", "") or "").split())
+        # The card's sentence names a long command by its program; the person approves the whole of it.
+        return f"{line} The whole command: {command}" if len(command) > LONG_COMMAND else line
     if kind == A.REGISTRY_WRITE:
         key = str(getattr(action.parameters, "key_path", "") or "")
         folded = key.replace("\\", "/").replace(":", "").casefold()  # "HKCU:\Environment" too

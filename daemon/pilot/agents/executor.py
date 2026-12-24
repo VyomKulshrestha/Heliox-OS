@@ -1054,48 +1054,23 @@ class Executor:
 
         errors = self._validator.validate_plan(plan)
         if errors:
-            # Check if ALL actions are bad — if so, reject
-            # Otherwise, filter out the bad actions and continue with the good ones
-            bad_indices = set()
-            for err in errors:
-                # Extract action index from error like "Action [6]: ..."
-                import re as _re
+            from pilot.agents.left_out import not_started, steps_left_out
 
-                m = _re.search(r"Action \[(\d+)\]", err)
-                if m:
-                    bad_indices.add(int(m.group(1)))
-
-            if bad_indices and len(bad_indices) < len(plan.actions):
-                # Some actions are good — remove bad ones and continue
-                good_actions = [a for i, a in enumerate(plan.actions) if i not in bad_indices]
-                if good_actions:
-                    logger.warning(
-                        "Validation: removing %d bad actions (indices %s), keeping %d good ones",
-                        len(bad_indices),
-                        bad_indices,
-                        len(good_actions),
-                    )
-                    plan.actions = good_actions
-                else:
-                    return [
-                        ActionResult(
-                            action=plan.actions[0],
-                            success=False,
-                            error=f"Validation failed: {'; '.join(errors)}",
-                            executed=False,
-                            skip_reason="validation_failed",
-                        )
-                    ]
-            else:
-                return [
-                    ActionResult(
-                        action=plan.actions[0],
-                        success=False,
-                        error=f"Validation failed: {'; '.join(errors)}",
-                        executed=False,
-                        skip_reason="validation_failed",
-                    )
-                ]
+            # Whoever could name the step to the person has done so and left it out before this (the approval card).
+            # Here nobody was told, so no step runs: a plan is never quietly one step shorter.
+            logger.warning("Validation: the plan does not start: %s", "; ".join(errors))
+            left = steps_left_out(self._validator, plan.actions)
+            if left:
+                return not_started(plan.actions, left)
+            return [
+                ActionResult(
+                    action=plan.actions[0],
+                    success=False,
+                    error=f"Validation failed: {'; '.join(errors)}",
+                    executed=False,
+                    skip_reason="validation_failed",
+                )
+            ]
 
         if dry_run or self._config.security.dry_run:
             return await self._execute_dry_run(plan, plan_id, on_action_start, on_action_complete)
@@ -2263,9 +2238,14 @@ class Executor:
     # ======================================================================
 
     async def _exec_schedule_create(self, action: Action) -> str:
-        from pilot.system.scheduler import schedule_create
+        from pilot.system.schedule_form import blocked_refusal
+        from pilot.system.scheduler import on_windows, schedule_create
 
         params: ScheduleParams = action.parameters  # type: ignore[assignment]
+        # Asked again here, as the list may have changed since the plan was checked.
+        blocked = blocked_refusal(params.command, self._config.restrictions.blocked_commands, windows=on_windows())
+        if blocked:
+            raise ValueError(blocked)
         return await schedule_create(params.name, params.command, params.schedule)
 
     async def _exec_schedule_list(self, action: Action) -> str:

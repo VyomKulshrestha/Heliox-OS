@@ -627,9 +627,20 @@ class ScheduleParams(BaseModel):
     """For scheduled task management."""
 
     name: str = ""
-    command: str = ""
-    schedule: str = ""  # cron expression or Windows task schedule
+    command: str = ""  # one program with its arguments; no shell reads it
+    schedule: dict[str, Any] | str = ""  # a form of pilot.system.schedule_form; a text it cannot read stays a text
     task_id: str | None = None  # for delete
+    # Set when the name was looked up before the card (pilot.system.scheduler.look_up_names): never from a plan.
+    _replaces: bool = PrivateAttr(default=False)
+
+    @field_validator("schedule", mode="before")
+    @classmethod
+    def _one_form(cls, value: Any) -> Any:
+        # Steps stored by earlier versions hold a crontab timing or a schtasks text: the same form when it has one
+        # meaning. Anything else is kept as written, and the validator refuses it in words.
+        from pilot.system.schedule_form import canonical
+
+        return canonical(value)
 
 
 class EnvParams(BaseModel):

@@ -61,6 +61,11 @@ STORES: dict[str, tuple[str, str, str]] = {
         "live_timing.json",
         "How long you pause mid-sentence (numbers only, no text), so Heliox waits for a real break.",
     ),
+    "live_consent": (
+        "What Live may read, and when you agreed",
+        "live_consent.jsonl",
+        "Each time Live, its screen reading or its list of apps changed. Never any text it read.",
+    ),
     "habits": ("Habits", "habits.json", "When you logged each habit."),
     "focus_history": ("Focus history", "focus_history.json", "When each focus session started and ended."),
     "todos": ("To-do list", "todos.json", "Things on your list, done or not."),
@@ -92,6 +97,8 @@ BACKUP_FILES = (
     "focus_distractions.json",
     "quiet_hours.json",
 )
+# In a backup for the person to keep, but never restored: it says what was agreed on the computer that wrote it.
+BACKUP_ONLY_FILES = ("live_consent.jsonl",)
 FORGET_REQUEST = re.compile(
     r"^(?:please )?(?:forget|delete|erase|remove) (?:my |the )?(?:activity|timeline|what i did|what i was doing)"
     r"(?: from| for| in)? (?P<when>.+)$"
@@ -172,7 +179,7 @@ def create_backup(data_dir: Path, target_dir: Path, *, include_timeline: bool = 
     path = target_dir / f"{BACKUP_PREFIX}{datetime.now().strftime('%Y%m%d-%H%M%S')}.zip"
     with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         archive.writestr("FORMAT", BACKUP_FORMAT)
-        for name in BACKUP_FILES:
+        for name in (*BACKUP_FILES, *BACKUP_ONLY_FILES):
             source = data_dir / name
             if source.is_file():
                 archive.write(source, name)
@@ -240,6 +247,8 @@ def restore_backup(data_dir: Path, target_dir: Path, name: str) -> list[str]:
                 if not target.exists():  # never overwrite a receipt this computer already holds
                     _write_atomic(target, archive.read(receipt_name))
             restored.append(f"{len(receipt_names)} receipts")
+        if any(name_in_zip in names for name_in_zip in BACKUP_ONLY_FILES):
+            restored.append("what Live may read (left out: this computer keeps its own record)")
         if "timeline/timeline.db" in names:
             restored.append("timeline (left out: restore it by hand while Heliox is stopped)")
     return restored

@@ -444,10 +444,11 @@ def test_a_focused_field_in_chrome_is_found_by_asking_the_app_not_by_walking_its
     assert L.AtspiClient(ChromeBus(ui=3, collection=False), clock=Clock()).focused() == (CHROME, "/page/message")
 
 
-def test_chrome_is_asked_for_attributes_once_so_it_puts_the_page_in_the_tree():
+def test_chrome_is_asked_for_attributes_once_so_it_puts_the_page_in_the_tree(monkeypatch):
     # CI on 052f815 (desktop switch on, no flag): the window's only child was the null object, asking it for the
     # focused element answered nothing in 0.00 s, and the walk saw 2 objects. Chromium builds the page's tree once an
     # assistive tool asks an object for its attributes, which the reader now does once per app.
+    monkeypatch.setattr(L, "comm_name", lambda pid: "chrome")
     bus = ChromeBus(asleep=True)
     client = L.AtspiClient(bus, clock=Clock())
     assert client.focused() == (CHROME, "/page/message")
@@ -495,6 +496,7 @@ def test_an_excluded_apps_window_is_not_asked_until_the_person_allows_it(monkeyp
 
     excluded = ["google chrome"]
     monkeypatch.setattr(focused_text_policy, "_excluded_source", lambda: excluded)
+    monkeypatch.setattr(L, "comm_name", lambda pid: "chrome")
     bus = ChromeBus(asleep=True)
     clock = Clock()
     client = L.AtspiClient(bus, clock=clock)

@@ -4,7 +4,8 @@ When the person turns it on, the screen-awareness loop hands each observation (t
 active app and its window title) to this timeline, which merges them into spans:
 "Code, server.py - Heliox, 14:02-14:37". Only names and titles are kept: never
 pixels and never screen text. Password managers and private browsing windows are
-skipped, recording can be paused, and spans older than ``retention_days`` are
+skipped, and so is every app outside the person's choice of apps Heliox may read
+(``focused_text_policy.AppAccess``); recording can be paused, and spans older than ``retention_days`` are
 deleted. The database lives under ``DATA_DIR/timeline``, which actions may not read
 or change, so the timeline is reachable only through the person's own questions in
 Settings or by voice ("what was I working on yesterday afternoon?").
@@ -22,10 +23,13 @@ import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from pilot.live.focused_text_policy import never_read
+from pilot.live.focused_text_policy import AppAccess
 from pilot.system.app_names import app_label
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 # Gaps longer than this end a span (screen off, machine asleep, an excluded window).
 MAX_GAP_SECONDS = 120.0
@@ -122,10 +126,12 @@ def parse_when(text: str, now: datetime) -> tuple[float, float, str]:
 class ActivityTimeline:
     """Stores app and window-title spans in a local SQLite database."""
 
-    def __init__(self, db_path: Path, *, config: Any = None) -> None:
+    def __init__(self, db_path: Path, *, config: Any = None, access: Callable[[], AppAccess] | None = None) -> None:
         self._db_path = Path(db_path)
         # A TimelineConfig, or a function returning the current one, read on every call.
         self._config = config
+        # Which apps Heliox may read by itself, read on every check; without it, the config's own list of apps.
+        self._access = access
         self._lock = threading.Lock()
         self._conn: sqlite3.Connection | None = None
         self._open: _OpenSpan | None = None
@@ -153,17 +159,19 @@ class ActivityTimeline:
         return self.paused_until
 
     def excludes(self, app: str, title: str) -> bool:
-        """Whether a window belongs to an excluded app or a private browsing window."""
+        """Whether a window is a private browsing window or outside the apps the person lets Heliox read."""
         return self._excluded(app, title)
 
     def _excluded(self, app: str, title: str) -> bool:
         text = f"{app} {title}".lower()
         if any(marker in text for marker in ALWAYS_EXCLUDED_MARKERS):
             return True
-        apps = self._setting("excluded_apps", DEFAULT_EXCLUDED_APPS) or []
         # The same rule Live uses: password managers and the system's credential stores always, and the person's
-        # list matched the same way, so one list means the same thing in both places.
-        return never_read(app, title, [str(name) for name in apps])
+        # choice of apps, in either mode, so one choice means the same thing in both places.
+        if self._access is not None:
+            return self._access().refuses(app, title)
+        apps = self._setting("excluded_apps", DEFAULT_EXCLUDED_APPS) or []
+        return AppAccess(excluded=tuple(str(name) for name in apps)).refuses(app, title)
 
     # ------------------------------------------------------------------ storage
 

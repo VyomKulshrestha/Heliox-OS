@@ -1,4 +1,4 @@
-"""Screen Vision Agent — continuous computer-vision loop for screen awareness.
+"""Screen Vision Agent — a paced computer-vision loop for screen awareness.
 
 Takes periodic screenshots, detects the active application, and
 maintains a context buffer so the planner knows what the user is
@@ -6,7 +6,8 @@ currently looking at.  When the user says "summarize this" or
 "close that", the agent already knows the target.
 
 Architecture:
-  1. CaptureLoop:   Takes a screenshot every N seconds (default: 2)
+  1. CaptureLoop:   Takes a screenshot every N seconds (default: 3) while the person is active, less often once
+                    nothing changes, and none while the screen is locked or off (pilot.system.screen_pace)
   2. AppDetector:    Identifies the active window/app via OS APIs
   3. DiffEngine:     Compares consecutive screenshots to detect changes
   4. ContextBuffer:  Maintains a rolling buffer of recent screen states
@@ -27,17 +28,20 @@ import logging
 import subprocess
 import sys
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from io import BytesIO
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from pilot.config import SCREENSHOTS_DIR
+from pilot.live.focused_text_policy import AppAccess
+from pilot.system import window_picture
 from pilot.timeouts import bounded
 
 if TYPE_CHECKING:
     from pilot.models.router import ModelRouter
+    from pilot.system.screen_pace import LoopPace, ScreenPace
 
 logger = logging.getLogger("pilot.agents.screen_vision")
 
@@ -45,6 +49,7 @@ MIN_CAPTURE_INTERVAL_SECONDS = 0.5
 MAX_CAPTURE_INTERVAL_SECONDS = 60.0
 ACTIVE_TASK_OCR_TIMEOUT_SECONDS = 12.0
 ACTIVE_TASK_OCR_MAX_CHARS = 1600
+REQUEST_LOOK_TIMEOUT_SECONDS = 1.0
 
 
 def _world_embedding_from_frame(frame: Any) -> list[float]:
@@ -109,9 +114,8 @@ class ScreenContext:
             return "No screen context available."
 
         current = self.states[-1]
-        lines = [
-            f'Currently viewing: {current.active_app} — "{current.active_window_title}"',
-        ]
+        viewing = f'{current.active_app} — "{current.active_window_title}"' if current.active_app else "not known"
+        lines = [f"Currently viewing: {viewing}"]
         if current.description:
             lines.append(f"Content: {current.description}")
 
@@ -161,6 +165,7 @@ class ScreenVisionAgent:
         capture_timeout_seconds: float = DISPLAY_OFF_TIMEOUT_DEFAULT,
         max_consecutive_timeouts: int = MAX_CONSECUTIVE_TIMEOUTS_DEFAULT,
         auto_resume_after_seconds: float = AUTO_RESUME_AFTER_SECONDS_DEFAULT,
+        pace: ScreenPace | None = None,
     ) -> None:
         self._model = model_router
         self._context = ScreenContext()
@@ -169,6 +174,14 @@ class ScreenVisionAgent:
         self._running = False
         self._interval_seconds: float = 3.0
         self._state_observer: Any = None
+        # Which windows the loop must not look at, and which a step the person asked for must not either: the person's
+        # choice of apps, or without one the fixed rules (focused_text_policy.AppAccess).
+        self._refuses: Any = pace.refuses if pace is not None else AppAccess().refuses
+        self._never: Any = pace.never if pace is not None else AppAccess().never
+        # When the loop looks (pilot.system.screen_pace). None: every interval, whatever happens on the screen.
+        self._pace: LoopPace | None = pace.loop() if pace is not None else None
+        self._last_window: tuple[str, str] | None = None
+        self._told_stopped = False
         self._last_hash: str = ""
         self._screenshot_dir = SCREENSHOTS_DIR
         self._enable_llm_describe = False
@@ -206,9 +219,18 @@ class ScreenVisionAgent:
         self._consecutive_timeouts = 0
         self._paused = False
         self._last_active_timestamp = time.time()
+        if self._pace is not None:
+            self._pace.reset()
         self._screenshot_dir.mkdir(parents=True, exist_ok=True)
         self._task = asyncio.create_task(self._capture_loop())
         logger.info("Screen vision started (every %.1fs, describe=%s)", self._interval_seconds, enable_describe)
+
+    def remove_leftover_picture(self) -> None:
+        """Earlier versions left their last picture of the screen in the screenshots folder when ``mss`` was missing."""
+        try:
+            (self._screenshot_dir / "_latest.png").unlink(missing_ok=True)
+        except OSError:
+            logger.warning("An old picture of the screen could not be removed", exc_info=True)
 
     async def stop(self) -> None:
         """Stop the monitoring loop."""
@@ -227,8 +249,8 @@ class ScreenVisionAgent:
         return self._running
 
     def is_paused(self) -> bool:
-        """Whether the agent has paused due to repeated capture timeouts."""
-        return self._paused
+        """Whether the agent is not looking: capture timed out repeatedly, or the screen is locked or off."""
+        return self._paused or bool(self._not_looking())
 
     def pause(self) -> None:
         """Gracefully pause the capture loop."""
@@ -244,15 +266,45 @@ class ScreenVisionAgent:
             self._paused = False
             logger.info("Screen vision resumed")
 
+    def _not_looking(self) -> str:
+        """Why the loop takes no pictures now ("locked", "display_off"), or ""."""
+        return self._pace.stopped if self._pace is not None else ""
+
+    async def _until_due(self, pace: LoopPace) -> None:
+        while True:
+            # Paused after timeouts: the poll keeps its own interval and does not grow.
+            base = max(self._interval_seconds, PAUSED_POLL_INTERVAL) if self._paused else self._interval_seconds
+            most = base if self._paused else None
+            if await pace.due(base, most):
+                self._told_stopped = False
+                return
+            if pace.stopped and not self._told_stopped:
+                self._told_stopped = True
+                if self._state_observer is not None:
+                    try:
+                        await asyncio.to_thread(self._state_observer, "", "")  # nothing is in front: the span ends
+                    except Exception:
+                        logger.debug("Screen state observer failed", exc_info=True)
+            await asyncio.sleep(pace.nap(base, most))
+
+    def _changed_since_last_look(self, state: ScreenState) -> bool:
+        window = (state.active_app, state.active_window_title)
+        before, self._last_window = self._last_window, window
+        return state.changed_from_last or window != before
+
     async def _capture_loop(self) -> None:
         """Main capture loop with timeout and display-off handling."""
         while self._running:
+            changed = False
+            if self._pace is not None:
+                await self._until_due(self._pace)
             try:
                 state = await bounded(
-                    self._capture_state(),
+                    self._capture_state(self._refuses),
                     timeout=self._capture_timeout,
                 )
                 self._context.add(state)
+                changed = self._changed_since_last_look(state)
                 if self._state_observer is not None:
                     try:
                         await asyncio.to_thread(self._state_observer, state.active_app, state.active_window_title)
@@ -282,26 +334,57 @@ class ScreenVisionAgent:
             except Exception:
                 logger.debug("Screen capture error", exc_info=True)
 
+            if self._pace is not None:
+                self._pace.looked(changed, wait_from_now=True)
+                continue
             if self._paused:
                 cap_sleep = max(self._interval_seconds, PAUSED_POLL_INTERVAL)
             else:
                 cap_sleep = self._interval_seconds
             await asyncio.sleep(cap_sleep)
 
-    async def _capture_state(self) -> ScreenState:
-        """Capture current screen state."""
+    async def _capture_state(self, gate: Any = None) -> ScreenState:
+        """Capture current screen state. For a window ``gate`` refuses, an empty state: no name, title or picture.
+
+        Without ``gate`` a step the person asked for is looking. It learns which app is in front, and for an app Heliox
+        never reads that is all: no title, which would go to the planner, and no picture.
+
+        The picture of the screen is compared with the one before and thrown away. Its 16 by 16 reduction is passed on
+        (``get_world_observation``) only when no refused window was on the screen before or after it was taken."""
         # Run blocking OS calls in a thread to avoid starving the event loop
         app, title = await asyncio.to_thread(_get_active_window)
+        if gate is not None and gate(app, title):
+            return ScreenState(timestamp=datetime.now(UTC).isoformat())
+        if gate is None and self._never(app, title):
+            return ScreenState(timestamp=datetime.now(UTC).isoformat(), active_app=app)
+        off_limits = gate or self._never
+        clear = await asyncio.to_thread(window_picture.nothing_refused_in_sight, off_limits)
         async with self._capture_lock:
-            previous_hash = self._last_hash
+            previous_hash, previous_frame = self._last_hash, self._last_frame_array
             self._current_world_embedding = []
             self._current_screen_bounds = None
-            screen_hash = await self._capture_screenshot_hash()
+            now, kept = ("", ""), False
+            try:
+                screen_hash = await self._capture_screenshot_hash()
+                now = await asyncio.to_thread(_get_active_window)
+                kept = not off_limits(app, title) and not off_limits(*now)
+            finally:
+                if not kept:
+                    # An app Heliox may not read came to the front meanwhile (or the look failed): nothing of this
+                    # picture stays, not even for the next comparison.
+                    self._last_hash, self._last_frame_array = previous_hash, previous_frame
+                    self._current_world_embedding, self._current_screen_bounds = [], None
+            if not kept:
+                name = now[0] if gate is None else ""  # a step the person asked for learns the app in front now
+                return ScreenState(timestamp=datetime.now(UTC).isoformat(), active_app=name)
 
             # The screenshot helper updates _last_hash while computing frame deltas.
             # Compare against the fingerprint from before capture, not that new value.
             changed = bool(screen_hash) and screen_hash != previous_hash
             self._last_hash = screen_hash
+            embedding, bounds = list(self._current_world_embedding), self._current_screen_bounds
+        if embedding and not (clear and await asyncio.to_thread(window_picture.nothing_refused_in_sight, off_limits)):
+            embedding, bounds = [], None
 
         state = ScreenState(
             timestamp=datetime.now(UTC).isoformat(),
@@ -309,8 +392,8 @@ class ScreenVisionAgent:
             active_window_title=title,
             screen_hash=screen_hash,
             changed_from_last=changed,
-            world_embedding=list(self._current_world_embedding),
-            screen_bounds=self._current_screen_bounds,
+            world_embedding=embedding,
+            screen_bounds=bounds,
         )
 
         # Optional metadata-only description; raw pixels are not sent to a model.
@@ -384,16 +467,19 @@ class ScreenVisionAgent:
             return self._last_hash
 
     def _sync_fallback_screenshot_hash(self) -> str:
-        """Synchronous fallback screenshot hash using MSE delta."""
+        """Synchronous fallback screenshot hash using MSE delta. The system's own tool needs a file to write to: it is in
+        a folder made for this one picture and removed with it, whatever happens."""
+        import shutil
         import subprocess
+        import tempfile
         import uuid
 
         import numpy as np
         from PIL import Image
 
         os_name = sys.platform
-        tmp_path = self._screenshot_dir / "_latest.png"
-        tmp_path.unlink(missing_ok=True)  # Clears the old screenshot to prevent false 0 MSE
+        folder = Path(tempfile.mkdtemp(prefix="pilot_screen_"))
+        tmp_path = folder / "screen.png"
         try:
             if os_name == "win32":
                 ps_cmd = f"""
@@ -411,7 +497,8 @@ class ScreenVisionAgent:
                 subprocess.run(["scrot", str(tmp_path)], capture_output=True, timeout=5)
 
             if tmp_path.exists():
-                pil_img = Image.open(tmp_path).resize((64, 64)).convert("L")
+                with Image.open(tmp_path) as picture:
+                    pil_img = picture.resize((64, 64)).convert("L")
                 current_frame = np.array(pil_img, dtype=np.float32)
                 self._current_world_embedding = _world_embedding_from_frame(current_frame)
 
@@ -430,6 +517,8 @@ class ScreenVisionAgent:
 
         except Exception:
             logger.debug("Fallback screenshot failed", exc_info=True)
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
         return ""
 
     async def _describe_screen(self, state: ScreenState) -> str:
@@ -447,9 +536,19 @@ class ScreenVisionAgent:
         current = self._context.current()
         return current.active_app if current else ""
 
+    def _for_a_model(self) -> str:
+        """The summary, without what an app Heliox never reads left in it before it was put on the list."""
+        states = [
+            replace(state, active_app="", active_window_title="", description="")
+            if self._never(state.active_app, state.active_window_title) and state.active_window_title
+            else state
+            for state in self._context.states
+        ]
+        return ScreenContext(states=states).summary()
+
     def get_context_for_planner(self) -> str:
         """Return screen context formatted for planner injection."""
-        return self._context.summary()
+        return self._for_a_model()
 
     def get_recent_text_context(self, *, max_age_seconds: float = 5.0) -> str:
         """Return only a fresh, running screen summary for secondary review."""
@@ -460,10 +559,11 @@ class ScreenVisionAgent:
             age = (datetime.now(UTC) - datetime.fromisoformat(current.timestamp)).total_seconds()
         except (TypeError, ValueError):
             return ""
-        return self._context.summary() if 0 <= age <= max_age_seconds else ""
+        return self._for_a_model() if 0 <= age <= max_age_seconds else ""
 
     def get_world_observation(self, *, max_age_seconds: float = 5.0) -> dict[str, Any] | None:
         """Return only a fresh in-memory visual feature for shadow prediction."""
+        self._note_activity()  # asked for just before an action: the loop follows what Heliox does at its fast interval
         current = self._context.current()
         if not self._running or self._paused or current is None or not current.world_embedding:
             return None
@@ -489,7 +589,14 @@ class ScreenVisionAgent:
         """
         if not self._running or self._paused:
             return None
-        return await bounded(asyncio.to_thread(self._sync_world_feature), timeout=self._capture_timeout)
+        return await bounded(asyncio.to_thread(self._feature_without_never_read_apps), timeout=self._capture_timeout)
+
+    def _feature_without_never_read_apps(self) -> dict[str, Any] | None:
+        """The feature, or None while an app Heliox never reads has a window on the screen."""
+        if not window_picture.nothing_refused_in_sight(self._never):
+            return None
+        feature = self._sync_world_feature()
+        return feature if window_picture.nothing_refused_in_sight(self._never) else None
 
     @staticmethod
     def _sync_world_feature() -> dict[str, Any] | None:
@@ -511,6 +618,24 @@ class ScreenVisionAgent:
                 "height": monitor["height"],
             }
 
+    def _note_activity(self) -> None:
+        if self._pace is not None:
+            self._pace.shared.note_activity()
+
+    async def ready_for_request(self) -> None:
+        """The person asked for something: the loop goes back to its fast interval, and when it had slowed down one
+        look is taken now, so what the planner reads is no older than it would have been."""
+        if self._pace is None or not self._running or self._paused:
+            return
+        slowed = self._pace.slowed
+        self._note_activity()
+        if not slowed or self._pace.stopped:
+            return
+        try:
+            self._context.add(await bounded(self._capture_state(self._refuses), timeout=REQUEST_LOOK_TIMEOUT_SECONDS))
+        except Exception:
+            logger.debug("No fresh look for the request", exc_info=True)
+
     async def observe_now(self) -> ScreenState:
         """Capture fresh foreground state for an active reasoning loop.
 
@@ -518,6 +643,7 @@ class ScreenVisionAgent:
         control cannot wait for that cadence after opening a window or clicking
         a control, so task loops request one bounded observation explicitly.
         """
+        self._note_activity()
         state = await bounded(self._capture_state(), timeout=self._capture_timeout)
         self._context.add(state)
         self._consecutive_timeouts = 0
@@ -528,14 +654,16 @@ class ScreenVisionAgent:
         """Read bounded local OCR only when an active task explicitly requests it.
 
         The periodic monitor never calls this method. OCR text is returned to
-        the active planner, not stored in the rolling screen context.
+        the active planner, not stored in the rolling screen context. While an app
+        Heliox never reads has a window on the screen, only the window in front is
+        read, and nothing where one window cannot be pictured. Where the system does
+        not say which windows are there (Wayland), the whole screen is read.
         """
         if not self._running or self._paused:
             return ""
-        from pilot.system.vision import screen_ocr
 
         try:
-            text = await bounded(screen_ocr(), timeout=ACTIVE_TASK_OCR_TIMEOUT_SECONDS)
+            text = await bounded(self._text_for_a_task(), timeout=ACTIVE_TASK_OCR_TIMEOUT_SECONDS)
         except Exception:
             logger.debug("Active-task OCR unavailable", exc_info=True)
             return ""
@@ -543,12 +671,30 @@ class ScreenVisionAgent:
             return ""
         return text.strip()[:ACTIVE_TASK_OCR_MAX_CHARS]
 
+    async def _text_for_a_task(self) -> str:
+        from pilot.system.vision import screen_ocr
+
+        picture = None
+        if window_picture.knows_windows() and not await asyncio.to_thread(
+            window_picture.nothing_refused_in_sight, self._never
+        ):
+            picture = await asyncio.to_thread(window_picture.front_window_picture, self._never)
+            if not picture:
+                return ""
+        text = await (screen_ocr(picture=picture) if picture else screen_ocr())
+        return "" if self._never(*await asyncio.to_thread(_get_active_window)) else text
+
     def get_stats(self) -> dict[str, Any]:
         """Return vision agent statistics."""
         return {
             "running": self._running,
             "paused": self._paused,
             "interval_seconds": self._interval_seconds,
+            # The interval now, longer than the setting while nothing changes, and why no picture is taken, if so.
+            "current_interval_seconds": (
+                self._pace.interval(self._interval_seconds) if self._pace is not None else self._interval_seconds
+            ),
+            "not_looking": self._not_looking(),
             "buffer_size": len(self._context.states),
             "llm_describe_enabled": self._enable_llm_describe,
             "current": self._context.current().to_dict() if self._context.current() else None,
@@ -683,16 +829,22 @@ def _get_active_window_windows() -> tuple[str, str]:
         app_name = process.name().replace(".exe", "")
         return (app_name, title)
     except ImportError:
-        # Fallback using ctypes
+        # Fallback using ctypes. The app is named by its process, never from the title, which a page or a document sets.
+        from ctypes import wintypes
+
+        from pilot.system.desktop_observe import process_name
+
         user32 = ctypes.windll.user32  # type: ignore[attr-defined]
+        user32.GetForegroundWindow.restype = wintypes.HWND
         hwnd = user32.GetForegroundWindow()
         length = user32.GetWindowTextLengthW(hwnd) + 1
         buf = ctypes.create_unicode_buffer(length)
         user32.GetWindowTextW(hwnd, buf, length)
         title = buf.value
-        # Extract app name from title heuristic
-        app = title.rsplit(" - ", 1)[-1] if " - " in title else title
-        return (app, title)
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        app = process_name(int(pid.value))
+        return (app[:-4] if app.lower().endswith(".exe") else app or "Unknown", title)
 
 
 def _get_active_window_macos() -> tuple[str, str]:
