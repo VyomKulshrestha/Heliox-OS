@@ -168,8 +168,8 @@ Heliox can use the tools of any MCP server that runs as a local process. Full re
 marks `readOnlyHint: true` runs at once; every other tool asks, with its arguments shown, and counts as not undoable.
 Restart Heliox after editing the file (or send the daemon's `mcp_client_refresh` request).
 
-Heliox is also an MCP server for other hosts (`heliox-mcp`); every task it is given waits for your approval in the
-window ([MCP.md](MCP.md)).
+Heliox is also an MCP server for other hosts (`heliox-mcp`, or `uvx pilot-daemon mcp` from the published package); every
+task it is given waits for your approval in the window ([MCP.md](MCP.md)).
 
 ## Voice
 

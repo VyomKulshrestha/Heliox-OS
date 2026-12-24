@@ -251,7 +251,7 @@ Core guarantees:
 - OS credential stores for API keys; credentials are never written to `.env` or included in plans.
 - Air Handoff is off by default; a paired phone can receive only content explicitly held and dropped to it, never daemon RPC or desktop-control authority. Phone requests are a separate opt-in: they wait for Run on the computer, and only a fixed list of status checks may start without you.
 - Every task that ran actions leaves a signed, hash-chained receipt; the activity timeline is off by default and never stores pixels or screen text.
-- Live reads nothing until you choose which apps it may read: every app except your list, or only the apps on your list. The choice is checked on every read and also holds for the activity timeline, clipboard history, screen awareness, supervision and what the model is told about the app in front. An app Heliox cannot name is not read. The screen reader reads the window in front and never the windows beside it; on Linux it reads the screen only while every window on it is one it may read, and nothing on Wayland. Password fields, password managers and Heliox itself are never read in either mode. Each change is written to `live_consent.jsonl` in the data folder, shown in **Settings > Your data**, and can be exported or cleared there. A step you ask for in an app is not governed by this choice.
+- Live reads nothing until you choose which apps it may read: every app except your list, or only the apps on your list. The choice is checked on every read and also holds for the activity timeline, clipboard history, screen awareness, supervision and what the model is told about the app in front. An app Heliox cannot name is not read. Reading the screen covers only the window in front on Windows and macOS, never the windows beside it. Linux cannot picture one window by itself: on X11, with "Every app except these", Heliox reads the screen only while every window on it is one it may read; with "Only these apps", and on Wayland, the screen is not read. Password fields, password managers and Heliox itself are never read in either mode. Each change is written to `live_consent.jsonl` in the data folder, shown in **Settings > Your data**, and can be exported or cleared there. A step you ask for in an app is not governed by this choice.
 - Gesture cursor control is off by default and exits on an open palm, stop control, or disabled setting.
 - Assistance co-adaptation is off by default and stores nothing without a per-purpose consent record. Its data is encrypted with a per-participant key in the OS keyring, and revoking, expiry or erasing deletes the data and the key. It never commits an ambiguous selection by guessing.
 
@@ -310,7 +310,7 @@ Windows contributors can use `setup.ps1`. See [CONTRIBUTING.md](CONTRIBUTING.md)
 ### Connect a local MCP host
 
 Start the Heliox desktop application, then configure an MCP host to launch the
-installed `heliox-mcp` command:
+installed `heliox-mcp` command (`uvx pilot-daemon mcp` runs the same server from the published package):
 
 ```json
 {
@@ -431,7 +431,8 @@ enabled = false              # offer one gentle, code-computed nudge now and the
 [live]
 enabled = false              # always-on companion: notices slips as you type or speak, says so at your pause
 level = "balanced"           # "quiet", "balanced" or "proactive"
-read_focused_text = true     # the field you're typing in (Windows); never password fields
+read_focused_text = true     # the field you're typing in; never password fields. Windows: UI Automation. macOS: needs
+                             # the Accessibility permission. Linux: apps on the accessibility bus (X11 and Wayland)
                              # nor the apps in [timeline] excluded_apps ("Apps Heliox never reads" in Settings)
 app_mode = ""                # "except": every app except [timeline] excluded_apps; "only": only the apps in only_apps;
                              # "": not chosen yet, and Live reads nothing. Any other value reads nothing

@@ -67,9 +67,9 @@ On Linux one window cannot be pictured by itself. With X11 the screen is read on
 and is one Heliox may read; on Wayland, and with "Only these apps" on either, no picture is read. Supervision's screen
 reading follows the same rule. All of it: **Fakes only**.
 
-What Live never sees, on any system: password fields, Heliox's own window, password managers and apps you excluded
-from the timeline, text inside images or video without screen reading on, the body of a web page you are reading
-(only fields you type in), other fields of a form than the one you are in (so it cannot check a mail's recipients),
+What Live never sees, on any system: password fields, Heliox's own window, password managers, apps outside your choice
+(on the never-read list, or not on the list in "Only these apps"), text inside images or video without screen reading
+on, the body of a web page you are reading (only fields you type in), other fields of a form than the one you are in (so it cannot check a mail's recipients),
 and speech said near the microphone that was not for Heliox (see below). Password fields: **Run for real** on GTK
 under X11 and sway ("password-refused") and on an AppKit secure field ("secure-field-refused"). Heliox's own
 window, password managers and excluded apps: **Run for real** behind a first read under X11, sway and macOS (an
