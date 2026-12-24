@@ -14,3 +14,7 @@ daemon/pilot/plugins/**/manifest.json text eol=lf
 
 # Shell scripts run on macOS and Linux and are embedded into the app on every system.
 *.sh text eol=lf
+
+# Test documents: a PDF holds the positions of its own parts, so its line endings are part of it.
+tauri-app/src-tauri/tests/fixtures/*.docx binary
+tauri-app/src-tauri/tests/fixtures/*.pdf binary

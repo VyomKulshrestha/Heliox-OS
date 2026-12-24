@@ -253,6 +253,20 @@ mod tests {
         path.to_string_lossy().replace('\\', "/")
     }
 
+    /// The home folder this system gives is a full path, and removal and the app's own folders start from the same one.
+    /// Only the paths are looked at, not what is in them.
+    #[test]
+    fn this_computers_home_folder_is_found() {
+        let home = crate::uninstall::system_dirs()
+            .expect("a known home folder")
+            .home;
+        assert!(home.is_absolute(), "{home:?}");
+        assert_eq!(dirs::home_dir().as_deref(), Some(home.as_path()));
+        let folders = Folders::here();
+        assert_eq!(folders.setup, setup_dir(&home));
+        assert_eq!(folders.cache, cache_dir(&home));
+    }
+
     /// The table pilot.config is tested against too (daemon/tests/test_heliox_folders_cases.py): the app finds
     /// every folder where the daemon puts it, on every system, with the XDG variables set, blank, relative or unset.
     #[test]

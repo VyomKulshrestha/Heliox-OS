@@ -901,8 +901,12 @@ pub async fn extract_file_text(app: AppHandle, path: String) -> Result<String, S
     }
 
     // 4. Offload blocking I/O to a background thread
-    let path_str = canonical.to_string_lossy().to_string();
-    tokio::task::spawn_blocking(move || extract_text_from_path(&path_str))
+    extract_text_in_background(canonical.to_string_lossy().to_string()).await
+}
+
+/// A panic while a file is read ends that read with an error; the app goes on.
+async fn extract_text_in_background(path: String) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || extract_text_from_path(&path))
         .await
         .map_err(|e| format!("Task join error: {}", e))?
 }
@@ -1222,6 +1226,136 @@ mod tests {
     #[test]
     fn restart_fails_when_no_supervisor_exists() {
         assert!(restart_agents().is_err());
+    }
+
+    /// What the window gets for a document under tests/fixtures (make_fixtures.py there writes them).
+    fn text_of_fixture(name: &str) -> Result<String, String> {
+        extract_text_from_path(&fixture(name).to_string_lossy())
+    }
+
+    fn fixture(name: &str) -> std::path::PathBuf {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures")
+            .join(name)
+    }
+
+    #[test]
+    fn a_word_document_gives_its_paragraphs_in_order() {
+        assert_eq!(
+            text_of_fixture("plain.docx").unwrap(),
+            "\nHeliox reads this sentence.\nThe second paragraph."
+        );
+    }
+
+    #[test]
+    fn a_word_document_keeps_letters_outside_ascii() {
+        assert_eq!(
+            text_of_fixture("non_ascii.docx").unwrap(),
+            "\nGrüße aus Köln, 東京 и Київ.\nمرحبا 👋"
+        );
+    }
+
+    #[test]
+    fn a_word_document_that_cannot_be_read_is_an_error() {
+        for name in [
+            "truncated.docx",
+            "not_a_zip.docx",
+            "no_document.docx",
+            "locked.docx",
+        ] {
+            let error = text_of_fixture(name).unwrap_err();
+            assert!(!error.is_empty(), "{name}");
+        }
+        assert!(text_of_fixture("locked.docx")
+            .unwrap_err()
+            .contains("Password required"));
+    }
+
+    /// The archive's entries are "../word/document.xml" and "../../heliox_escaped.txt". Neither is taken for the
+    /// document, and reading writes nothing: not beside the file, and not in the two folders above it.
+    #[test]
+    fn a_word_document_whose_entries_climb_out_of_it_is_an_error_and_writes_nothing() {
+        let root = std::env::temp_dir().join(format!("heliox-climbs-out-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let folder = root.join("one").join("two");
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("climbs_out.docx");
+        std::fs::copy(fixture("climbs_out.docx"), &file).unwrap();
+
+        let outcome = extract_text_from_path(&file.to_string_lossy());
+
+        let names = |of: &std::path::Path| -> Vec<String> {
+            std::fs::read_dir(of)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+                .collect()
+        };
+        let found = [names(&root), names(&root.join("one")), names(&folder)];
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(!outcome.unwrap_err().is_empty());
+        assert_eq!(found, [["one"], ["two"], ["climbs_out.docx"]]);
+    }
+
+    /// The headers say 64 bytes and the entry holds over 200,000: all of it or an error, never a part of it as if
+    /// it were the whole.
+    #[test]
+    fn a_word_document_larger_than_it_says_is_never_cut_short() {
+        match text_of_fixture("larger_than_it_says.docx") {
+            Ok(text) => assert_eq!(text.trim(), "a".repeat(200_000)),
+            Err(error) => assert!(!error.is_empty()),
+        }
+    }
+
+    /// Both pages call their font /F1 and it is a different font on each: "#" is "#" on the first page and "é" on
+    /// the second.
+    #[test]
+    fn a_pdf_gives_the_text_of_every_page_in_order() {
+        let text = text_of_fixture("two_pages.pdf").unwrap();
+        let lines: Vec<&str> = text
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                "Heliox reads this sentence.",
+                "The café opens at nine, room #4.",
+                "The café is on the second page."
+            ]
+        );
+    }
+
+    #[test]
+    fn a_pdf_that_anyone_may_open_is_read_even_when_it_is_encrypted() {
+        let text = text_of_fixture("no_password_needed.pdf").unwrap();
+        assert_eq!(text.trim(), "Anyone may open this.");
+    }
+
+    #[test]
+    fn a_pdf_that_is_cut_short_or_needs_a_password_is_an_error() {
+        for name in ["truncated.pdf", "locked.pdf"] {
+            let error = text_of_fixture(name).unwrap_err();
+            assert!(
+                error.starts_with("Failed to parse PDF: "),
+                "{name}: {error}"
+            );
+        }
+    }
+
+    /// The PDF reader panics on a page without a size. The window gets an error for that file and the app goes on:
+    /// the next file is read.
+    #[tokio::test]
+    async fn a_pdf_the_reader_panics_on_is_an_error_and_the_next_file_is_read() {
+        let read =
+            |name: &str| extract_text_in_background(fixture(name).to_string_lossy().into_owned());
+        let error = read("no_page_size.pdf").await.unwrap_err();
+        assert!(error.starts_with("Task join error: "), "{error}");
+        assert!(error.contains("panicked"), "{error}");
+        assert!(read("two_pages.pdf")
+            .await
+            .unwrap()
+            .contains("Heliox reads this sentence."));
     }
 
     #[test]

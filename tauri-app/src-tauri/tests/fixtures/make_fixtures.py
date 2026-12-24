@@ -1,0 +1,204 @@
+"""Writes the documents that the tests of `extract_text_from_path` (src/commands.rs) read.
+
+    python tauri-app/src-tauri/tests/fixtures/make_fixtures.py
+
+Python's standard library only. No clock and no random number, so a second run on the same Python
+changes nothing (another version of zlib may compress to other bytes with the same content).
+"""
+
+import hashlib
+import io
+import struct
+import zipfile
+import zlib
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+
+W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+DOCUMENT = "word/document.xml"
+
+
+def document_xml(*paragraphs: str) -> bytes:
+    body = "".join(f"<w:p><w:r><w:t>{text}</w:t></w:r></w:p>" for text in paragraphs)
+    return (
+        f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        f'<w:document xmlns:w="{W}"><w:body>{body}</w:body></w:document>'
+    ).encode()
+
+
+def archive(entries: dict[str, bytes]) -> bytes:
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as target:
+        for name, data in entries.items():
+            info = zipfile.ZipInfo(name, date_time=(2026, 1, 1, 0, 0, 0))
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.create_system = 3  # the same bytes on every system
+            target.writestr(info, data)
+    return out.getvalue()
+
+
+def in_both_headers(data: bytes, local_offset: int, central_offset: int, value: bytes) -> bytes:
+    """`data`, an archive of one entry, with `value` at these offsets of its two headers."""
+    out = bytearray(data)
+    local, central = data.index(b"PK\x03\x04"), data.index(b"PK\x01\x02")
+    for start in (local + local_offset, central + central_offset):
+        out[start : start + len(value)] = value
+    return bytes(out)
+
+
+def pdf(objects: list[bytes], trailer: bytes = b"") -> bytes:
+    """The objects, numbered from 1 (the first is the catalog), and their cross-reference table."""
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for number, body in enumerate(objects, 1):
+        offsets.append(len(out))
+        out += b"%d 0 obj\n%s\nendobj\n" % (number, body)
+    start = len(out)
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1)
+    out += b"".join(b"%010d 00000 n \n" % offset for offset in offsets)
+    out += b"trailer\n<< /Size %d /Root 1 0 R %s>>\n" % (len(objects) + 1, trailer)
+    out += b"startxref\n%d\n%%%%EOF\n" % start
+    return bytes(out)
+
+
+def stream(data: bytes, extra: bytes = b"") -> bytes:
+    return b"<< /Length %d %s>>\nstream\n%s\nendstream" % (len(data), extra, data)
+
+
+def lines(*texts: bytes) -> bytes:
+    """Page content: each text on a line of its own, in the page's font /F1."""
+    shown = b" 0 -20 Td ".join(b"(%s) Tj" % text for text in texts)
+    return b"BT /F1 12 Tf 72 720 Td " + shown + b" ET"
+
+
+CATALOG = b"<< /Type /Catalog /Pages 2 0 R >>"
+HELVETICA = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
+
+
+def page(content: int, font: int) -> bytes:
+    return (
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents %d 0 R"
+        b" /Resources << /Font << /F1 %d 0 R >> >> >>" % (content, font)
+    )
+
+
+def without_page_size() -> bytes:
+    """A well-formed file whose only page leaves out /MediaBox, which every page needs."""
+    return pdf(
+        [
+            CATALOG,
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            b"<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>",
+            stream(b""),
+        ]
+    )
+
+
+def two_pages() -> bytes:
+    """The two pages each call their font /F1, and it is not the same font: on the second page "#"
+    is the letter e with an acute accent. The second page's content is compressed."""
+    renamed = (
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman"
+        b" /Encoding << /Type /Encoding /BaseEncoding /WinAnsiEncoding"
+        b" /Differences [35 /eacute] >> >>"
+    )
+    second = zlib.compress(lines(b"The caf# is on the second page."), 9)
+    return pdf(
+        [
+            CATALOG,
+            b"<< /Type /Pages /Kids [3 0 R 6 0 R] /Count 2 >>",
+            page(4, 5),
+            stream(lines(b"Heliox reads this sentence.", b"The caf\\351 opens at nine, room #4.")),
+            HELVETICA,
+            page(7, 8),
+            stream(second, b"/Filter /FlateDecode "),
+            renamed,
+        ]
+    )
+
+
+PAD = bytes.fromhex("28bf4e5e4e758a4164004e56fffa01082e2e00b6d0683e802f0ca9fe6453697a")
+
+
+def rc4(key: bytes, data: bytes) -> bytes:
+    state = list(range(256))
+    j = 0
+    for i in range(256):
+        j = (j + state[i] + key[i % len(key)]) % 256
+        state[i], state[j] = state[j], state[i]
+    out = bytearray()
+    i = j = 0
+    for byte in data:
+        i = (i + 1) % 256
+        j = (j + state[i]) % 256
+        state[i], state[j] = state[j], state[i]
+        out.append(byte ^ state[(state[i] + state[j]) % 256])
+    return bytes(out)
+
+
+def md5(data: bytes) -> bytes:
+    return hashlib.md5(data, usedforsecurity=False).digest()
+
+
+def encrypted(opening_password: bytes, sentence: bytes) -> bytes:
+    """The standard security handler, revision 2 (PDF 1.4, 3.5.2). An empty opening password is a
+    document that anyone may open and that only limits printing or copying."""
+    identifier = b"heliox-fixture-1"
+    permissions = -4
+    padded = (opening_password + PAD)[:32]
+    owner = rc4(md5((b"owner" + PAD)[:32])[:5], padded)
+    key = md5(padded + owner + struct.pack("<i", permissions) + identifier)[:5]
+    content = rc4(md5(key + struct.pack("<I", 4)[:3] + b"\0\0")[:10], lines(sentence))
+    handler = b"<< /Filter /Standard /V 1 /R 2 /Length 40 /P %d /O <%s> /U <%s> >>" % (
+        permissions,
+        owner.hex().encode(),
+        rc4(key, PAD).hex().encode(),
+    )
+    name = identifier.hex().encode()
+    return pdf(
+        [
+            CATALOG,
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            page(4, 5),
+            stream(content),
+            HELVETICA,
+            handler,
+        ],
+        b"/Encrypt 6 0 R /ID [<%s> <%s>] " % (name, name),
+    )
+
+
+def fixtures() -> dict[str, bytes]:
+    sentences = document_xml("Heliox reads this sentence.", "The second paragraph.")
+    plain = archive({DOCUMENT: sentences})
+    pages = two_pages()
+    long = archive({DOCUMENT: document_xml("a" * 200_000)})
+    return {
+        "plain.docx": plain,
+        "non_ascii.docx": archive(
+            {DOCUMENT: document_xml("Grüße aus Köln, 東京 и Київ.", "مرحبا 👋")}
+        ),
+        "truncated.docx": plain[: len(plain) // 2],
+        # The only entries climb out of the folder; one of them ends in the name the app looks for.
+        "climbs_out.docx": archive(
+            {f"../{DOCUMENT}": document_xml("Outside."), "../../heliox_escaped.txt": b"Outside."}
+        ),
+        "no_document.docx": archive({"word/styles.xml": b"<w:styles/>"}),
+        "not_a_zip.docx": b"Plain text under a Word document's name.\n",
+        # Bit 0 of the flags: the entry needs a password.
+        "locked.docx": in_both_headers(plain, 6, 8, b"\x01\x00"),
+        # Both headers say 64 bytes; the entry inflates to over 200,000.
+        "larger_than_it_says.docx": in_both_headers(long, 22, 24, struct.pack("<I", 64)),
+        "two_pages.pdf": pages,
+        "truncated.pdf": pages[: len(pages) // 2],
+        "no_page_size.pdf": without_page_size(),
+        "no_password_needed.pdf": encrypted(b"", b"Anyone may open this."),
+        "locked.pdf": encrypted(b"a password", b"This stays closed."),
+    }
+
+
+if __name__ == "__main__":
+    for name, data in fixtures().items():
+        (HERE / name).write_bytes(data)
+        print(f"{name}: {len(data)} bytes")
