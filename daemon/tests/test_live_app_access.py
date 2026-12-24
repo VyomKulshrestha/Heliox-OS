@@ -521,7 +521,7 @@ async def test_a_spoken_and_a_typed_request_are_named_and_cannot_widen_by_themse
         await server._settings_request("stop watching me")
         assert entries(server)[0]["how"] == "a spoken request"
         server.dialog.answer = False
-        assert "approve" in await server._settings_request("be my live companion")
+        assert "approval" in await server._settings_request("be my live companion")
         for task in list(server._spoken_widening_tasks):
             await task
         assert server.config.live.enabled is False and len(entries(server)) == 2  # not approved: still off

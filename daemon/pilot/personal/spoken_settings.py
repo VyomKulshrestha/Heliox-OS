@@ -78,6 +78,17 @@ LIVE_ON = "Okay, I'm with you. I'll point out slips as you work, at your pauses,
 # guard, so the question goes to the window. Nothing else is said until the change has applied.
 APPROVE_IN_WINDOW = "I've put that in Heliox's window for you to approve."
 OPEN_TO_APPROVE = "Open Heliox and approve it there."
+# The same for Live, which also needs the choice of apps before it reads anything.
+LIVE_WAITS_FOR_APPS = (
+    "Live is waiting for your approval in Heliox's window. It reads nothing until you also choose there which apps it "
+    "may read."
+)
+LIVE_OPEN_FOR_APPS = (
+    "Live needs your approval: open Heliox and approve it there. It reads nothing until you also choose which apps it "
+    "may read."
+)
+LIVE_WAITS = "Live is waiting for your approval in Heliox's window. It stays off until you approve it there."
+LIVE_OPEN = "Live needs your approval: open Heliox and approve it there. It stays off until then."
 # Live is on but no app may be read yet: said instead of "I'm with you", and shown on Live's pill.
 LIVE_NOT_CHOSEN = "Live is on, but it reads nothing until you choose which apps it may read, in Settings, under Live."
 LIVE_LIST_EMPTY = "Live is on, but your list of apps is empty, so it reads nothing. Add an app in Settings, under Live."
@@ -115,6 +126,18 @@ def reads_nothing_because(config: Any) -> str:
     if access.problem:
         return LIVE_SETTING_BROKEN
     return LIVE_NOT_CHOSEN if access.mode == NOT_CHOSEN else LIVE_LIST_EMPTY
+
+
+def waits_for_approval(config: Any, section: str, values: dict[str, Any], *, window_open: bool) -> str:
+    """What is said when a setting asked for in words went to the window for approval: for Live, that it is Live that
+    waits and what it needs before it reads anything."""
+    if section != "live" or values.get("enabled") is not True:
+        return APPROVE_IN_WINDOW if window_open else OPEN_TO_APPROVE
+    from pilot.live.focused_text_policy import access_of
+
+    if access_of(config).reads_nothing:
+        return LIVE_WAITS_FOR_APPS if window_open else LIVE_OPEN_FOR_APPS
+    return LIVE_WAITS if window_open else LIVE_OPEN
 
 
 # (pattern, group, section, values, reply). A reply may depend on the config as it was before the change.

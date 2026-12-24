@@ -8808,16 +8808,20 @@ class PilotServer:
     def _ask_for_spoken_widening(self, params: dict[str, Any]) -> str:
         """Put a widening asked for by voice in the window, without waiting for the answer. With no window open,
         keep it for the next window (SPOKEN_WIDENING_KEPT_SECONDS), asked once when that window connects."""
-        if not self._clients:
+        window_open = bool(self._clients)
+        said = spoken_table.waits_for_approval(
+            self.config, str(params.get("section") or ""), dict(params.get("values") or {}), window_open=window_open
+        )
+        if not window_open:
             self._spoken_widening = (
                 dict(params),
                 time.monotonic() + SPOKEN_WIDENING_KEPT_SECONDS,
                 _LIVE_CHANGE_BY.get(),
             )
-            return spoken_table.OPEN_TO_APPROVE
+            return said
         self._spoken_widening = None
         self._spawn_spoken_widening(params)
-        return spoken_table.APPROVE_IN_WINDOW
+        return said
 
     def _spawn_spoken_widening(self, params: dict[str, Any]) -> None:
         async def ask_then_apply() -> None:

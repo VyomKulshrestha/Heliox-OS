@@ -14,6 +14,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from pilot.config import PilotConfig
+from pilot.personal.spoken_settings import LIVE_OPEN_FOR_APPS, LIVE_WAITS_FOR_APPS
 from pilot.security import guard_changes as guards
 from pilot.server import PilotServer
 
@@ -277,7 +278,7 @@ async def test_a_spoken_request_to_turn_live_on_asks_in_the_window_and_voice_can
     reply = await server._control_reply("watch over me")
 
     # No window is open: nothing is asked yet, and the request is kept for the next window.
-    assert reply == "Open Heliox and approve it there."  # spoken_settings.OPEN_TO_APPROVE
+    assert reply == LIVE_OPEN_FOR_APPS
     assert server.config.live.enabled is False and person.asked == []
     assert server._spoken_widening is not None
 
@@ -416,7 +417,7 @@ async def test_a_spoken_widening_with_a_window_open_is_put_there_and_applied_onc
     reply = await server._control_reply("watch over me")
     await _spoken_tasks(server)
 
-    assert reply == "I've put that in Heliox's window for you to approve."  # spoken_settings.APPROVE_IN_WINDOW
+    assert reply == LIVE_WAITS_FOR_APPS
     assert person.asked and server.config.live.enabled is True
 
 

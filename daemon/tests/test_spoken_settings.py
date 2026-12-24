@@ -205,8 +205,24 @@ async def test_turning_live_on_for_the_first_time_asks_in_the_window(tmp_path, m
 
     reply = await server._control_reply("be my live companion")
 
-    assert reply == (said_as.APPROVE_IN_WINDOW if window_open else said_as.OPEN_TO_APPROVE)
+    assert reply == (said_as.LIVE_WAITS_FOR_APPS if window_open else said_as.LIVE_OPEN_FOR_APPS)
     assert server.config.live.enabled is False
     assert _on_disk("live").get("enabled") in (None, False)
     for task in list(server.__dict__.get("_spoken_widening_tasks", set())):
         await task
+
+
+@pytest.mark.parametrize("window_open", [True, False])
+@pytest.mark.parametrize("app_mode", ["not_chosen", "every_app_except"])
+def test_what_waits_for_approval_is_named_and_what_it_needs(window_open, app_mode):
+    """ "turn on Live": the reply says that Live waits for a click, and that apps are to be chosen when they are not."""
+    from pilot.conversation.layer import SPOKEN_WORD_CAP
+    from pilot.live.focused_text_policy import EVERY_APP_EXCEPT, NOT_CHOSEN
+
+    config = PilotConfig()
+    config.live.app_mode = NOT_CHOSEN if app_mode == "not_chosen" else EVERY_APP_EXCEPT
+    said = said_as.waits_for_approval(config, "live", {"enabled": True}, window_open=window_open)
+    assert said.startswith("Live ") and "approv" in said and len(said.split()) <= SPOKEN_WORD_CAP
+    assert ("choose" in said and "which apps" in said) is (app_mode == "not_chosen")
+    other = said_as.waits_for_approval(config, "timeline", {"enabled": True}, window_open=window_open)
+    assert other == (said_as.APPROVE_IN_WINDOW if window_open else said_as.OPEN_TO_APPROVE)
