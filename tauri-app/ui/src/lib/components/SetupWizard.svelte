@@ -2,7 +2,9 @@
   import { settings } from "../stores/settings";
   import { call, requireOkResult, requireResultStatus, type DaemonStatusResult } from "../api/daemon";
   import { onMount } from "svelte";
+  import { _ } from "svelte-i18n";
   import { protectedPackageExample } from "../firstRun";
+  import { readingGoes } from "../utils/readingGoes";
 
   interface Props {
     oncomplete: () => void | Promise<void>;
@@ -33,7 +35,32 @@
   let protectedPackages = $state("");
   const packageExample = protectedPackageExample(typeof navigator !== "undefined" ? navigator.platform : "");
 
-  const steps = ["Welcome", "Model", "Security", "Ready"];
+  // Which apps Heliox may read by itself. Nothing is preselected, and without an answer nothing is read.
+  const READING = ["except", "only", "none"] as const;
+  let reading = $state("");
+  let onlyApps = $state("");
+  let onlyNames = $derived(
+    onlyApps
+      .split("\n")
+      .map((name) => name.trim())
+      .filter(Boolean),
+  );
+  // An address set in the settings file may be another computer's; the daemon says so (model_elsewhere).
+  let goes = $derived(
+    readingGoes(
+      { provider: modelProvider, cloud_provider: cloudProvider, subscription_provider: subscriptionProvider },
+      $settings.model_elsewhere ?? "",
+    ),
+  );
+  let readingSummary = $derived.by(() => {
+    const mode = reading || ($settings.live?.app_mode ?? "");
+    if (mode === "except") return $_("live_access.except");
+    if (mode === "only")
+      return `${$_("live_access.only")}: ${(reading ? onlyNames : ($settings.live?.only_apps ?? [])).join(", ") || "none yet"}`;
+    return mode === "none" ? $_("live_access.none") : "None until you choose";
+  });
+
+  const steps = ["Welcome", "Model", "Reading", "Security", "Ready"];
 
   onMount(async () => {
     try {
@@ -134,6 +161,19 @@
       }
       if (!modelSaved.ok) throw new Error(`The model choice was not saved: ${modelSaved.message}`);
 
+      // Which apps Heliox may read by itself, as chosen here. No answer is not a choice: nothing is saved or read.
+      if (reading) {
+        const readingSaved = await settings.updateSectionDetailed("live", {
+          app_mode: reading,
+          ...(reading === "only" ? { only_apps: onlyNames } : {}),
+        });
+        if (readingSaved.cancelled) {
+          finishNote = "Your choice of apps was not saved. Approve it, or go back and choose again.";
+          return;
+        }
+        if (!readingSaved.ok) throw new Error(`Your choice of apps was not saved: ${readingSaved.message}`);
+      }
+
       const folders = protectedFolders
         .split("\n")
         .map((f) => f.trim())
@@ -205,6 +245,7 @@
           <p>This setup will configure a few essentials:</p>
           <ul>
             <li>Choose your AI model backend</li>
+            <li>Choose which apps Heliox may read by itself</li>
             <li>Set security boundaries</li>
             <li>Define protected folders and packages</li>
           </ul>
@@ -368,6 +409,42 @@
           {/if}
         </div>
       {:else if step === 2}
+        <div class="wizard-step" data-testid="setup-reading">
+          <h2 id="reading-question">{$_("live_access.question")}</h2>
+          <p>{$_("live_access.reading_is")}</p>
+          <p>{$_("live_access.reading_never")}</p>
+          <p data-testid="setup-reading-goes">
+            {$_(`live_access.${goes.key}`, { values: { where: goes.where } })}
+          </p>
+          <div class="field" role="radiogroup" aria-labelledby="reading-question">
+            <div class="radio-group">
+              {#each READING as mode (mode)}
+                <label class="radio-option" class:selected={reading === mode}>
+                  <input type="radio" name="setup-reading" value={mode} bind:group={reading} />
+                  <div>
+                    <strong>{$_(`live_access.${mode}`)}</strong>
+                    <span>{$_(`live_access.${mode}_hint`)}</span>
+                  </div>
+                </label>
+              {/each}
+            </div>
+          </div>
+          {#if reading === "except" && $settings.timeline?.excluded_apps?.length}
+            <p class="note">
+              {$_("live_access.setup_except_now", { values: { apps: $settings.timeline.excluded_apps.join(", ") } })}
+            </p>
+          {:else if reading === "only"}
+            <div class="field">
+              <label for="reading-only">{$_("live_access.setup_only_label")}</label>
+              <textarea id="reading-only" bind:value={onlyApps} placeholder={"Notepad\nCode"} rows={3}></textarea>
+              <span class="hint">{$_("live_access.setup_only_hint")}</span>
+            </div>
+          {:else if reading === ""}
+            <p class="note">{$_("live_access.setup_later")}</p>
+          {/if}
+          <p class="note">{$_("live_access.without")}</p>
+        </div>
+      {:else if step === 3}
         <div class="wizard-step">
           <h2>Security Boundaries</h2>
 
@@ -420,6 +497,10 @@
                     ? cloudModel || cloudProvider
                     : subscriptionModel || "Provider default"}
               </span>
+            </div>
+            <div class="summary-item">
+              <span class="summary-label">Apps Heliox may read by itself</span>
+              <span>{readingSummary}</span>
             </div>
             <div class="summary-item">
               <span class="summary-label">Protected Folders</span>

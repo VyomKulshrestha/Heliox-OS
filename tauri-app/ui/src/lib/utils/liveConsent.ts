@@ -1,5 +1,5 @@
 /**
- * One line of the record of what Live may read (`live_consent_record`, pilot/live/consent_record.py), in words:
+ * One line of the record of what Heliox may read by itself (`live_consent_record`, pilot/live/consent_record.py), in words:
  * when, what changed, what Live may read after it, and how it was done.
  */
 export type ConsentChange = { what?: string; to?: string; list?: string; app?: string };
@@ -12,6 +12,8 @@ export type ConsentEntry = {
   "only these apps"?: string[];
   "every app except these"?: string[];
   how?: string;
+  /** Set on a change after which Heliox reads less: what happens to the window names recorded before. */
+  "recorded before"?: string;
 };
 type Translate = (id: string, options?: { values: Record<string, string> }) => string;
 
@@ -22,6 +24,7 @@ const DID: Record<string, string> = {
   "screen reading turned on": "did_screen_on",
   "screen reading turned off": "did_screen_off",
   "mode changed": "did_mode",
+  "mode kept": "did_kept",
   "app added": "did_added",
   "app removed": "did_removed",
 };
@@ -51,8 +54,12 @@ export function consentLine(entry: ConsentEntry, translate: Translate, language:
   const locale = language.startsWith("en") ? "en-GB" : language; // day before month, as the record's lines are written
   const t = (key: string, values: Record<string, string> = {}) => translate(`live_access.${key}`, { values });
   const listed = (names: string[] | undefined) => new Intl.ListFormat(locale).format((names ?? []).map(String));
-  const mode = (words: string | undefined) =>
-    words === "only these apps" ? t("only") : words === "every app except these" ? t("except") : t("mode_none");
+  const MODES: Record<string, string> = {
+    "only these apps": "only",
+    "every app except these": "except",
+    "none for now": "none",
+  };
+  const mode = (words: string | undefined) => t(MODES[words ?? ""] ?? "mode_none");
 
   const did = entry.changed
     .filter((change) => DID[change.what ?? ""])
@@ -60,8 +67,11 @@ export function consentLine(entry: ConsentEntry, translate: Translate, language:
       t(DID[change.what ?? ""], { mode: mode(change.to), list: mode(change.list), app: change.app ?? "" }),
     );
 
+  // With Live off the choice still holds for the other readers, so a change of it says what may be read.
+  const changedApps = entry.changed.some((change) => /^(mode|app) /.test(change.what ?? ""));
+
   function mayRead(): string {
-    if (entry.live !== "on") return t("reads_off");
+    if (entry.live !== "on" && !changedApps) return t("reads_off");
     const only = entry["only these apps"] ?? [];
     const never = entry["every app except these"] ?? [];
     switch (entry["may read"]) {
@@ -69,6 +79,8 @@ export function consentLine(entry: ConsentEntry, translate: Translate, language:
         return only.length ? t("reads_only", { apps: listed(only) }) : t("reads_empty");
       case "every app except these":
         return never.length ? t("reads_except", { apps: listed(never) }) : t("reads_every");
+      case "none for now":
+        return t("reads_none");
       case "not chosen yet":
         return t("reads_unchosen");
       default:
@@ -76,7 +88,7 @@ export function consentLine(entry: ConsentEntry, translate: Translate, language:
     }
   }
 
-  const reads = mayRead();
+  const reads = entry.live !== "on" && changedApps ? `${t("reads_off")} ${mayRead()}` : mayRead();
   const turnedOff = entry.changed.length === 1 && entry.changed[0].what === "live turned off";
   const readsSome =
     entry.live === "on" &&
@@ -84,7 +96,15 @@ export function consentLine(entry: ConsentEntry, translate: Translate, language:
       (entry["may read"] === "only these apps" && Boolean(entry["only these apps"]?.length)));
   const screen = readsSome && entry["screen reading"] === "on" ? t("reads_screen") : "";
   const how = HOW[entry.how ?? ""];
-  return [`${consentTime(entry.at, locale, timeZone)}.`, ...did, turnedOff ? "" : reads, screen, how ? t(how) : ""]
+  const kept = entry["recorded before"] ? t("kept_names") : "";
+  return [
+    `${consentTime(entry.at, locale, timeZone)}.`,
+    ...did,
+    turnedOff ? "" : reads,
+    screen,
+    how ? t(how) : "",
+    kept,
+  ]
     .filter(Boolean)
     .join(" ");
 }

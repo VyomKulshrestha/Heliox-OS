@@ -97,7 +97,9 @@
         Records which app and window title you had in front, and when, so you can ask "what was I working on yesterday
         afternoon?". Never pixels or screen text. {$settings.live?.app_mode === "only"
           ? $_("live_access.timeline_only")
-          : "Password managers, private windows and the apps listed below are skipped."} It stays on this computer for {$settings
+          : !$settings.live?.app_mode || $settings.live.app_mode === "none"
+            ? $_("live_access.timeline_nothing")
+            : "Password managers, private windows and the apps listed below are skipped."} It stays on this computer for {$settings
           .timeline?.retention_days ?? 7} days.
       </p>
       {#if enabled && status}

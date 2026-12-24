@@ -20,6 +20,7 @@ type Shape = { timeline: Record<string, unknown>; live: Record<string, unknown> 
 const store = () => mocks.store as Writable<Shape>;
 const EVERY = /^Every app except these/;
 const ONLY = /^Only these apps/;
+const NONE = /^None for now/;
 const radio = (name: RegExp) => screen.getByRole("radio", { name }) as HTMLInputElement;
 
 function setUp(live: Record<string, unknown>, access: Record<string, unknown> = {}) {
@@ -98,7 +99,7 @@ describe("AppAccess", () => {
     expect(await screen.findByText(sentence)).toBeTruthy();
   });
 
-  it("shows the same choice in the timeline, which keeps to the never list before a choice", () => {
+  it("shows the same choice in the timeline, which records nothing before a choice", () => {
     setUp({ app_mode: "only", only_apps: ["Notepad"] });
     const { unmount } = render(TimelinePanel);
     expect(radio(ONLY).checked).toBe(true);
@@ -106,7 +107,26 @@ describe("AppAccess", () => {
     unmount();
     setUp({ app_mode: "" });
     render(TimelinePanel);
-    expect(radio(EVERY).checked).toBe(true);
+    expect(radio(EVERY).checked || radio(ONLY).checked || radio(NONE).checked).toBe(false);
+    expect(screen.getByText(/Nothing is recorded now, because you have not let Heliox read any app/)).toBeTruthy();
+  });
+
+  it("takes none for now as a choice, and says what Heliox can still do and what is kept", async () => {
+    setUp({ app_mode: "except" });
+    render(AppAccess, { props: { place: "live" } });
+    await fireEvent.click(radio(NONE));
+    expect(mocks.updateSectionDetailed).toHaveBeenCalledWith("live", { app_mode: "none" });
+    expect(await screen.findByText("You chose none for now, so Heliox reads no app by itself.")).toBeTruthy();
+    expect(screen.getByText(/Heliox still does what you ask\. It does not know which app is in front/)).toBeTruthy();
+    expect(screen.getByText(/Window names recorded earlier are kept\./)).toBeTruthy();
+    expect(screen.queryByRole("list")).toBeNull();
+  });
+
+  it("says before a choice that no reader reads", () => {
+    setUp({ app_mode: "" });
+    render(AppAccess, { props: { place: "live" } });
+    expect(screen.getByText(/not for Live, screen awareness, the timeline, clipboard history/)).toBeTruthy();
+    expect(screen.getByText(/"what is this page" still work, because Heliox looks when you ask/i)).toBeTruthy();
   });
 });
 
@@ -120,7 +140,8 @@ describe("turning Live on for the first time", () => {
     const question = await screen.findByRole("heading", { name: "Which apps may Heliox read?" });
     await waitFor(() => expect(document.activeElement).toBe(question));
     expect(mocks.updateSectionDetailed).not.toHaveBeenCalled(); // nothing is on, nothing is chosen
-    expect(radio(EVERY).checked || radio(ONLY).checked).toBe(false);
+    expect(radio(EVERY).checked || radio(ONLY).checked || radio(NONE).checked).toBe(false);
+    expect(screen.getByText("Live is still off. Until you choose, Heliox reads no app by itself.")).toBeTruthy();
     const go = screen.getByRole("button", { name: "Turn Live on" }) as HTMLButtonElement;
     expect(go.disabled).toBe(true);
 
@@ -132,6 +153,15 @@ describe("turning Live on for the first time", () => {
     expect(mocks.updateSectionDetailed).toHaveBeenLastCalledWith("live", { enabled: true });
     await waitFor(() => expect(screen.queryByTestId("live-ask")).toBeNull());
     expect(document.activeElement).toBe(toggle());
+  });
+
+  it("asks again after none for now, and does not turn Live on with it", async () => {
+    setUp({ app_mode: "none" });
+    render(LiveCompanionPanel);
+    await fireEvent.click(toggle());
+    const go = (await screen.findByRole("button", { name: "Turn Live on" })) as HTMLButtonElement;
+    expect(go.disabled).toBe(true);
+    expect(mocks.updateSectionDetailed).not.toHaveBeenCalled();
   });
 
   it("can be put off, and leaves Live off", async () => {

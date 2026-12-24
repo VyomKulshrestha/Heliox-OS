@@ -122,7 +122,8 @@
   );
   let mode = $derived(cfg.app_mode ?? "except");
   // "Which apps may Heliox read?" is asked the first time Live is turned on, and when Live was turned on some other
-  // way (by voice, or in the settings file) before anyone chose. Until there is an answer Live reads nothing.
+  // way (by voice, or in the settings file) before anyone chose. Until there is an answer Heliox reads nothing by
+  // itself. Turning Live on after "None for now" asks again, since Live would have nothing to read.
   let asking = $state(false);
   let toggleButton = $state<HTMLButtonElement | null>(null);
   $effect(() => {
@@ -130,7 +131,7 @@
   });
 
   async function toggleLive() {
-    if (!cfg.enabled && mode === "") {
+    if (!cfg.enabled && (mode === "" || mode === "none")) {
       asking = !asking;
       if (asking) {
         await tick();
@@ -305,7 +306,7 @@
           <button
             type="button"
             class="plain primary"
-            disabled={saving || mode === ""}
+            disabled={saving || mode === "" || mode === "none"}
             onclick={() => void endAsking(true)}
           >
             {$_("live_access.turn_on")}

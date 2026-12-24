@@ -56,6 +56,27 @@ describe("a line of the record", () => {
     expect(line({ "may read": "??" })).toContain("because the setting could not be read.");
   });
 
+  it("says a carried-over choice and none for now with Live off", () => {
+    expect(
+      line({
+        changed: [{ what: "mode kept", to: "every app except these" }],
+        live: "off",
+        "may read": "every app except these",
+        how: "carried over from before this version",
+      }),
+    ).toBe(
+      '24 Dec 2026, 14:02. Kept "Every app except these". Live is off. May read: every app except Slack. Carried over from before this version.',
+    );
+    const none = line({
+      changed: [{ what: "mode changed", to: "none for now" }],
+      live: "off",
+      "may read": "none for now",
+      "recorded before": "x",
+    });
+    expect(none).toContain('Changed to "None for now". Live is off. May read: no app, as you chose. By a click');
+    expect(none).toMatch(/Window names recorded earlier are kept\. .*experience ledger/);
+  });
+
   it("keeps a time it cannot read as it was written", () => {
     expect(line({ at: "yesterday" })).toMatch(/^yesterday\. Live turned on/);
   });

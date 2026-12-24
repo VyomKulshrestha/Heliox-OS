@@ -102,7 +102,7 @@ describe("YourDataPanel", () => {
       return { status: "ok", backups: [] };
     });
     render(YourDataPanel);
-    const list = await screen.findByRole("list", { name: "What Live may read, newest first" });
+    const list = await screen.findByRole("list", { name: "What Heliox may read, newest first" });
     expect(list.children).toHaveLength(5);
     expect(list.children[0].textContent).toContain('Added G to "Only these apps". May read: only G.');
     await fireEvent.click(screen.getByRole("button", { name: "Show all 7" }));

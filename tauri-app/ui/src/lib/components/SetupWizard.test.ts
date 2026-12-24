@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import "../../i18n";
 import { protectedPackageExample } from "../firstRun";
 import SetupWizard from "./SetupWizard.svelte";
 
@@ -56,7 +57,7 @@ describe("Setup wizard model approval", () => {
     });
   });
 
-  async function goToReady(provider: "ollama" | "cloud") {
+  async function goToReady(provider: "ollama" | "cloud", atReading: () => unknown = () => undefined) {
     const oncomplete = vi.fn();
     render(SetupWizard, { oncomplete });
     await fireEvent.click(screen.getByRole("button", { name: "Continue" }));
@@ -68,6 +69,8 @@ describe("Setup wizard model approval", () => {
         expect((screen.getByLabelText("Ollama Model") as HTMLSelectElement).value).toBe("qwen2.5:7b"),
       );
     }
+    await fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    await atReading();
     await fireEvent.click(screen.getByRole("button", { name: "Continue" }));
     await fireEvent.click(screen.getByRole("button", { name: "Continue" }));
     expect(screen.getByRole("heading", { name: "All Set" })).toBeTruthy();
@@ -112,5 +115,44 @@ describe("Setup wizard model approval", () => {
     );
     expect(localStorage.getItem("heliox_first_run_complete")).toBe("true");
     expect(screen.queryByRole("status")).toBeNull();
+    // The question about apps was passed over: that is not a choice, so none is saved.
+    expect(mocks.updateSectionDetailed).not.toHaveBeenCalledWith("live", expect.anything());
+  });
+
+  it("asks which apps Heliox may read, with nothing preselected, and says where it goes", async () => {
+    const goes = () => screen.getByTestId("setup-reading-goes").textContent ?? "";
+    await goToReady("cloud", () => {
+      expect(screen.getByRole("heading", { name: "Which apps may Heliox read?" })).toBeTruthy();
+      const options = screen.getAllByRole("radio") as HTMLInputElement[];
+      expect(options.map((option) => option.value)).toEqual(["except", "only", "none"]);
+      expect(options.some((option) => option.checked)).toBe(false);
+      expect(goes()).toContain("the name and title of the window in front go to OpenAI as part of your request");
+    });
+    expect(screen.getByText("None until you choose")).toBeTruthy();
+  });
+
+  it("says it stays on this computer only for a model on this computer", async () => {
+    await goToReady("ollama", () =>
+      expect(screen.getByTestId("setup-reading-goes").textContent).toContain("stays on this computer"),
+    );
+  });
+
+  it.each([
+    ["none", undefined, { app_mode: "none" }],
+    ["except", undefined, { app_mode: "except" }],
+    ["only", " Notepad \n\nCode", { app_mode: "only", only_apps: ["Notepad", "Code"] }],
+  ])("saves the answer %s", async (value, names, saved) => {
+    mocks.updateSectionDetailed.mockResolvedValue({ ok: true, message: "", restartRequired: false });
+    const oncomplete = await goToReady("ollama", async () => {
+      const option = (screen.getAllByRole("radio") as HTMLInputElement[]).find((radio) => radio.value === value);
+      await fireEvent.click(option as HTMLInputElement);
+      if (names)
+        await fireEvent.input(screen.getByLabelText("Apps Heliox may read, one name per line"), {
+          target: { value: names },
+        });
+    });
+    await fireEvent.click(screen.getByRole("button", { name: "Launch Heliox OS" }));
+    await waitFor(() => expect(oncomplete).toHaveBeenCalledTimes(1));
+    expect(mocks.updateSectionDetailed).toHaveBeenCalledWith("live", saved);
   });
 });

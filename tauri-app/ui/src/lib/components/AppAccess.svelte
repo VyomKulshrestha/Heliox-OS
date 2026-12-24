@@ -1,7 +1,7 @@
 <script lang="ts">
   /**
-   * Which apps Heliox may read by itself: "Every app except these" or "Only these apps" (`[live] app_mode`), with the
-   * list of the mode in force. One control, shown in the Live companion and in the activity timeline; each mode keeps
+   * Which apps Heliox may read by itself: "Every app except these", "Only these apps" or "None for now"
+   * (`[live] app_mode`), with the list of the mode in force. Before a choice nothing is selected and nothing is read. One control, shown in the Live companion and in the activity timeline; each mode keeps
    * its own list. The daemon checks the choice on every read, and asks in its own dialog before a change lets Heliox
    * read more; without approval the radio goes back.
    */
@@ -10,6 +10,7 @@
   import { call } from "../api/daemon";
   import { NOT_CHANGED, onConfigChange } from "../api/configSync";
   import { settings } from "../stores/settings";
+  import { readingGoes } from "../utils/readingGoes";
   import ExcludedAppsList from "./ExcludedAppsList.svelte";
 
   type Access = {
@@ -24,7 +25,7 @@
   let { place, askedBy = "" }: Props = $props();
 
   const PROBLEMS = ["settings_unreadable", "unknown_mode", "list_too_long", "list_unreadable"];
-  const MODES = ["except", "only"] as const;
+  const MODES = ["except", "only", "none"] as const;
   const group = `app-access-${Math.random().toString(36).slice(2, 8)}`;
 
   let access = $state<Access>({});
@@ -33,17 +34,16 @@
   let error = $state("");
 
   let saved = $derived($settings.live?.app_mode ?? "except");
-  // Before a choice the timeline keeps to the "never" list; Live reads nothing.
-  let inForce = $derived(saved === "" && place === "timeline" ? "except" : saved);
   let picked = $state("");
   $effect(() => {
-    picked = inForce;
+    picked = saved;
   });
+  let goes = $derived(readingGoes($settings.model ?? {}, $settings.model_elsewhere ?? ""));
   // Which part of the screen the "Read the screen" option above covers here, said before it is turned on.
   let screenPart = $derived.by(() => {
-    if (access.reads_front_window_picture === undefined || !inForce) return "";
+    if (access.reads_front_window_picture === undefined || (saved !== "only" && saved !== "except")) return "";
     if (access.reads_front_window_picture) return "screen_front";
-    if (inForce === "only") return "screen_none";
+    if (saved === "only") return "screen_none";
     return access.knows_windows === false ? "screen_unknown" : "screen_clear";
   });
   let problem = $derived(PROBLEMS.includes(access.problem ?? "") ? access.problem : "");
@@ -67,7 +67,7 @@
       await refresh();
       return;
     }
-    picked = inForce;
+    picked = saved;
     if (result.cancelled) message = NOT_CHANGED;
     else error = result.message;
   }
@@ -103,19 +103,27 @@
   </div>
   {#if error}<p class="problem" role="alert">{error}</p>{:else if message}<p role="status">{message}</p>{/if}
 
-  {#if place === "live" && picked === "" && !askedBy}
-    <p>{$_("live_access.not_chosen")}</p>
+  {#if saved === "" || saved === "none"}
+    {#if saved === "none"}<p>{$_("live_access.none_chosen")}</p>{:else if !askedBy}<p>
+        {$_("live_access.not_chosen")}
+      </p>{/if}
+    <p>{$_("live_access.without")}</p>
   {/if}
-  {#if inForce === "only" || inForce === "except"}
-    {#key inForce}
-      <ExcludedAppsList {place} kind={inForce} onsaved={() => void refresh()} />
+  {#if saved === "only" || saved === "except"}
+    {#key saved}
+      <ExcludedAppsList {place} kind={saved} onsaved={() => void refresh()} />
     {/key}
   {/if}
   {#if place === "live"}
+    <p class="small">{$_("live_access.reading_is")} {$_("live_access.reading_never")}</p>
+    <p class="small">{$_(`live_access.${goes.key}`, { values: { where: goes.where } })}</p>
     {#if screenPart}<p class="small">{$_(`live_access.${screenPart}`)}</p>{/if}
     <p class="small">{$_("live_access.covers")}</p>
-    {#if inForce === "only" || inForce === "except"}
-      <p class="small">{$_(`live_access.steps_${inForce}`)}</p>
+    {#if saved === "only" || saved === "except"}
+      <p class="small">{$_(`live_access.steps_${saved}`)}</p>
+    {/if}
+    {#if saved === "only" || saved === "none"}
+      <p class="small">{$_("live_access.kept_names")}</p>
     {/if}
   {/if}
 </div>
