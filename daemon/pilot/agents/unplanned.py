@@ -175,12 +175,15 @@ def _closed_to(protected: Sequence[str]) -> Callable[[str], bool]:
 
 
 def _talked_about(texts: Sequence[str], closed: Callable[[str], bool]) -> list[Path]:
-    """The folders the conversation names: a folder's own path, or the folder of a file it names, latest first."""
+    """The folders the conversation names: a folder's own path, or the folder of a file it names, latest first. A path
+    that was cut short with its line ("C:\\Users\\me\\Docu…") names no folder: the one above it was never talked about."""
     found: dict[str, Path] = {}
     for text in texts:
         for written in places_in(text):
             path = Path(os.path.expanduser(written))
             try:
+                if written.endswith(("…", "...")) or not (path.suffix or path.exists()):
+                    continue
                 folder = path if path.is_dir() else path.parent
                 if folder.is_dir() and folder.parent != folder and not closed(str(folder)):
                     found.setdefault(os.path.normcase(str(folder)), folder)

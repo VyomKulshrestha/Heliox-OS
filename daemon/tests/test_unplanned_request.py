@@ -102,6 +102,17 @@ def test_the_folder_just_talked_about_is_looked_through_too(look, docs, tmp_path
     assert {c.value for c in near.candidates} == {path, second}  # more than four in all: the nearest folder's
 
 
+@pytest.mark.parametrize("cut", ["034…", "034...", "034"])
+def test_a_path_cut_short_in_the_conversation_opens_no_folder_above_it(look, reports, tmp_path, cut):  # noqa: F811
+    """A line of the conversation is kept up to a length: "…\\work\\034…" is not a reason to look through all of work."""
+    for number in range(4):
+        _file(tmp_path / "work" / "other", f"report-{number}.txt")
+    unclear = look("Delete the report", near=(f"Wrote a note to {tmp_path / 'work' / cut}",))
+    assert {c.value for c in unclear.candidates} == set(reports)
+    gone = look("Delete the report", near=(f"I deleted {tmp_path / 'work' / 'other' / 'old.txt'}.",))
+    assert {Path(c.value).parent.name for c in gone.candidates} == {"other"}  # a file that is gone names its folder
+
+
 def test_the_conversation_or_a_month_points_at_one(look, reports):  # noqa: F811
     assert look("Delete the report", settled_by=("The March report is out of date.",)).candidate.value == reports[0]
 
