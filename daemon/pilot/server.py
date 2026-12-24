@@ -5877,6 +5877,12 @@ class PilotServer:
                     await ws.send(_notification("gnomon_review", {"plan_id": plan_id, **gnomon_review}))
             left_out = await self._steps_left_out(plan) if not dry_run else {}
             can_run = plan.model_copy(update={"actions": [a for i, a in enumerate(plan.actions) if i not in left_out]})
+            if left_out and can_run.actions and world_model_interrupt:
+                # The pause may come from a step that will not run: only what can run may ask for a card.
+                risk_assessment = await asyncio.to_thread(
+                    assess_plan_risk, can_run, self.config, source=invocation_source.value
+                )
+                world_model_interrupt = risk_assessment.requires_confirmation
             needs_confirm = (
                 bool(can_run.actions)
                 and (

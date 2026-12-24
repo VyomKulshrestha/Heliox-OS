@@ -225,7 +225,7 @@ def _server(config, plan, executor):
     return server
 
 
-async def test_the_card_leaves_the_step_out_and_the_reply_says_so(config, tmp_path):
+async def test_the_card_leaves_the_step_out_and_the_reply_says_so(config, tmp_path, learned):
     bad = tmp_path / "private" / "a.txt"
     plan = ActionPlan(actions=[_echo("one"), _write(bad), _read(bad), _echo("two")], explanation="x")
     executor = _Runs(config)
@@ -253,7 +253,33 @@ async def test_the_card_leaves_the_step_out_and_the_reply_says_so(config, tmp_pa
     assert recorded == [LEFT_OUT, LEFT_OUT]
 
 
-async def test_a_plan_whose_only_step_that_asks_is_left_out_shows_no_card(config, tmp_path):
+class _Learned:
+    """What Heliox learned from its checks, for one kind of step: they often did not turn out as asked."""
+
+    def __init__(self, kind: str, *, is_ready: bool = True) -> None:
+        self.kind, self.is_ready = kind, is_ready
+
+    def status(self) -> dict:
+        return {"transitions": {}}
+
+    def score_transition(self, *, action_type: str, source: str) -> SimpleNamespace:
+        bad = action_type == self.kind
+        return SimpleNamespace(state="promoted" if bad else "observing", probability=0.2 if bad else 0.5, labels=64)
+
+
+@pytest.fixture
+def learned(monkeypatch):
+    """The process-wide risk gate with a learner of this test's own; none unless the test attaches one."""
+    from pilot.security.risk_gate import get_risk_gate
+
+    gate = get_risk_gate()
+    monkeypatch.setattr(gate, "_online_learner", None)
+    return lambda learner: monkeypatch.setattr(gate, "_online_learner", learner)
+
+
+@pytest.mark.parametrize("learner", [None, _Learned("shell_command")], ids=["nothing", "shell-steps-went-wrong"])
+async def test_a_plan_whose_only_step_that_asks_is_left_out_shows_no_card(config, tmp_path, learned, learner):
+    learned(learner)
     rejected = Action(
         action_type=ActionType.SHELL_COMMAND, target="nosuch", parameters=ShellCommandParams(command="nosuch")
     )
@@ -273,6 +299,34 @@ async def test_a_plan_whose_only_step_that_asks_is_left_out_shows_no_card(config
     assert result["status"] == "partial_failure"
     assert result["message"].startswith("I can't do step 2 (shell command, nosuch): Command 'nosuch' is not in the")
     assert "I haven't started the plan." in result["message"]
+
+
+@pytest.mark.parametrize(
+    "learner",
+    [_Learned("file_read"), _Learned("none", is_ready=False)],
+    ids=["reads-went-wrong", "still-loading"],
+)
+async def test_a_card_for_a_harmless_rest_still_reports_the_step_left_out(config, tmp_path, learned, learner):
+    """What Heliox learned, or has not loaded yet, may ask about the step that is left: the answer stays right."""
+    learned(learner)
+    rejected = Action(
+        action_type=ActionType.SHELL_COMMAND, target="nosuch", parameters=ShellCommandParams(command="nosuch")
+    )
+    executor = _Runs(config)
+    server = _server(config, ActionPlan(actions=[_read(tmp_path / "a.txt"), rejected], explanation="x"), executor)
+    cards: list[dict] = []
+
+    async def approve(plan_id, shown_plan, ws, **kwargs):
+        cards.append(kwargs)
+        return True, {0}, {0}
+
+    server._wait_for_confirmation = approve
+    result = await server._handle_execute({"input": "read and run"}, _FakeWs())
+    [card] = cards
+    assert card["left_out"] == {1} and card["reason"].startswith("Step 2 of 2 (shell command, nosuch) is left out. ")
+    assert [len(part) for part in executor.ran] == [1]
+    assert result["status"] == "partial_failure"
+    assert "I left out 1 of 2 steps; the other is done." in result["message"]
 
 
 def test_the_spoken_approval_line_says_a_step_is_missing():
