@@ -5217,11 +5217,12 @@ class ContinuousVoiceListener:
                 # Pure zeros from the start of listening is also what a refused macOS permission looks like.
                 permission_checked_at = time.monotonic()
                 await self._check_microphone_permission()
-            if watchdog.recovered(state):
+            recovered = watchdog.recovered(state)
+            decision = watchdog.check(state)
+            if recovered and decision.action != "reopen":  # not of a microphone this same look is about to leave
                 self.capture_notice = ""
                 logger.info("Microphone working again (%s)", recorder.input_device_name)
                 await self._capture_status("microphone_recovered", "", f"Listening on {recorder.input_device_name}.")
-            decision = watchdog.check(state)
             if decision.action == "notice":
                 self.capture_notice = decision.message
                 logger.warning("Microphone: %s", decision.message)

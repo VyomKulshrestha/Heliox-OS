@@ -642,8 +642,10 @@ def test_a_chosen_pulse_source_is_still_asked_for_when_pulseaudio_does_not_answe
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("instead_of_a_headset", [False, True])
-async def test_an_unplugged_pulse_microphone_is_left_and_taken_up_again(monkeypatch, instead_of_a_headset):
-    """PulseAudio moves the stream to another source without an error, so only the source list shows the loss."""
+@pytest.mark.parametrize("back_at", [4, 6])
+async def test_an_unplugged_pulse_microphone_is_left_and_taken_up_again(monkeypatch, instead_of_a_headset, back_at):
+    """PulseAudio moves the stream to another source without an error, so only the source list shows the loss. Back by
+    the next look (4), the microphone in between is left at once and never announced as the one listened on."""
     from pilot.system import voice
 
     desk = PulseDesk(monkeypatch)
@@ -668,7 +670,7 @@ async def test_an_unplugged_pulse_microphone_is_left_and_taken_up_again(monkeypa
         recorder.frames_received += 10
         if ticks == 3:
             desk.sources = [BUILT_IN]
-        elif ticks == 6:
+        elif ticks == back_at:
             desk.sources = [USB, BUILT_IN]
         elif ticks == 10:
             listener._running = False
@@ -679,9 +681,10 @@ async def test_an_unplugged_pulse_microphone_is_left_and_taken_up_again(monkeypa
     await listener._watch_capture()
     recorder._close_capture()
     assert desk.opened_on == [USB, "the default", USB]
+    between = [("microphone_recovered", "Listening on Built-in Audio.")] if back_at == 6 else []
     assert statuses == [
         ("microphone_problem", "device_gone"),
-        ("microphone_recovered", "Listening on Built-in Audio."),
+        *between,
         ("microphone_problem", "device_returned"),
         ("microphone_recovered", "Listening on Blue Yeti."),
     ]

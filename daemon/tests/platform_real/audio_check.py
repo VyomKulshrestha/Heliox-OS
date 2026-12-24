@@ -209,9 +209,10 @@ class Watch:
             using_fallback=fallback,
             configured_gone=not fallback and present is False,
         )
-        if self.watchdog.recovered(state):
-            self.say("microphone_recovered", "", f"Listening on {recorder.input_device_name}.")
+        recovered = self.watchdog.recovered(state)
         decision = self.watchdog.check(state)
+        if recovered and decision.action != "reopen":
+            self.say("microphone_recovered", "", f"Listening on {recorder.input_device_name}.")
         if decision.action == "notice":
             self.say("microphone_problem", decision.reason, decision.message)
         elif decision.action == "reopen":
@@ -316,10 +317,12 @@ def taken() -> None:
         # 4. Plugged back: Heliox goes back to the chosen microphone by itself and says so.
         mark = len(watch.said)
         load_null_source("heliox_taken_a", "HelioxChosenMic")
-        returned = watch.run(15.0, lambda: capturing_from("heliox_taken_a"))
+        returned = watch.run(
+            15.0, lambda: bool(watch.since(mark, "microphone_recovered")) and capturing_from("heliox_taken_a")
+        )
         check(
             "audio-linux/taken/plugged-back-it-is-used-again",
-            returned,
+            returned and watch.since(mark, "microphone_recovered")[0][3] == "Listening on HelioxChosenMic.",
             f"said: {[(round(t, 1), r, s) for t, _status, r, s in watch.said[mark:]][:4]}; device "
             f"{recorder.input_device_name!r}",
         )
