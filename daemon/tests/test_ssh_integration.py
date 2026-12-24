@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from types import SimpleNamespace
+import io
+import sys
+from types import ModuleType, SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -155,3 +157,109 @@ async def test_disabled_action_points_user_to_secure_settings():
     assert len(result) == 1
     assert result[0].success is False
     assert result[0].error == "SSH is disabled. Enable it in Settings > Integrations > SSH."
+
+
+class _UnknownHost:
+    """A paramiko whose server is in no known-hosts file. As in the real one, the policy decides inside ``connect``:
+    ``RejectPolicy`` raises before the sign-in, ``AutoAddPolicy`` goes on."""
+
+    def __init__(self, monkeypatch) -> None:
+        self.events: list[str] = []
+        events = self.events
+
+        class RejectPolicy:
+            pass
+
+        class AutoAddPolicy:
+            pass
+
+        class Key:
+            @classmethod
+            def from_private_key(cls, _file, password=None):
+                return cls()
+
+        class Stdout(io.BytesIO):
+            channel = SimpleNamespace(recv_exit_status=lambda: 0)
+
+        class SSHClient:
+            policy: object = RejectPolicy()
+
+            def load_system_host_keys(self) -> None:
+                events.append("known hosts read")
+
+            def set_missing_host_key_policy(self, policy) -> None:
+                self.policy = policy
+
+            def connect(self, **_kwargs) -> None:
+                if isinstance(self.policy, RejectPolicy):
+                    raise RuntimeError("Server 'build.example.test' not found in known_hosts")
+                events.append("signed in")
+
+            def exec_command(self, command, timeout=None):
+                events.append(f"ran {command}")
+                return io.BytesIO(), Stdout(b"Linux"), io.BytesIO()
+
+            def close(self) -> None:
+                events.append("closed")
+
+        module = ModuleType("paramiko")
+        module.RejectPolicy, module.AutoAddPolicy = RejectPolicy, AutoAddPolicy  # type: ignore[attr-defined]
+        module.SSHClient, module.Ed25519Key = SSHClient, Key  # type: ignore[attr-defined]
+        monkeypatch.setitem(sys.modules, "paramiko", module)
+
+
+def _agent(**host) -> SshAgent:
+    config = PilotConfig()
+    config.ssh.enabled = True
+    config.ssh.allowed_hosts = [
+        SshHostConfig(
+            name="build-box",
+            hostname="build.example.test",
+            username="builder",
+            private_key_provider="ssh:build-box:private-key",
+            **host,
+        )
+    ]
+    router = MagicMock()
+    router.get_config.return_value = config
+    router.get_vault.return_value = SimpleNamespace(get_key=AsyncMock(return_value="key"))
+    return SshAgent(router)
+
+
+async def _by_action(agent: SshAgent) -> str | None:
+    action = Action(action_type=ActionType.SSH_COMMAND, target="", parameters={"host": "build-box", "command": "uname"})
+    (result,) = await agent.handle_task("inspect build box", ActionPlan(actions=[action]))
+    return None if result.success else result.error
+
+
+async def _by_probe(agent: SshAgent) -> str | None:
+    try:
+        await agent.run_probe("build-box", "uname", timeout_seconds=5)
+    except RuntimeError as error:
+        return str(error)
+    return None
+
+
+async def _by_connection_test(agent: SshAgent) -> str | None:
+    reply = await agent.test_connection("build-box")
+    return None if reply["status"] == "ok" else reply["message"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("connect", [_by_action, _by_probe, _by_connection_test])
+async def test_a_host_with_no_known_key_is_refused_before_the_sign_in(connect, monkeypatch):
+    unknown = _UnknownHost(monkeypatch)
+
+    error = await connect(_agent())  # strict_host_key_checking left at its default
+
+    assert error is not None and "known_hosts" in error
+    assert unknown.events == ["known hosts read", "closed"]  # no sign-in, and no command sent
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("connect", [_by_action, _by_probe, _by_connection_test])
+async def test_a_host_whose_key_check_the_person_turned_off_is_signed_in_to(connect, monkeypatch):
+    unknown = _UnknownHost(monkeypatch)
+
+    assert await connect(_agent(strict_host_key_checking=False)) is None
+    assert unknown.events[:2] == ["known hosts read", "signed in"] and unknown.events[-1] == "closed"
