@@ -39,12 +39,12 @@ jobs:
       commit_sha: ${{ steps.version.outputs.commit_sha }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event_name == 'push' && github.ref || inputs.release_tag }}
 
       - name: Setup Python
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
 
@@ -106,7 +106,7 @@ jobs:
           python ../scripts/check_daemon_artifact.py dist/*.whl
 
       - name: Upload validated daemon distributions
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pilot-daemon-${{ steps.version.outputs.version }}
           path: daemon/dist/*
@@ -121,12 +121,12 @@ jobs:
     environment: pypi
     steps:
       - name: Set up Python
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
 
       - name: Download validated daemon distributions
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: pilot-daemon-${{ needs.release-gate.outputs.version }}
           path: dist
@@ -180,7 +180,7 @@ jobs:
     runs-on: ${{ matrix.platform }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event_name == 'push' && github.ref || inputs.release_tag }}
 
@@ -195,17 +195,17 @@ jobs:
             libayatana-appindicator3-dev
 
       - name: Install Rust stable
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
 
       - name: Rust cache
-        uses: swatinem/rust-cache@v2
+        uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: "tauri-app/src-tauri -> target"
 
       - name: Setup Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "20"
           cache: "npm"
@@ -256,7 +256,7 @@ jobs:
 
       - name: Build and stage release artifacts
         id: tauri
-        uses: tauri-apps/tauri-action@v1
+        uses: tauri-apps/tauri-action@2bdb93444bec41549fade7826d20ae1631b599eb # v1.0.1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
@@ -311,7 +311,7 @@ jobs:
 
       - name: Keep the unsigned Windows pair for the signing job (never attached to the release)
         if: matrix.platform == 'windows-latest' && vars.WINDOWS_RELEASE_SIGNING == 'signpath'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: heliox-windows-unsigned-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/signpath-unsigned/*
@@ -368,14 +368,14 @@ jobs:
           Write-Host "Signing the Windows installers of $env:RELEASE_TAG with SignPath's release-signing policy."
 
       - name: Fetch the unsigned pair from the Windows build
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: heliox-windows-unsigned-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/signpath-unsigned
 
       - name: Hand the unsigned pair to SignPath as an artifact of this job
         id: upload-unsigned
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: heliox-windows-for-signpath-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/signpath-unsigned/*
@@ -384,7 +384,7 @@ jobs:
 
       - name: Sign with the SignPath Foundation release certificate
         id: signpath
-        uses: signpath/github-action-submit-signing-request@v3
+        uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3.3
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
           organization-id: 15be8529-09d1-4159-a99c-00e90c0d6c65
@@ -506,7 +506,7 @@ jobs:
       contents: write
     steps:
       - name: Checkout release notes
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event_name == 'push' && github.ref || inputs.release_tag }}
 
@@ -552,7 +552,7 @@ jobs:
       - name: Keep SHA256SUMS.txt for the attestation job
         if: steps.checksums.outcome == 'success'
         continue-on-error: true
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-sha256sums-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/SHA256SUMS.txt
@@ -633,19 +633,19 @@ jobs:
       RELEASE_VERSION: ${{ needs.release-gate.outputs.version }}
     steps:
       - name: Checkout the release
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event_name == 'push' && github.ref || inputs.release_tag }}
           persist-credentials: false
 
       - name: Fetch SHA256SUMS.txt from the publish job
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-sha256sums-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/sums
 
       - name: Setup Python
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
 
@@ -659,7 +659,7 @@ jobs:
       - name: Keep the filled manifests (submitted nowhere)
         if: steps.manifests.outcome == 'success'
         continue-on-error: true
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: package-manifests-${{ env.RELEASE_VERSION }}
           path: ${{ runner.temp }}/package-manifests
@@ -668,14 +668,14 @@ jobs:
 
       - name: Attest that this workflow built the release's files
         continue-on-error: true
-        uses: actions/attest@v4
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-checksums: ${{ runner.temp }}/sums/SHA256SUMS.txt
 
       - name: Software bill of materials for the source at this tag
         id: sbom
         continue-on-error: true
-        uses: anchore/sbom-action@v0
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           path: .
           format: spdx-json
@@ -686,7 +686,7 @@ jobs:
       - name: Attest the bill of materials for the release's files
         if: steps.sbom.outcome == 'success'
         continue-on-error: true
-        uses: actions/attest@v4
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-checksums: ${{ runner.temp }}/sums/SHA256SUMS.txt
           sbom-path: ${{ runner.temp }}/heliox-os.spdx.json

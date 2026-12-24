@@ -49,10 +49,10 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 100
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "20"
           cache: "npm"
@@ -70,10 +70,10 @@ jobs:
             libayatana-appindicator3-dev
 
       - name: Install Rust stable
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
       - name: Rust cache
-        uses: swatinem/rust-cache@v2
+        uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: "tauri-app/src-tauri -> target"
           key: linux-package-release
@@ -91,7 +91,7 @@ jobs:
       - name: Build the .deb, the .rpm and the AppImage (as the release builds them)
         id: build
         timeout-minutes: 45
-        uses: tauri-apps/tauri-action@v1
+        uses: tauri-apps/tauri-action@2bdb93444bec41549fade7826d20ae1631b599eb # v1.0.1
         with:
           projectPath: "tauri-app"
           args: "--bundles deb,rpm,appimage"

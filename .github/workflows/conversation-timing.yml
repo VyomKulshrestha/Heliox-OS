@@ -64,7 +64,7 @@ jobs:
       PYTHONUNBUFFERED: "1"
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # A settings spec the bench cannot compare is refused here, in seconds, not after the install and the fetch.
       # Standard library only; the input reaches the command through the environment.
@@ -74,7 +74,7 @@ jobs:
         run: python3 -m benchmarks.conversation_bench.compare_settings --check "$COMPARE_SETTINGS"
 
       - name: Setup Python
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
 
@@ -92,7 +92,7 @@ jobs:
       # is stopped or fails (run 43290465258 hit the job's limit) must not cost the next run a full fetch.
       - name: Restore speech models
         id: models-cache
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ${{ github.workspace }}/.heliox-bench/.local/share/heliox-os/models
@@ -101,7 +101,7 @@ jobs:
 
       - name: Restore rendered synthetic speech
         id: audio-cache
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ github.workspace }}/.bench-audio
           key: bench-audio-${{ runner.os }}-${{ hashFiles('daemon/benchmarks/conversation_bench/scenarios/*.json', 'daemon/benchmarks/conversation_bench/synth.py') }}
@@ -118,7 +118,7 @@ jobs:
 
       - name: Save speech models
         if: steps.models-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ${{ github.workspace }}/.heliox-bench/.local/share/heliox-os/models
@@ -127,7 +127,7 @@ jobs:
 
       - name: Save rendered synthetic speech
         if: steps.audio-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ github.workspace }}/.bench-audio
           key: ${{ steps.audio-cache.outputs.cache-primary-key }}
@@ -232,7 +232,7 @@ jobs:
 
       - name: Upload timelines
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: conversation-timing-${{ matrix.os }}
           path: ${{ runner.temp }}/conversation-timing
