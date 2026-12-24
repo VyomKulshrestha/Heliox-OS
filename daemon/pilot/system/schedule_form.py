@@ -232,6 +232,22 @@ def moment_words(moment: datetime) -> str:
     return f"{day} {moment.day} {MONTHS[moment.month - 1]} {moment.year} at {moment.hour}:{moment.minute:02d}"
 
 
+def local_now() -> datetime:
+    """This computer's date and time, with its time zone."""
+    return datetime.now().astimezone()
+
+
+def now_line(moment: datetime | None = None) -> str:
+    """The date, the weekday, the time and the time zone for a model that has to work out "tomorrow at 9", in words
+    and as the numbers a step is written with. It changes every minute: never part of a cached prompt."""
+    moment = moment or local_now()
+    offset = moment.strftime("%z")
+    name = " ".join((moment.tzname() or "").split())
+    zone = f"UTC{offset[:3]}:{offset[3:5]}" if offset else ""
+    zones = [part for part in (name if name != zone else "", zone) if part]
+    return f"Now on this computer: {', '.join([moment_words(moment), moment.strftime('%Y-%m-%d'), *zones])}."
+
+
 def once_at(form: dict[str, Any]) -> datetime:
     return datetime.fromisoformat(f"{form['date']}T{form['at']}")
 

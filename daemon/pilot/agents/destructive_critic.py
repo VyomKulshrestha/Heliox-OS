@@ -25,6 +25,7 @@ from dataclasses import asdict, dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from pilot.actions import READ_ONLY_ACTIONS, PermissionTier
+from pilot.system.schedule_form import now_line
 
 if TYPE_CHECKING:
     from pilot.actions import Action, ActionPlan
@@ -458,7 +459,7 @@ class DestructiveCriticAgent:
         action_list = self._format_action_list(plan, undo=undo, fit=fit)
         max_tier = plan.max_tier.name if plan.actions else "UNKNOWN"
 
-        user_message = _CRITIC_USER_TEMPLATE.format(
+        user_message = f"{now_line()}\n\n" + _CRITIC_USER_TEMPLATE.format(
             user_input=user_input,
             action_count=len(plan.actions),
             max_tier=max_tier,

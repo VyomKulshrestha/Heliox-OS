@@ -24,6 +24,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
+from pilot.system.schedule_form import now_line
+
 if TYPE_CHECKING:
     from pilot.actions import ActionPlan
     from pilot.models.router import ModelRouter
@@ -432,7 +434,7 @@ class ExecutionCompanion:
             )
 
         prompt = (
-            f"User request:\n{user_input}\n\n"
+            f"{now_line()}\n\nUser request:\n{user_input}\n\n"
             f"Planner explanation:\n{plan.explanation or '(none)'}\n\n"
             f"Proposed actions ({len(plan.actions)}):\n"
             f"{chr(10).join(lines) or '(none)'}"
