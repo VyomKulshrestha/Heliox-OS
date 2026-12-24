@@ -1,0 +1,73 @@
+{
+  "$schema": "https://fundingjson.org/schema/v1.1.1.json",
+  "version": "v1.1.1",
+  "entity": {
+    "type": "individual",
+    "role": "maintainer",
+    "name": "Vyom Kulshrestha",
+    "email": "vyomkulshrestha2004@gmail.com",
+    "description": "Computer science student in Agra, India, and creator and sole maintainer of Heliox OS, an MIT-licensed desktop agent.",
+    "webpageUrl": {
+      "url": "https://github.com/VyomKulshrestha"
+    }
+  },
+  "projects": [
+    {
+      "guid": "heliox-os",
+      "name": "Heliox OS",
+      "description": "Heliox OS is a local-first desktop agent for Windows, macOS and Linux. You type or talk, and it turns the request into a plan, checks each step against permission tiers, asks before risky or irreversible steps, runs the work on your own computer and verifies the result. It works with your own model key or a local model, and speech recognition runs on your computer. It is a project from India with 63 contributors on GitHub, 123 merged pull requests from outside contributors and about 1,400 release downloads. Website: https://www.helioxos.dev",
+      "webpageUrl": {
+        "url": "https://github.com/VyomKulshrestha/Heliox-OS"
+      },
+      "repositoryUrl": {
+        "url": "https://github.com/VyomKulshrestha/Heliox-OS"
+      },
+      "licenses": [
+        "spdx:MIT"
+      ],
+      "tags": [
+        "desktop",
+        "ai",
+        "accessibility",
+        "automation",
+        "voice"
+      ]
+    }
+  ],
+  "funding": {
+    "channels": [
+      {
+        "guid": "github-sponsors",
+        "type": "payment-provider",
+        "address": "https://github.com/sponsors/VyomKulshrestha",
+        "description": "GitHub Sponsors. Bank transfer details can be shared privately for grants."
+      }
+    ],
+    "plans": [
+      {
+        "guid": "security-and-signing",
+        "status": "active",
+        "name": "Security work and trusted installers",
+        "description": "Triage and fix open code-scanning findings, review the approval gate, plugin sandbox and MCP handling, add a regression test for each fix, and sign and notarise the macOS app.",
+        "amount": 10000,
+        "currency": "USD",
+        "frequency": "one-time",
+        "channels": [
+          "github-sponsors"
+        ]
+      },
+      {
+        "guid": "maintainer-six-months",
+        "status": "active",
+        "name": "Six months of maintenance",
+        "description": "Maintainer time, test hardware (microphone, camera, macOS and Linux machines) and release checks for v0.18 and the releases after it.",
+        "amount": 400000,
+        "currency": "INR",
+        "frequency": "one-time",
+        "channels": [
+          "github-sponsors"
+        ]
+      }
+    ]
+  }
+}
