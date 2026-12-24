@@ -98,7 +98,7 @@ async def test_change_detector_skips_unchanged_clipboard(board):
         enabled=lambda: True,
         read=AsyncMock(side_effect=board.read),
         changed=lambda: calls["changed"],
-        foreground=lambda: ("", ""),
+        foreground=lambda: ("notepad", ""),
     )
     assert await history.check() is True
     calls["changed"] = False

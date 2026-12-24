@@ -140,7 +140,7 @@ async def test_the_clipboard_is_not_opened_and_nothing_is_recorded(server, windo
     )  # fmt: skip
     assert not await history.check()
     read.assert_not_awaited()
-    assert window.looks == 0 and not changed.called
+    assert window.looks == 0
     timeline = ActivityTimeline(tmp_path / "t.db", config=lambda: server.config.timeline, access=server._app_access)
     timeline.observe("Word", TITLE, 100.0)
     assert timeline.spans(0, 1000) == []

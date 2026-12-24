@@ -985,7 +985,8 @@ weekday from 9 to 12") are focus sessions with the same rules.
   default): the last 25 copied texts for up to eight hours, never on disk or in a
   backup, forgotten on restart or when turned off. On Windows the clipboard is opened
   only after the system reports a change. It is not opened before you have chosen which apps Heliox may read, nor
-  after "none for now". Nothing is kept while an app or window the
+  after "none for now", nor while the app in front is refused or has no name; the app is checked again after the
+  read. Text copied meanwhile is not kept later either. Nothing is kept while an app or window the
   activity timeline excludes is in front (password managers, private browsing).
 - **Secrets are refused.** Text that looks like a password, API key, token, private key
   or card number is never kept in clipboard history, saved as a snippet or read aloud.

@@ -208,7 +208,10 @@ async def test_rpcs_voice_setting_and_your_data(tmp_path, board):
     server._broadcast_notification = AsyncMock()
     server._task_receipts = TaskReceipts(tmp_path / "receipts", key_dir=tmp_path / "key")
     server._clipboard_history = ClipboardHistory(
-        enabled=lambda: server.config.clipboard.history, read=board.read, write=board.write, foreground=lambda: ("", "")
+        enabled=lambda: server.config.clipboard.history,
+        read=board.read,
+        write=board.write,
+        foreground=lambda: ("notepad", ""),
     )
     ws = MagicMock()
 
@@ -246,3 +249,47 @@ async def test_rpcs_voice_setting_and_your_data(tmp_path, board):
         "Clipboard history is off, and I forgot what you copied."
     )
     assert (await server._handle_clipboard_history_clear({}, ws))["removed"] == 0
+
+
+# ── the app in front is checked before the clipboard is opened ──
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("front", [("Bitwarden", "Vault"), ("msedge", "InPrivate"), ("Unknown", "Unknown"), ("", "")])
+@pytest.mark.parametrize("reports_changes", [True, False])  # Windows says when the clipboard changed; others do not
+async def test_a_refused_or_unnamed_app_leaves_the_clipboard_closed_and_its_text_is_never_kept(front, reports_changes):
+    now = {"front": front, "text": "from the vault", "changes": 1, "seen": 0, "reads": 0}
+
+    async def read():
+        now["reads"] += 1
+        return now["text"]
+
+    def changed():
+        new, now["seen"] = now["changes"] != now["seen"], now["changes"]
+        return new
+
+    history = ClipboardHistory(
+        enabled=lambda: True,
+        excluded=lambda app, title: app == "Bitwarden" or "InPrivate" in title,
+        read=read,
+        foreground=lambda: now["front"],
+        changed=changed if reports_changes else None,
+    )
+    assert not await history.check() and now["reads"] == 0
+    now["front"] = ("notepad", "x")  # back in an app Heliox may read: what was copied before is not kept
+    assert not await history.check() and history.list() == []
+    now.update(text="written here", changes=2)
+    assert await history.check() and [item["text"] for item in history.list()] == ["written here"]
+
+
+@pytest.mark.asyncio
+async def test_the_app_is_checked_again_after_the_read(state):
+    async def read():
+        state["front"] = ("Bitwarden", "Vault")  # the person moved there while the clipboard was read
+        return "some text"
+
+    history = ClipboardHistory(
+        enabled=lambda: True, excluded=lambda app, _title: app == "Bitwarden", read=read,
+        foreground=lambda: state["front"],
+    )  # fmt: skip
+    assert not await history.check() and history.list() == []

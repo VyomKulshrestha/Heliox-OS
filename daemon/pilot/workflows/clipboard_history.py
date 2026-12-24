@@ -6,8 +6,9 @@ history lives in memory only: it is never written to disk, never included in bac
 and a restart or turning the setting off forgets it. Nothing is kept while a password
 manager or a private browsing window is in front (the activity timeline's excluded
 apps), and text that looks like a password, key, token or card number is never kept.
-The clipboard is not opened at all before the person has chosen which apps Heliox may
-read, or after "None for now".
+The app in front is checked first: the clipboard is not opened while it is one Heliox may
+not read or cannot name, nor before the person has chosen which apps Heliox may read, or
+after "None for now". Text that was on the clipboard at that time is not kept later either.
 
 Putting an earlier item back on the clipboard is the person's own request about their
 own text, so it happens right away, like pressing Copy.
@@ -26,6 +27,7 @@ from collections import Counter
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+from pilot.live.focused_text_policy import identified
 from pilot.turn_changes import note_change
 
 logger = logging.getLogger("pilot.workflows.clipboard_history")
@@ -173,6 +175,7 @@ class ClipboardHistory:
         self._clock = clock
         self._items: list[dict[str, Any]] = []  # newest first
         self._last_seen: str | None = None
+        self._missed = False  # not opened at the last look: what is on it now may come from an app that is refused
         self._never_keep: dict[str, float] = {}  # sha256 of text Heliox put on the clipboard itself -> expiry
         self._task: asyncio.Task[None] | None = None
 
@@ -215,14 +218,28 @@ class ClipboardHistory:
         del self._items[MAX_ITEMS:]
         return True
 
+    async def _front_allows(self) -> bool:
+        """Whether the app in front has a name and is one Heliox may read."""
+        try:
+            app, title = await asyncio.to_thread(self._foreground)
+        except Exception:
+            return False
+        return identified(app) and not self._excluded(app, title)
+
     async def check(self) -> bool:
         """Read the clipboard once and remember it if it changed. Returns whether something was kept."""
         if not self.enabled:
             if self._items:
                 self.clear()
-            self._last_seen = None
+            self._last_seen, self._missed = None, False
             return False
-        if self._read is None or not self._may_look():
+        if self._read is None:
+            return False
+        if not self._may_look() or not await self._front_allows():
+            if self._changed is not None:
+                self._changed()  # a copy made now is passed over, without opening the clipboard (Windows)
+            else:
+                self._missed = True
             return False
         if self._changed is not None and not self._changed():
             return False
@@ -231,14 +248,18 @@ class ClipboardHistory:
         except Exception:
             logger.debug("Clipboard read failed", exc_info=True)
             return False
+        missed, self._missed = self._missed, False
         if text == "(clipboard is empty)" or text == self._last_seen:
             return False
         self._last_seen = text
+        if missed:
+            return False  # where the system reports no change, this may have been copied in the app that was refused
+        # The person may have moved to another app during the read.
         try:
             app, title = await asyncio.to_thread(self._foreground)
         except Exception:
-            app, title = "", ""
-        return self.remember(text, app, title)
+            return False
+        return identified(app) and self.remember(text, app, title)
 
     async def _loop(self) -> None:
         while True:
