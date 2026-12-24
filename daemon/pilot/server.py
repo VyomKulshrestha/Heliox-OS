@@ -22026,7 +22026,8 @@ def main() -> None:
     parser.add_argument(
         "--export-logs",
         action="store_true",
-        help="Package all logs, config.toml, and audit trails into a zip on the Desktop for bug reporting.",
+        help="Package the log files with secrets left out, config.toml with its secrets replaced, and the other small "
+        "files of the state folder (counts and the record of runs) into a zip on the Desktop for bug reporting.",
     )
     parser.add_argument("--replace-pid", type=int, help=argparse.SUPPRESS)
     args, _ = parser.parse_known_args()

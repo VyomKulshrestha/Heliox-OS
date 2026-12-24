@@ -1,4 +1,4 @@
-"""export_logs.py — Bundles logs, config, and audit trails into a zip for bug reports."""
+"""export_logs.py — Bundles the logs, the config and the state folder's small files into a zip for bug reports."""
 
 from __future__ import annotations
 
@@ -38,7 +38,8 @@ def _add_log(zf: zipfile.ZipFile, log_file: Path, arcname: str) -> None:
 
 
 def export_logs() -> Path:
-    """Package logs, config.toml, and audit trails into a zip on the Desktop."""
+    """Package the log files with secrets left out, config.toml with its secrets replaced, and the other files of the
+    state folder (counts and the record of runs) into a zip on the Desktop."""
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     desktop = Path.home() / "Desktop"
     desktop.mkdir(parents=True, exist_ok=True)
