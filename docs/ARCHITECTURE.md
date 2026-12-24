@@ -591,7 +591,10 @@ What each reader does with what it captures:
   on this computer, unless a cloud provider you also set answers in its place.
 - A request that means the window in front without naming it ("close this window", "what is this page") gets one look
   at that window's name and title when Heliox does not follow it by itself. Only that request is told, and nothing of it
-  is kept (`ScreenVisionAgent.look_for_request`).
+  is kept (`ScreenVisionAgent.look_for_request`). "What app am I in?" is answered in code from such a look ("You're in
+  Word."), with no model; when the look fails the reply says that Heliox couldn't look. A question about the window that
+  the talk model answers gets the app's name, never the title. Only the person at this computer, typing or speaking,
+  gets a look: a request from another program or a trigger does not.
 - A task you asked for learns which app is in front. For an app on the "never" list it learns the name and nothing
   else: no title and no picture. Its text of the screen comes from the window in front alone while such an app has a
   window on the screen, and is left out where one window cannot be pictured. Wayland does not say which windows are

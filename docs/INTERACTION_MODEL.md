@@ -670,7 +670,9 @@ audio-level run is pending).
 | `off` | app name | app name |
 
 * The app name is the display name ("VS Code", "Windows Terminal"), never the window title. It is told only once the
-  person has chosen which apps Heliox may read by itself, and only for an app that choice covers.
+  person has chosen which apps Heliox may read by itself, and only for an app that choice covers. The exception is a
+  question that means the window in front ("what is this page?"): the name is looked up once, for that question, and no
+  answer to it is started before the person has finished asking.
 * The text is the last 400 characters of the field Heliox Live read (Live must be on; never a password field,
   never text read off the screen by OCR), left out whole when it contains anything that looks like a key or
   password (Live's own patterns).

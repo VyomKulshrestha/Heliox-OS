@@ -19,6 +19,7 @@ KINDS: dict[str, str] = {
     "_getting_to_know_request": "getting to know the person",
     "_offer_reply": "an offer",
     "_live_reply": "a Live note",
+    "_front_app_request": "the app in front",
     "_say_again_request": "the last reply, said again",
     "_profile_request": "what Heliox knows about the person",
     "_goal_request": "a goal",

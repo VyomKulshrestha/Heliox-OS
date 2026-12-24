@@ -61,16 +61,38 @@ _THING = (
 )
 _POINTS_AT_FRONT = re.compile(
     rf"\b(?:this|that|the (?:current|active|open|front)|my (?:current|active)|current|active) {_THING}\b"
-    r"|\b(?:in front(?: of me)?|on (?:my|the) screen|i m (?:looking at|reading|viewing|watching))\b"
+    r"|\b(?:in front(?: of me)?|on (?:my|the) screen|(?:i m|am i) (?:looking at|reading|viewing|watching))\b"
+    r"|\b(?:what|which) (?:app|application|program|window|page|tab) (?:am i (?:in|on|using)\b|(?:is|s) (?:this|that)$)"
     r"|^(?:please )?(?:close|minimi[sz]e|maximi[sz]e|summari[sz]e|explain|translate|read|describe|save|print) "
     r"(?:this|that|it)$"
     r"|^what (?:is|s) (?:this|that)$"
 )
 
 
+# "What app am I in?": answered in code from one look, with the app's name.
+_WHICH_APP = re.compile(
+    r"^(?:(?:hey|ok|okay|heliox|please|so|and|now|can you|could you|do you know|tell me|say) )*"
+    r"(?:(?:what|which) (?:app|application|program) "
+    r"(?:am i (?:in|on|using|working in|looking at)|i m (?:in|on|using|working in|looking at)|(?:is|s) (?:this|that)|"
+    r"(?:is|s) (?:in front(?: of me)?|in focus|focused|active)|do i have in front(?: of me)?)"
+    r"|what (?:is|s) (?:this|the (?:current|active|front)) (?:app|application|program))"
+    r"(?: (?:right now|now|at the moment|currently|please))*$"
+)
+NOT_LOOKED = "I couldn't look at which app is in front, so I can't tell you."
+
+
+def _plain(words: str) -> str:
+    return " ".join(re.sub(r"[^\w\s]", " ", str(words).casefold()).split())
+
+
+def asks_which_app(words: str) -> bool:
+    """Whether the whole request asks for the name of the app in front. Pure."""
+    return bool(_WHICH_APP.match(_plain(words)))
+
+
 def points_at_front(words: str) -> bool:
     """Whether a request means the window in front without saying which one it is. Pure."""
-    return bool(_POINTS_AT_FRONT.search(" ".join(re.sub(r"[^\w\s]", " ", str(words).casefold()).split())))
+    return bool(_POINTS_AT_FRONT.search(_plain(words)))
 
 
 def _world_embedding_from_frame(frame: Any) -> list[float]:
@@ -686,12 +708,19 @@ class ScreenVisionAgent:
             logger.debug("No fresh look for the request", exc_info=True)
 
     async def look_for_request(self) -> str:
-        """The app in front and its window's title, looked up now, for one request that means that window
-        (``points_at_front``): "" when it cannot be told. This is a look the person asked for, so their choice of apps
-        does not apply to it; the apps Heliox never reads still give no title. Nothing is pictured, and the answer goes
-        to this request alone: it is not kept in the buffer."""
-        if not self._running or self._paused:
+        """``front_for_request`` as the line a planner's model reads, "" when it cannot be told."""
+        app, title = await self.front_for_request()
+        if not app:
             return ""
+        return f'Currently viewing: {app} — "{title}"' if title else f"Currently viewing: {app}"
+
+    async def front_for_request(self) -> tuple[str, str]:
+        """The app in front and its window's title, looked up now, for one request that means that window
+        (``points_at_front``): two empty texts when it cannot be told. This is a look the person asked for, so their
+        choice of apps does not apply to it; the apps Heliox never reads still give no title. Nothing is pictured, and
+        the answer goes to this request alone: it is not kept in the buffer."""
+        if not self._running or self._paused:
+            return "", ""
         try:
             app, title = await bounded(asyncio.to_thread(_get_active_window), timeout=REQUEST_LOOK_TIMEOUT_SECONDS)
             if is_heliox_name(app):  # typed in Heliox's own window: the app behind it is the one that is meant
@@ -701,12 +730,10 @@ class ScreenVisionAgent:
                 title = ""
         except Exception:
             logger.debug("The window in front could not be looked up for a request", exc_info=True)
-            return ""
+            return "", ""
         if not identified(app):
-            return ""
-        if not title or self._never(app, title):
-            return f"Currently viewing: {app}"
-        return f'Currently viewing: {app} — "{title}"'
+            return "", ""
+        return app, "" if not title or self._never(app, title) else title
 
     async def observe_now(self) -> ScreenState:
         """Capture fresh foreground state for an active reasoning loop.

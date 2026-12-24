@@ -535,6 +535,16 @@ def layer_for(server: Any) -> Any:
             label=_app_label,
         )
 
+    async def asked_look() -> Screen | None:
+        """The app in front by its name, for one question the person asked about it: never its title, and nothing at all
+        of an app Heliox never reads, as always here."""
+        from pilot.live.focused_text_policy import access_of
+
+        app, title = await server._screen_vision.front_for_request()
+        if not app or access_of(server.config).never(app, title):
+            return None
+        return Screen(app=_app_label(app) or app)
+
     layer: Any = None
     sources = ContextSources(
         profile_lines=lambda text="": _profile_lines(server, text),
@@ -546,6 +556,8 @@ def layer_for(server: Any) -> Any:
         heard_of=lambda text: _heard_of(server, text),
         task_state=lambda: _task_state(server, layer),
         screen_async=screen,
+        look_wanted=lambda text: server._look_wanted(text),
+        asked_look=asked_look,
     )
     layer = ConversationLayer(
         sink=sink,

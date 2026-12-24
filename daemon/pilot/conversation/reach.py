@@ -26,6 +26,7 @@ DATA_HANDLERS = frozenset(
         "_getting_to_know_request",  # the profile
         "_offer_reply",  # a yes sends a request in the person's name
         "_say_again_request",  # repeats the last reply, which may hold their data
+        "_front_app_request",  # what they have on the screen
         "_profile_request",
         "_goal_request",
         "_companion_request",

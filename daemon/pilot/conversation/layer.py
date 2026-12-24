@@ -670,6 +670,27 @@ class ConversationLayer:
         except Exception:
             return None  # not available here, or too slow to wait for: the read goes on, unused
 
+    def _wants_a_look(self, text: str) -> bool:
+        """Whether this question means the window in front while nothing is known of it, and may be given a look: not
+        from a follow-up in a room that is not quiet."""
+        if self.sources.asked_look is None or _reach_limited():
+            return False
+        try:
+            return bool(self.sources.look_wanted(text))
+        except Exception:
+            return False
+
+    async def _asked_look(self, text: str) -> Any:
+        """The app in front for a question that means it, from one look; None for any other question, and when it could
+        not be told."""
+        if not self._wants_a_look(text):
+            return None
+        try:
+            return await self.sources.asked_look()
+        except Exception:
+            logger.debug("No look for the question", exc_info=True)
+            return None
+
     # ── provisional answers (conv_interfaces.md, section c) ──
 
     def provisional_on(self, model: Any) -> bool:
@@ -698,6 +719,8 @@ class ConversationLayer:
             return False  # a secret said aloud: the turn itself takes it out before any model sees the words
         fixed = misheard_command(words, addressed=addressed)
         text = fixed if fixed is not None else words
+        if self._wants_a_look(text):
+            return False  # the one look a question is given is taken for its final words, not for a guess at them
         decided = route(text, conversation_open=self.memory.open)
         if decided.kind in (TurnKind.ACTION, TurnKind.CONTROL, TurnKind.UNCLEAR) or _CONTROL_START.match(
             normalize(text)
@@ -1129,7 +1152,7 @@ class ConversationLayer:
             await self._fallback(result, "none", decided, started)
             return result
         reading = self._clock()
-        screen = await self._screen_for_turn(model)
+        screen = await self._screen_for_turn(model) or await self._asked_look(text)
         if screen is not None and getattr(screen, "excerpt", ""):
             self._saw_screen_text = True
         sources = self.sources

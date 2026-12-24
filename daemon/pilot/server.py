@@ -760,6 +760,9 @@ ANSWERED_HELIOX_QUESTION: contextvars.ContextVar[str] = contextvars.ContextVar("
 HANDED_OVER_TURNS: contextvars.ContextVar[list[Any] | None] = contextvars.ContextVar("heliox_handed_over", default=None)
 # This turn's reach is limited (pilot.conversation.reach): the layer gives the model no personal lines.
 REACH_LIMITED: contextvars.ContextVar[bool] = contextvars.ContextVar("heliox_reach_limited", default=False)
+# Who asked what a code handler reads: "voice", or the source a typed request came with. "" (nobody known) and any other
+# program get no look at the window in front.
+ASKED_BY: contextvars.ContextVar[str] = contextvars.ContextVar("heliox_asked_by", default="")
 # How an utterance must be known to be addressed before the fast model's connection is warmed for it.
 # A doubtful follow-up, or anything the addressing rule has not taken, never warms it.
 VOICE_PREPARE_REASONS = frozenset({"focus", "typing"})
@@ -4891,6 +4894,7 @@ class PilotServer:
         # Timeline questions ("what was I working on this morning?") are answered from the local
         # timeline in code; they never reach the planner or a model.
         if not attachments and chosen is None:
+            ASKED_BY.set(interaction_source)
             timeline_answer = await self._control_reply(str(user_input))
             if timeline_answer is not None:
                 await ws.send(_notification("conversation_response", {"explanation": timeline_answer}))
@@ -9756,6 +9760,7 @@ class PilotServer:
             self._offer_reply,
             self._live_reply,
             self._cost_request,
+            self._front_app_request,
             self._help_request,
             self._say_again_request,
             self._profile_request,
@@ -12024,6 +12029,7 @@ class PilotServer:
         if requested_mode != "stop" and cost_question(text) is not None:
             requested_mode = "ask"  # a question about the charge is never a correction to the task
         if requested_mode == "ask":
+            ASKED_BY.set(str(params.get("source") or "interactive"))
             return await self._answer_active_task_question(text)
         if requested_mode not in {"", "correct", "stop"}:
             return {"status": "error", "message": "Unsupported in-task mode."}
@@ -12280,12 +12286,15 @@ class PilotServer:
                 )
             except Exception:
                 message = "I could not read the current screen right now."
+        elif (said := await self._front_app_request(question)) is not None:
+            message = said
         elif self._model_router is not None:
             await self._ensure_plan_parts("screen_vision", "subconscious")
             await self._screen_ready_for_request()
             screen_context = ""
             if self._screen_vision is not None:
-                screen_context = self._screen_vision.get_context_for_planner()[:500]
+                looked = await self._look_at_what_is_meant(question, ASKED_BY.get())
+                screen_context = (looked or self._screen_vision.get_context_for_planner())[:500]
             persona = ""
             if self._subconscious is not None and self._late_parts().ready("subconscious"):
                 try:
@@ -14907,18 +14916,40 @@ class PilotServer:
         """For a request the person typed or said that means the window in front ("close this window") while Heliox
         does not follow that window by itself: one look, for this request only. "" for any other request, and wherever
         the app in front is already known because the person's choice of apps allows it."""
+        if not self._look_wanted(words) or not self._asked_by_the_person(source_name):
+            return ""
+        return await self._screen_vision.look_for_request()
+
+    def _look_wanted(self, words: str) -> bool:
+        """Whether ``words`` mean the window in front and Heliox does not know which one that is."""
         from pilot.agents.screen_vision import ScreenVisionAgent, points_at_front
-        from pilot.security.gateway import InvocationSource
 
         vision = self._screen_vision
-        if not isinstance(vision, ScreenVisionAgent) or vision.get_current_app() or not points_at_front(words):
-            return ""
-        if self._execution_scope_for_source(source_name)[0] not in (
-            InvocationSource.INTERACTIVE,
-            InvocationSource.VOICE,
-        ):
-            return ""
-        return await vision.look_for_request()
+        return isinstance(vision, ScreenVisionAgent) and points_at_front(words) and not vision.get_current_app()
+
+    def _asked_by_the_person(self, source_name: str) -> bool:
+        """Whether a request came from the person at this computer, typed or said: only they are given a look."""
+        from pilot.security.gateway import InvocationSource
+
+        present = (InvocationSource.INTERACTIVE, InvocationSource.VOICE)
+        return self._execution_scope_for_source(source_name)[0] in present
+
+    async def _front_app_request(self, text: str) -> str | None:
+        """ "What app am I in?": the name of the app in front, from one look taken for this question, whatever the
+        person chose Heliox may read by itself; or, when it could not look, that it could not."""
+        from pilot.agents.screen_vision import NOT_LOOKED, ScreenVisionAgent, asks_which_app
+
+        if not asks_which_app(text) or not self._asked_by_the_person(ASKED_BY.get()):
+            return None
+        await self._ensure_plan_parts("screen_vision")
+        app = ""
+        if isinstance(self._screen_vision, ScreenVisionAgent):
+            app, _title = await self._screen_vision.front_for_request()
+        if not app:
+            return NOT_LOOKED
+        from pilot.system.app_names import app_label
+
+        return f"You're in {await asyncio.to_thread(app_label, app) or app}."
 
     async def _ensure_plan_parts(self, *names: str) -> None:
         """Start these after-ready parts now if they have not started, and wait for all of them together, at most
@@ -19514,6 +19545,7 @@ class PilotServer:
             # change (an undo during a task stops it first, below).
             waited += await self._settle_voice_turn(voice_turn.turn_id, window=False)
             trace.mark("settled", waited=round(waited, 3))
+            ASKED_BY.set("voice")
             timeline_answer = await self._control_reply(command_text)
             asked = command_text
             if timeline_answer is None:

@@ -138,6 +138,10 @@ class ContextSources:
     screen: Callable[[], Screen | None] = lambda: None
     # Asked once per turn with whether the model runs on this machine; it decides what may be shared.
     screen_async: Callable[[bool], Awaitable[Screen | None]] | None = None
+    # For a question that means the window in front ("what is this page?") when nothing is known of it: whether it is
+    # worth a look, and the one look, taken for that question alone.
+    look_wanted: Callable[[str], bool] = lambda _text: False
+    asked_look: Callable[[], Awaitable[Screen | None]] | None = None
     now: Callable[[], datetime] = datetime.now
     # Further context lines (personal memory, Live). Each takes no argument or the words being answered.
     extra: list[Callable[..., str]] = field(default_factory=list)
