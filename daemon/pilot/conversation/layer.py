@@ -2111,7 +2111,11 @@ class ConversationLayer:
         return task
 
     def _hand_over(self, result: TurnResult, intent: HandoverIntent, *, quick: QuickPlan | None = None) -> TurnResult:
-        if quick is None and intent.source == "router" and intent.verb:
+        from pilot.agents.whole_request import asks_for_more
+
+        if asks_for_more(intent.words):
+            quick = None  # one step built in code would do the first half and forget the rest: the planner gets it all
+        elif quick is None and intent.source == "router" and intent.verb:
             try:
                 quick = from_words(
                     normalize(intent.words),

@@ -73,6 +73,7 @@ from pilot.agents import request_match
 from pilot.agents.read_catalog import reads_for_prompt
 from pilot.agents.request_folders import is_strictly_inside
 from pilot.agents.typed_steps import as_typed, repository_files
+from pilot.agents.whole_request import asks_for_more, later_verbs, only_reports
 from pilot.memory import session_recall
 from pilot.memory.session_recall import EARLIER_TURNS_LOOKED_AT, earlier_turns
 from pilot.memory.sliding_window import fit_messages_to_token_budget
@@ -1075,11 +1076,13 @@ class Planner:
     def _try_fast_path(user_input: str) -> ActionPlan | None:
         """Match simple commands locally and return an instant ActionPlan.
 
-        Returns None if the command is too complex for fast-path.
+        Returns None if the command is too complex for fast-path. Each match below answers the whole request or
+        nothing: one with another job or another thing in it goes to the model whole (pilot.agents.whole_request).
         """
         import re
 
         text = user_input.strip().lower()
+        more_asked = asks_for_more(user_input)
 
         # --- explicitly supplied Python code (never synthesize code locally) ---
         code_match = re.search(
@@ -1087,7 +1090,8 @@ class Planner:
             user_input,
             flags=re.IGNORECASE | re.DOTALL,
         )
-        if code_match and re.search(r"\b(?:run|execute)\b", text):
+        around_the_code = user_input.replace(code_match.group(0), " ") if code_match else ""
+        if code_match and re.search(r"\b(?:run|execute)\b", text) and not asks_for_more(around_the_code):
             code = code_match.group("code").strip()
             if code:
                 return ActionPlan(
@@ -1107,12 +1111,18 @@ class Planner:
             r"^\s*(?:read|open|inspect|show|display)"
             r"(?:\s+the)?(?:\s+contents?\s+of)?\s+"
             r"[\"']?(?P<path>(?:[a-zA-Z]:\\|/).+?)"
-            r"[\"']?(?=\s+(?:and|then|but)\b|[.!?]?\s*$)",
+            r"[\"']?(?P<rest>,?\s+(?:and|then|but)\b.*|[.!?](?=\s).*|[.!?]?\s*)$",
             user_input,
-            flags=re.IGNORECASE,
+            flags=re.IGNORECASE | re.DOTALL,
         )
-        if raw_path_match:
-            path = raw_path_match.group("path").rstrip("\"' .!?")
+        path = raw_path_match.group("path").rstrip("\"' .!?,") if raw_path_match else ""
+        if (
+            raw_path_match
+            and only_reports(raw_path_match.group("rest"))
+            and len(request_match.places_in(user_input)) <= 1
+            # "Open C:\\a.txt in Notepad": words after the file's name are not part of it, unless it has them.
+            and (not re.search(r"\.[A-Za-z0-9]{1,8}[,;]?\s+\S", path) or os.path.exists(path))
+        ):
             return ActionPlan(
                 actions=[
                     Action(
@@ -1145,7 +1155,9 @@ class Planner:
             flags=re.IGNORECASE,
         )
         wants_page_report = "title" in text and ("paragraph" in text or "page text" in text)
-        if browser_url_match and semantic_click_match and wants_page_report:
+        page_verbs = {"click", "give", "report", "show", "tell"}
+        only_the_page = set(later_verbs(user_input)) <= page_verbs and text.count("http") == 1
+        if browser_url_match and semantic_click_match and wants_page_report and only_the_page:
             url = browser_url_match.group("url").rstrip(".,!?")
             label = semantic_click_match.group("label").strip(" \"'.,!?")
             if label:
@@ -1203,7 +1215,7 @@ class Planner:
         # --- current world situation -> useful live visualization ---
         # This is a bounded presentation intent, not a claim that Heliox has
         # independently verified every item on the third-party dashboard.
-        wants_world_monitor = (
+        wants_world_monitor = not more_asked and (
             re.search(r"\b(?:current|latest|live|today|now)\b", text)
             and re.search(r"\b(?:world|global|international)\b", text)
             and re.search(r"\b(?:news|events|situation|intelligence|monitor)\b", text)
@@ -1232,7 +1244,7 @@ class Planner:
             r"(?:\s+on\s+(?:the\s+)?(?:website|webpage|page|screen))?",
             text,
         )
-        if simple_click_match:
+        if simple_click_match and not more_asked:
             label = simple_click_match.group("label").strip(" \t\"'.,!?-")
             if 1 <= len(label) <= 80:
                 return ActionPlan(
@@ -1306,7 +1318,13 @@ class Planner:
             r"\bsystem\s+(?:info|information|details|specs|specifications)[?.!]*$",
             text,
         )
-        if system_info_suffix and len(text.split()) <= 6:
+        other_verbs = {"delete", "remove", "clear", "save", "write", "send", "email", "copy", "stop", "close", "kill"}
+        if (
+            system_info_suffix
+            and len(text.split()) <= 6
+            and not more_asked
+            and not other_verbs & set(re.findall(r"[a-z]+", text))
+        ):
             return ActionPlan(
                 actions=[
                     Action(
@@ -1343,7 +1361,12 @@ class Planner:
             r"\b(?:stop|kill|install|delete|remove|modify|change)\b",
             text,
         )
-        if wants_health_review and (explicitly_read_only or not mutating_health_request):
+        review_verbs = {
+            "analyse", "analyze", "check", "describe", "explain", "find", "get", "give", "list", "look", "report",
+            "show", "summarise", "summarize", "tell",
+        }  # fmt: skip
+        only_a_review = set(later_verbs(user_input)) <= review_verbs
+        if wants_health_review and only_a_review and (explicitly_read_only or not mutating_health_request):
             return ActionPlan(
                 actions=[
                     Action(
@@ -1457,6 +1480,7 @@ class Planner:
                 len(app_tokens) <= 3
                 and not looks_like_task
                 and not any(kw in app_name for kw in ("and", "then", "after", "with", "from"))
+                and not {"also", "close", "delete", "plus", "search", "type", "write"} & set(app_tokens[1:])
             ):
                 return ActionPlan(
                     actions=[
@@ -1481,7 +1505,8 @@ class Planner:
             r"^.*(?:log|auth|syslog|journal|forensic)\S*\s+.*(?:analyz|analys|anomal|suspicious|inspect|check|scan)",
             text,
         )
-        if log_kw or log_kw2:
+        # A log given by its path or file name is another thing than the system's own logs.
+        if (log_kw or log_kw2) and not more_asked and not request_match.named_in(user_input).targets:
             # Extract a log type hint from the query
             log_type = None
             log_path = ""

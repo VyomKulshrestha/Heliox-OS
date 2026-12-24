@@ -17,6 +17,7 @@ from __future__ import annotations
 import re
 
 from pilot.actions import Action, ActionPlan, ActionType, TriggerParams
+from pilot.agents.whole_request import asks_for_more
 
 _POLITE = (
     r"^\s*(?:(?:hey|ok|okay|and|now|so),? )?(?:heliox,? )?(?:(?:please|just|now|then|can you|could you|would you|"
@@ -69,7 +70,7 @@ def _tidy(request: str) -> str:
 def asked(request: str) -> tuple[str, str] | None:
     """(delete, pause or resume; the person's words for the trigger) of a request about one trigger, else None."""
     text = _tidy(request)
-    if "trigger" not in text.casefold() or _MORE.search(text):
+    if "trigger" not in text.casefold() or _MORE.search(text) or asks_for_more(text):
         return None
     for verb, pattern in _REQUESTS:
         found = pattern.match(text)
@@ -128,7 +129,7 @@ def described(request: str) -> str | None:
 
     text = _tidy(request)
     found = _ABOUT.match(text) if "trigger" in text.casefold() else None
-    if found is None or _MORE.search(text):
+    if found is None or _MORE.search(text) or asks_for_more(text):
         return None
     what = re.sub(r" does$", "", found["what"] or found["which"])
     matches = triggers.get_engine().resolve(what)

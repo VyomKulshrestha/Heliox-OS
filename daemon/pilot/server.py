@@ -498,6 +498,15 @@ PHONE_READ_ONLY_ACTIONS = (
 # "Got it" and "okay okay" stop Heliox's voice and nothing else: said after an answer they only acknowledge it.
 VOICE_SOFT_STOPS = frozenset({"got it", "okay got it", "okay okay", "ok ok"})
 # The question Heliox asks when a request fits several things (pilot.agents.clarify), and how it ends.
+# Requests whose own words are what is kept ("remind me to call mum and buy milk", "note that ...", "when I say start
+# work, open Slack and play music"): a second verb in them belongs to the note, never to a second job.
+KEEPS_THE_WORDS = re.compile(
+    r"^(?:(?:hey|ok|okay|heliox|please|can you|could you|would you) )*(?:remind me|set (?:(?:a|an|the) )?(?:reminder|timer|alarm|next step)\b|"
+    r"(?:take|make|add|write) (?:a |me a )?note|note\b|jot|write (?:this |that )?down|remember\b|keep in mind|"
+    r"add .+ (?:to|on) (?:my|the) |put .+ on my |start a goal|(?:my|a|new) goal|add to my|when i say\b|whenever i say\b|"
+    r"i prefer\b|i like\b|i m\b|i am\b|mark .+ as done)"
+)
+_REPLIES_TO_HELIOX = frozenset({"_getting_to_know_request", "_offer_reply", "_live_reply"})
 CLARIFY_SECONDS = 3.0  # looking through the person's folders for other matches holds a plan up no longer than this
 QUESTION_DROPPED = "Okay, I've left it. Nothing was done."
 QUESTION_GONE = "That question has closed, so nothing was done. Ask again if you still want it."
@@ -6541,13 +6550,26 @@ class PilotServer:
                     outcome_said = all_done(accounted, results, plan.raw_input, outcome_said)
                     if accounted.another_way:
                         outcome_said = another_way_said(accounted, asked_outcome[0], outcome_said)
+                from pilot.agents.request_match import not_planned
+
+                ended = "success"
+                undone = "" if dry_run or task_request.corrections else not_planned(task_request.words, plan.actions)
+                if undone:
+                    # The plan only read: the rest of the request is said as not done, and the task is not a success.
+                    from pilot.reply_rules import for_ear
+
+                    ended = "partial_failure"
+                    outcome_said = type(outcome_said)(
+                        shown=f'I did only the first part. Not done: "{undone}".\n{outcome_said.shown}',
+                        spoken=for_ear(f"I did only the first part; the rest is not done. {outcome_said.spoken}"),
+                    )
                 message = outcome_said.shown
                 self._recent_companion_context_by_session[chat_session_id] = (
                     f"Previous request: {_sanitize_summary(request_text, limit=300)}\n"
                     f"Execution result: {_sanitize_summary(message, limit=700)}"
                 )
                 await _emit_task_complete(
-                    "success", message, checks=None if dry_run else receipt_checks(results, verification)
+                    ended, message, checks=None if dry_run else receipt_checks(results, verification)
                 )
                 if late_checks is not None:
                     task_key = get_experience_context().task_id or last_plan_id or ""
@@ -6578,7 +6600,7 @@ class PilotServer:
                         chat_session_id=chat_session_id,
                     )
                 return {
-                    "status": "success",
+                    "status": ended,
                     "dry_run": dry_run,
                     "results": [r.model_dump() for r in results],
                     "verification": masked_verification(verification, files=False).model_dump(),
@@ -9698,8 +9720,15 @@ class PilotServer:
         if self._shortcuts is not None and await asyncio.to_thread(self._shortcuts.match, text) is not None:
             return None
 
+        from pilot.agents.whole_request import asks_for_more
+
         CODE_ANSWER_BY.set("")
-        return await self._run_code_handlers(text, self._code_handlers())
+        handlers = self._code_handlers()
+        if asks_for_more(text) and not KEEPS_THE_WORDS.match(_normalize_spoken_phrase(text)):
+            # "What did you do today, then open Notepad": an answer to the first half would drop the second. Only a
+            # reply to something Heliox itself just asked is still read here; the rest is planned whole.
+            handlers = tuple(h for h in handlers if h.__name__ in _REPLIES_TO_HELIOX)
+        return await self._run_code_handlers(text, handlers)
 
     def _code_handlers(self) -> tuple[Any, ...]:
         """The handlers asked, in order, before any model: each answers in code or says None."""

@@ -691,6 +691,30 @@ def check_repair(
     return None
 
 
+_TO_THE_PERSON = re.compile(r"\b(?:send|mail|email|message|forward|write|make|draft|give)\s+(?:me|us)\b", re.IGNORECASE)
+
+
+def not_planned(request: str, actions: Sequence[Action]) -> str:
+    """The second part of a request that a plan which only reads leaves out, in the person's words with files by their
+    names: "write a one-sentence summary of it to summary.txt" after a read; "" when nothing is left out. A model
+    plans the read alone when it would need the text first, and the read then goes well. Counted: a delete, a copy, a
+    move or a message, and a write that names its file; words for the person ("make me a summary") are an answer."""
+    from pilot.agents.whole_request import first_job, only_reports
+
+    if not actions or any(action.action_type not in READ_ONLY_ACTIONS for action in actions):
+        return ""
+    _first, rest = first_job(request)
+    if not rest or only_reports(rest) or _TO_THE_PERSON.search(rest):
+        return ""
+    named = named_in(rest)
+    if not named.kinds or (named.kinds == {"write"} and not named.targets):
+        return ""
+    for path in places_in(rest):
+        rest = rest.replace(path, ntpath.basename(path.rstrip("\\/")) or path)
+    rest = " ".join(re.sub(r"^(?:[\s,;.&+]*\b(?:and|then|but|also|please)\b)*[\s,;.&+]*", "", rest, flags=re.I).split())
+    return rest.rstrip(" .!?")[:200]
+
+
 # Actions that run anything: a repair may not turn to them to get around a typed step that failed.
 RUNS_ANYTHING = frozenset(
     {
