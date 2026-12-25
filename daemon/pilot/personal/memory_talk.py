@@ -18,14 +18,16 @@ English phrasing only; another language falls through to the conversation layer,
 
 from __future__ import annotations
 
+import calendar
 import logging
 import re
 from collections.abc import Callable
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 from pilot.personal.context import words
 from pilot.personal.passing import Note, never_kept, passing_note
+from pilot.spoken_length import Reply
 from pilot.workflows.user_profile import forgotten_sentence, kept_sentence, said_on, spoken_fact
 
 logger = logging.getLogger("pilot.personal.memory_talk")
@@ -82,6 +84,7 @@ def _clean(text: str) -> str:
 _DAY_DATE = re.compile(
     r"\b(?P<wd>Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday) (?P<d>\d{1,2}) (?P<m>January|February|March"
     r"|April|May|June|July|August|September|October|November|December)\b"
+    r"(?!,? 20\d\d\b)"  # a date said with its year keeps it
 )
 _MONTH_NAMES = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
                 "November", "December")  # fmt: skip
@@ -95,15 +98,23 @@ def _near_date(text: str, now: datetime) -> str:
     """ "Friday 13 November" said within a fortnight of it is "Friday the 13th", as a person says it."""
 
     def near(found: re.Match[str]) -> str:
-        try:
-            when = datetime(now.year, _MONTH_NAMES.index(found["m"]) + 1, int(found["d"]))
-        except ValueError:
-            return found.group(0)
-        if abs((when.date() - now.date()).days) > 14:
-            return found.group(0)
-        return f"{found['wd']} the {_ordinal(int(found['d']))}"
+        for year in (now.year, now.year + 1, now.year - 1):  # on 25 December, 1 January is a week away
+            try:
+                when = date(year, _MONTH_NAMES.index(found["m"]) + 1, int(found["d"]))
+            except ValueError:
+                continue
+            if abs((when - now.date()).days) <= 14:
+                return f"{found['wd']} the {_ordinal(when.day)}"
+        return found.group(0)
 
     return _DAY_DATE.sub(near, text)
+
+
+def _day_said(day: date, now: datetime) -> str:
+    """ "Friday the 1st" within a fortnight, else "Friday 29 January", with the year when it is not this one."""
+    said = f"{calendar.day_name[day.weekday()]} {day.day} {_MONTH_NAMES[day.month - 1]}"
+    near = _near_date(said, now) if abs((day - now.date()).days) <= 14 else said
+    return near if near != said or day.year == now.year else f"{said} {day.year}"
 
 
 def _second_person(text: str) -> str:
@@ -222,12 +233,17 @@ class MemoryTalk:
             entry = await profile.add("about", note.text, note_thing=note.thing, expires=f"{note.expires:.0f}")
         except ValueError as error:
             return str(error)
-        until = f"until {_near_date(note.until, self._now())}" if note.until else "for a week"
+        now = self._now()
         fact = spoken_fact(entry["text"])
-        kept = (
-            f"Okay, {_near_date(fact, self._now())}." if fact else f'Noted: "{entry["text"].split(" (said on ")[0]}".'
+        kept = f"Okay, {_near_date(fact, now)}." if fact else f'Noted: "{entry["text"].split(" (said on ")[0]}".'
+        until = "until the day after" if note.day else "for a week"
+        forget = f'"forget about my {note.thing}"'
+        noted = f"Okay, noted for {_day_said(note.day, now)}." if note.day else "Okay, noted."
+        return Reply(
+            f"{kept} I'll keep that {until}, unless you say {forget}.",
+            f"{kept} Say {forget} to drop it.",
+            f"{noted} Say {forget} to drop it.",
         )
-        return f'{kept} I\'ll keep that {until}; say "forget about my {note.thing}" to drop it sooner.'
 
     def recall(self, what: str, *, passing: bool = True, when_said: bool = False) -> str:
         """Everything stored that mentions ``what``, read back in the second person (``passing=False``: leaving out

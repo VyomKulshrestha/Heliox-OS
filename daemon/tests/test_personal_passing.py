@@ -51,12 +51,13 @@ async def test_kept_replaced_lapsed_and_forgotten(tmp_path):
     profile = UserProfile(tmp_path / "p.json", clock=lambda: clock[0])
     talk = MemoryTalk(profile=lambda: profile, now=lambda: datetime.fromtimestamp(clock[0]))
     assert await talk.answer("my meeting is at two") == (
-        'Okay, your meeting is at two. I\'ll keep that for a week; say "forget about my meeting" to drop it sooner.'
+        'Okay, your meeting is at two. I\'ll keep that for a week, unless you say "forget about my meeting".'
     )
     assert (await talk.answer("I moved the meeting to three")).startswith("Okay, your meeting is at three.")
     assert [i["text"].split(" (")[0] for i in profile.get()["about"]] == ["My meeting is at three"]
     assert (await talk.answer("my flight is on Friday")).endswith(
-        'I\'ll keep that until Saturday the 14th; say "forget about my flight" to drop it sooner.'
+        "your flight is on Friday the 13th. I'll keep that until the day after, unless you say \"forget about my "
+        'flight".'
     )
     clock[0] += timedelta(days=1).total_seconds()  # the next day: still there
     assert any("My flight is on Friday 13 November" in line for line in profile.context_lines())
@@ -101,7 +102,7 @@ async def test_one_switch_turns_passing_notes_off(tmp_path):
     assert (await talk.answer("remember that the flight is on Friday")).startswith("Remembered")  # asked for: kept
     on[0] = True
     assert (await talk.answer("my train is on Saturday")).startswith(
-        "Okay, your train is on Saturday the 14th. I'll keep that until Sunday the 15th"
+        "Okay, your train is on Saturday the 14th. I'll keep that until the day after, unless you say"
     )
 
 

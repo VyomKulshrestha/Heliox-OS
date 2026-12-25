@@ -814,7 +814,9 @@ def _schedule_create(step: Step) -> Said:
     brief = f"Scheduled {name}: run {program} {schedule_form.words(form, brief=True)}."
     from pilot.conversation.layer import SPOKEN_WORD_CAP
 
-    spoken = next((line for line in (shown, brief) if len(line.split()) <= SPOKEN_WORD_CAP), f"Scheduled {name}.")
+    # Counted as it is heard: "Friday 25 December 2026 at 9:00" is nine words once it is said.
+    fits = (line for line in (shown, brief) if len(for_ear(line, limit=10_000).split()) <= SPOKEN_WORD_CAP)
+    spoken = next(fits, f"Scheduled {name}.")
     return Said(shown=shown, spoken=spoken)
 
 
@@ -834,7 +836,10 @@ def _schedule_list(step: Step) -> Said:
     whole = "; ".join(f"{name}, {re.split(r', (?:run|skipping) ', rest)[0]}" for name, _colon, rest in entries)
     named = f"{lead}: {_names([name for name, _colon, _rest in entries])}."
     spoken = f"{lead}: {whole.rstrip('.')}."
-    return Said(shown=for_screen(step.out), spoken=spoken if len(spoken.split()) <= SPOKEN_WORD_CAP else named)
+    return Said(
+        shown=for_screen(step.out),
+        spoken=spoken if len(for_ear(spoken, limit=10_000).split()) <= SPOKEN_WORD_CAP else named,
+    )
 
 
 def _workspace_name(line: str) -> str:

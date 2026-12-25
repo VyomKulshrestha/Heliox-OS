@@ -109,7 +109,7 @@ async def test_what_was_kept_is_said_as_heliox_says_it(server, told, reply, stor
 @pytest.mark.asyncio
 async def test_a_dated_note_is_said_as_a_person_says_it_and_when_only_if_asked(server):
     answer, changed = await said(server, "my flight is on Friday")
-    assert answer.startswith("Okay, your flight is on Friday the 13th. I'll keep that until Saturday the 14th")
+    assert answer.startswith("Okay, your flight is on Friday the 13th. I'll keep that until the day after")
     assert changed == ["remembered that"]
     stored = server._user_profile.get()["about"][0]["text"]
     assert stored == "My flight is on Friday 13 November (said on Thursday 12 November)"  # what is kept is unchanged

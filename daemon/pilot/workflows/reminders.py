@@ -25,6 +25,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from pilot.spoken_length import Reply
 from pilot.turn_changes import note_change
 
 logger = logging.getLogger("pilot.workflows.reminders")
@@ -696,7 +697,14 @@ class ReminderStore:
                 self.add(due, what, repeat)
             except ValueError as exc:
                 return str(exc)
-            return f"Okay, I'll remind you {describe_repeat(repeat)} to {what}. The first one is {describe_time(due, now)}."
+            often = describe_repeat(repeat)
+            first = describe_time(due, now)
+            if "time" in repeat and not first.startswith("at "):
+                first = first.rsplit(" at ", 1)[0]  # "every Friday at 9:00 AM": the first one's time was just said
+            return Reply(
+                f"Okay, I'll remind you {often} to {what}. The first one is {first}.",
+                f"Okay, I'll remind you {often}. The first one is {first}.",
+            )
         parsed = parse_reminder(text, now)
         if parsed is None:
             return 'Tell me when, for example "remind me in 20 minutes to stretch" or "remind me at 5 pm to leave".'
@@ -707,7 +715,8 @@ class ReminderStore:
             return str(exc)
         if _normalize(text).split(" remind me ", 1)[-1].removeprefix("remind me ").startswith("that "):
             return f"Okay, I'll remind you {describe_time(due, now)}."  # what it is about was just said
-        return f"Okay, I'll remind you {describe_time(due, now)} to {what}."
+        when = describe_time(due, now)
+        return Reply(f"Okay, I'll remind you {when} to {what}.", f"Okay, I'll remind you {when}.")
 
     async def answer_async(self, text: str) -> str | None:
         return await asyncio.to_thread(self.answer, text)

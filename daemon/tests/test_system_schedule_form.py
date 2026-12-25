@@ -13,7 +13,7 @@ import re
 import shlex
 import subprocess
 import sys
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 from xml.etree import ElementTree
@@ -938,7 +938,16 @@ def test_the_card_of_a_schedule_that_cannot_be_set_says_nothing_will_be(system):
 
 
 @pytest.mark.parametrize(("form", "said", "_cron", "_keys"), FORMS)
-def test_the_result_says_what_was_scheduled_and_the_next_run_only_when_the_system_did(form, said, _cron, _keys):
+@pytest.mark.parametrize("today", [date(2026, 11, 12), date(2026, 12, 25), date(2027, 1, 1)], ids=str)
+def test_the_result_says_what_was_scheduled_and_the_next_run_only_when_the_system_did(
+    form, said, _cron, _keys, today, monkeypatch
+):
+    class Today(date):  # the month and year of the next run are said only when they are not today's
+        @classmethod
+        def today(cls):
+            return today
+
+    monkeypatch.setattr("pilot.live.spoken.date", Today)
     plain = step_said(ActionResult(action=_action(form), success=True, output="Created scheduled task: nightly"))
     assert plain.shown == f"Scheduled nightly: run backup.cmd {said}."
     assert len(plain.spoken.split()) <= SPOKEN_WORD_CAP

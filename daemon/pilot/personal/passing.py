@@ -51,11 +51,24 @@ class Note:
     thing: str  # "flight", "meeting": what a newer note replaces
     text: str  # "My flight is on Friday 13 November (said on Thursday 12 November)"
     expires: float  # a timestamp
-    until: str = ""  # the day after the date it names ("Saturday 14 November"), or "" when it names none
+    day: date | None = None  # the latest day it names; the note is kept until the day after
 
 
 def _day_words(day: date) -> str:
     return f"{calendar.day_name[day.weekday()]} {day.day} {calendar.month_name[day.month]}"
+
+
+def _next_date(day: int, month: int, today: date) -> date | None:
+    """The day and month as a person means them: this year's, or a later year's once it is more than a week past
+    (29 February: the next year that has one). None for a date no year has."""
+    for year in range(today.year, today.year + 9):  # 1896 to 1904 and 2096 to 2104 are eight years without one
+        try:
+            candidate = date(year, month, day)
+        except ValueError:
+            continue
+        if candidate >= today - timedelta(days=7):
+            return candidate
+    return None
 
 
 def _resolve(rest: str, today: date) -> tuple[str, date | None]:
@@ -76,12 +89,15 @@ def _resolve(rest: str, today: date) -> tuple[str, date | None]:
     # A weekday already followed by a date ("Friday 13 November") is left as it is.
     pattern = r"\b(?:today|tonight|tomorrow|" + "|".join(_DAYS) + r")\b(?!,? ?(?:the )?\d)"
     out = re.sub(pattern, relative, rest, flags=re.IGNORECASE)
-    for d, m in re.findall(r"\b(\d{1,2})(?:st|nd|rd|th)? (" + "|".join(_MONTHS) + r")\b", out, flags=re.IGNORECASE):
+    dated = r"\b(\d{1,2})(?:st|nd|rd|th)? (" + "|".join(_MONTHS) + r")\b(?:,? (20\d\d)\b)?"
+    for d, m, y in re.findall(dated, out, flags=re.IGNORECASE):
+        month = _MONTHS.index(m.casefold()) + 1
         try:
-            candidate = date(today.year, _MONTHS.index(m.casefold()) + 1, int(d))
+            candidate = date(int(y), month, int(d)) if y else _next_date(int(d), month, today)
         except ValueError:
             continue
-        named.append(candidate if candidate >= today - timedelta(days=7) else candidate.replace(year=today.year + 1))
+        if candidate is not None:
+            named.append(candidate)
     return out, max(named) if named else None
 
 
@@ -118,8 +134,7 @@ def passing_note(said: str, now: datetime) -> Note | None:
         expires = datetime.combine(day + timedelta(days=1), time(23, 59)).timestamp()
     else:
         expires = (now + KEEP_WITHOUT_DATE).timestamp()
-    until = _day_words(day + timedelta(days=1)) if day is not None else ""
-    return Note(thing=thing, text=f"{body} (said on {said_on})", expires=expires, until=until)
+    return Note(thing=thing, text=f"{body} (said on {said_on})", expires=expires, day=day)
 
 
 __all__ = ["Note", "never_kept", "passing_note"]

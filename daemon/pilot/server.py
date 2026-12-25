@@ -126,6 +126,7 @@ from pilot.security.rpc_identity import (
     rpc_method_allowed,
 )
 from pilot.security.secret_urls import redact_text
+from pilot.spoken_length import Reply, shorter_forms, spoken_form
 from pilot.system import voice_words
 from pilot.system.companion_speech import (
     CompanionSpeechCoordinator,
@@ -11682,6 +11683,8 @@ class PilotServer:
                     # "to your manager, Priya": the person's words are kept as they said them, named when said. Only
                     # things to do: notes, recall, goals and the lists in Settings give the person's words back as said.
                     said = self._said_with_people(answer)
+                    if shorter := shorter_forms(answer):
+                        said = Reply(said, *shorter)
                     PEOPLE_NAMED.set((said, answer) if said != answer else None)
                     return said
                 return answer
@@ -18457,7 +18460,7 @@ class PilotServer:
         from pilot.conversation.style import speakable_numbers
 
         # Every road's words reach the voice here: amounts, times, dates and percentages as a person says them.
-        text = speakable_numbers(text)
+        text = speakable_numbers(text, self._wall_clock().date())
         if (
             self._focus is not None
             and self._focus.active
@@ -19602,7 +19605,7 @@ class PilotServer:
                         if not personal_in_prompt(self):
                             kept_answer = named[1]
                     conversation.memory.add_heliox(
-                        speakable_numbers(kept_answer)
+                        speakable_numbers(kept_answer, self._wall_clock().date())
                         if in_words
                         else answered_here(tuple(voice_turn.kept), CODE_ANSWER_BY.get())
                     )
@@ -19611,7 +19614,9 @@ class PilotServer:
                     "voice_result", {"command": command_text, "status": "answered", "message": timeline_answer}
                 )
                 await self._speak_voice_response(
-                    timeline_answer, channel=SpeechChannel.TASK_NARRATION, dedupe_key=f"voice-timeline:{uuid.uuid4()}"
+                    spoken_form(timeline_answer, self._spoken_word_cap(), self._wall_clock().date()),
+                    channel=SpeechChannel.TASK_NARRATION,
+                    dedupe_key=f"voice-timeline:{uuid.uuid4()}",
                 )
                 return
 
