@@ -44,6 +44,30 @@ _REQUEST = re.compile(r"\b(?:remind|tell me|book|set|schedule|can you|could you|
 _NOT_A_THING = frozenset({"name", "it", "this", "that"})  # secrets are parsed so never_kept can say no
 _DAYS = [d.casefold() for d in calendar.day_name]
 _MONTHS = [m.casefold() for m in calendar.month_name[1:]]
+_MONTH = (
+    r"(?:january|february|march|april|may|june|july|august|september|october|november|december"
+    r"|(?:jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)\b\.?)"
+)
+_YEAR = r"(?:,? (?P<y>(?:19|20)\d\d)\b)?"
+# "20 January", "20th January", "the 20th of January", with or without a year.
+_DAY_FIRST = re.compile(
+    rf"(?<![\w:./-])(?P<the>the )?(?P<d>\d{{1,2}})(?P<th>st|nd|rd|th)?(?P<of> of)? (?P<m>{_MONTH})(?![\w'’]){_YEAR}",
+    re.IGNORECASE,
+)
+# "January 20", "Jan 20th", "January the 20th", but not a time or a count after the month.
+_MONTH_FIRST = re.compile(
+    rf"(?<![\w-])(?P<m>{_MONTH}) (?:the )?(?P<d>\d{{1,2}})(?P<th>st|nd|rd|th)?\b"
+    rf"(?![:.]\d|%| ?(?:[ap]\.?m\b|o'clock|percent|people|of\b)){_YEAR}",
+    re.IGNORECASE,
+)
+# "the 20th" alone: only where the sentence goes on as it does after a day ("the 20th floor", "the 20th of the month"
+# and "the 20th century" are none).
+_DAY_ALONE = re.compile(
+    r"\bthe (?P<d>\d{1,2})(?:st|nd|rd|th)(?= ?$| ?[,;.)]|\s(?:at|from|until|till|to|through|and|or|in|with|by|before|"
+    r"after|around|for|not|instead|because|so|but|morning|afternoon|evening|night)\b)",
+    re.IGNORECASE,
+)
+_BEFORE_A_DAY = frozenset({"", "on", "until", "till", "from", "to", "by", "through", "and", "or", *_DAYS})
 
 
 @dataclass(frozen=True)
@@ -71,8 +95,9 @@ def _next_date(day: int, month: int, today: date) -> date | None:
     return None
 
 
-def _resolve(rest: str, today: date) -> tuple[str, date | None]:
-    """Relative days written out, and the latest day the note names."""
+def _resolve(rest: str, today: date, prep: str = "", *, past: bool = False) -> tuple[str, date | None, bool]:
+    """Relative days written out, the latest day the note names, and whether ``rest`` begins with a date. ``prep`` is
+    the word the sentence has before ``rest``."""
     named: list[date] = []
 
     def relative(match: re.Match[str]) -> str:
@@ -86,19 +111,89 @@ def _resolve(rest: str, today: date) -> tuple[str, date | None]:
         named.append(day)
         return f"{match.group(0)} ({_day_words(day)})" if word in ("today", "tonight", "tomorrow") else _day_words(day)
 
-    # A weekday already followed by a date ("Friday 13 November") is left as it is.
-    pattern = r"\b(?:today|tonight|tomorrow|" + "|".join(_DAYS) + r")\b(?!,? ?(?:the )?\d)"
+    # A weekday already followed by a date ("Friday 13 November", "Friday, Jan 13") is left as it is.
+    pattern = r"\b(?:today|tonight|tomorrow|" + "|".join(_DAYS) + rf")\b(?!,? ?(?:the )?(?:\d|{_MONTH} (?:the )?\d))"
     out = re.sub(pattern, relative, rest, flags=re.IGNORECASE)
-    dated = r"\b(\d{1,2})(?:st|nd|rd|th)? (" + "|".join(_MONTHS) + r")\b(?:,? (20\d\d)\b)?"
-    for d, m, y in re.findall(dated, out, flags=re.IGNORECASE):
-        month = _MONTHS.index(m.casefold()) + 1
+    dates = _dates_in(out, prep, today)
+    named.extend(day for _start, _end, day in dates)
+    out, alone = _days_alone(out, prep, today, past=past)
+    named.extend(day for _start, day in alone)
+    return out, max(named) if named else None, 0 in {start for start, *_ in (*dates, *alone)}
+
+
+def _word_before(text: str, start: int, prep: str) -> str:
+    """The word a date follows, "" for none; ``prep`` is the one the sentence put before ``text``."""
+    before = f"{prep} {text[:start]}".casefold().split()
+    return before[-1] if before else ""
+
+
+def _dates_in(text: str, prep: str, today: date) -> list[tuple[int, int, date]]:
+    """(start, end, the day) of each date written with its month."""
+    found: list[tuple[int, int, date]] = []
+    for pattern in (_DAY_FIRST, _MONTH_FIRST):
+        for match in pattern.finditer(text):
+            before = _word_before(text, match.start(), prep).rstrip(",")
+            said = match.groupdict()
+            sure = bool(said["th"] or said.get("the"))
+            if any(start < match.end() and match.start() < end for start, end, _day in found):
+                continue
+            if said.get("of") and not sure:
+                continue  # "20 of January's orders"
+            if not sure and before in ("at", "around", "about"):
+                continue  # "at 3 may be late"
+            if not sure and said["m"] in ("may", "march", "mar") and before not in _BEFORE_A_DAY:
+                continue  # the verbs: "six of us, 2 may come"
+            if pattern is _MONTH_FIRST and not sure and before == "in":
+                continue  # "in January 20 guests"
+            day, month = int(said["d"]), [m[:3] for m in _MONTHS].index(said["m"].casefold()[:3]) + 1
+            try:
+                when = date(int(said["y"]), month, day) if said["y"] else _next_date(day, month, today)
+            except ValueError:
+                continue
+            if when is not None:
+                found.append((match.start(), match.end(), when))
+    return found
+
+
+def _next_day_of_month(day: int, start: date) -> date | None:
+    """The first ``day``th on or after ``start``, in a month that has one."""
+    for ahead in range(12):
+        year, month = divmod(start.month - 1 + ahead, 12)
         try:
-            candidate = date(int(y), month, int(d)) if y else _next_date(int(d), month, today)
+            candidate = date(start.year + year, month + 1, day)
         except ValueError:
             continue
-        if candidate is not None:
-            named.append(candidate)
-    return out, max(named) if named else None
+        if candidate >= start:
+            return candidate
+    return None
+
+
+def _days_alone(text: str, prep: str, today: date, *, past: bool) -> tuple[str, list[tuple[int, date]]]:
+    """ "The 20th" written out as the next one ("Wednesday 20 January"), and those days. In "from the 28th to the 3rd"
+    the 3rd is the one after the 28th. ``past``: "my flight was on the 20th" is about one that is over."""
+    if past:
+        return text, []
+    found: list[tuple[int, date]] = []
+    out, at = "", 0
+    for match in _DAY_ALONE.finditer(text):
+        before = _word_before(text, match.start(), prep).rstrip(",")
+        if before not in _BEFORE_A_DAY:
+            continue
+        joined = bool(found) and text[at : match.start()].strip().casefold() in (
+            "to",
+            "until",
+            "till",
+            "through",
+            "and",
+        )
+        day = _next_day_of_month(int(match["d"]), found[-1][1] if joined else today)
+        if day is None or (before in _DAYS and _DAYS.index(before) != day.weekday()):
+            continue  # "Friday the 13th" when the next 13th is no Friday: which one is not certain
+        written = f"{day.day} {calendar.month_name[day.month]}" if before in _DAYS else _day_words(day)
+        out += text[at : match.start()] + written
+        at = match.end()
+        found.append((match.start(), day))
+    return out + text[at:], found
 
 
 def passing_note(said: str, now: datetime) -> Note | None:
@@ -120,14 +215,13 @@ def passing_note(said: str, now: datetime) -> Note | None:
     rest = text[start : start + len(rest)] if start >= 0 else rest
     if prep in ("tomorrow", "today", "tonight", "next"):
         rest, prep = f"{prep} {rest}".strip(), ""
-    elif prep == "to":
-        prep = (
-            "on" if re.match(r"(?i)(?:\d{1,2}(?:st|nd|rd|th)? \w+|" + "|".join(_DAYS) + r"|tomorrow)\b", rest) else "at"
-        )
     if not rest:
         return None
     today = now.date()
-    rest, day = _resolve(rest, today)
+    past = bool(match["t1"]) and re.search(r" was(?: now)? $", low[: match.start("p1")]) is not None
+    rest, day, dated = _resolve(rest, today, prep, past=past)
+    if prep == "to":
+        prep = "on" if dated or re.match(r"(?i)(?:" + "|".join(_DAYS) + r"|tomorrow)\b", rest) else "at"
     said_on = _day_words(today)
     body = f"My {thing} is {prep} {rest}".replace("  ", " ")
     if day is not None:
