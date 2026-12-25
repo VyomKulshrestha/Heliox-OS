@@ -156,6 +156,8 @@ These pages describe the actual workflow, safety boundary, hardware requirements
 | [Local AI assistant](https://www.helioxos.dev/local-ai-assistant.html)                           | What stays on the computer with a local model, and what does not                    |
 | [Approval and undo](https://www.helioxos.dev/ai-agent-approval-and-undo.html)                    | How to make an agent ask first, and what can be undone                              |
 | [Live companion](https://www.helioxos.dev/live-companion.html)                                   | What it notices, what it reads and what it skips                                    |
+| [Choosing which apps Heliox may read](https://www.helioxos.dev/choose-which-apps-ai-can-read.html) | The three answers, what is never read, and where a window's name and title go       |
+| [Local MCP server](https://www.helioxos.dev/mcp-server-control-computer.html)                    | What an MCP client can ask Heliox to do, its setup, and approval in the window      |
 | [Questions and answers](https://www.helioxos.dev/faq.html)                                       | Cost, safety, offline use, models, updating and troubleshooting                     |
 
 ## Honest comparisons
