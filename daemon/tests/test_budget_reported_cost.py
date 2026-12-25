@@ -36,6 +36,12 @@ class FakeModelConfig:
     max_usd_per_task: float = 10.0
 
 
+@pytest.fixture(autouse=True)
+def one_month(monkeypatch) -> None:
+    """The month spending counts in, the same throughout a test whenever it runs."""
+    monkeypatch.setattr("pilot.models.budget_tracker._current_month", lambda: "2026-06")
+
+
 async def tracker_in(tmp_path) -> BudgetTracker:
     tracker = BudgetTracker(FakeModelConfig(), str(tmp_path / "budget.db"))
     await tracker.initialize()

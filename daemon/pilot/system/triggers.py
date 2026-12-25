@@ -19,7 +19,7 @@ import unicodedata
 import uuid
 from collections.abc import Callable, Coroutine, Sequence
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
 from typing import Any
@@ -623,7 +623,7 @@ _MADE_WHEN = re.compile(
 )
 
 
-def _made_when(description: str, pool: list[Trigger]) -> tuple[str, list[Trigger], str]:
+def _made_when(description: str, pool: list[Trigger], today: date) -> tuple[str, list[Trigger], str]:
     """The description without the words that say when the trigger was made ("the one I made yesterday", "the newest
     trigger"), the triggers made then, and which end of them it asks for ("newest", "oldest" or "")."""
     found = _MADE_WHEN.search(description)
@@ -632,7 +632,6 @@ def _made_when(description: str, pool: list[Trigger]) -> tuple[str, list[Trigger
     rest = description[: found.start()] + " " + description[found.end() :]
     if found["newest"] or found["oldest"]:
         return rest, pool, "newest" if found["newest"] else "oldest"
-    today = datetime.now().date()
     day = (found["day"] or "today").casefold()
     back = {"today": 0, "yesterday": 1}.get(day)
     if back is None:
@@ -797,10 +796,11 @@ class TriggerEngine:
         logger.info("Created trigger: %s (%s)", name, trigger.id)
         return trigger
 
-    def resolve(self, description: str) -> list[Trigger]:
+    def resolve(self, description: str, *, now: datetime | None = None) -> list[Trigger]:
         """The triggers a description fits: its id or name exactly (any case), else every trigger whose own facts hold
         all of its telling words: what it watches, its condition, what it does and when it was made ("the trigger that
-        watches watched.txt", "the one I made yesterday that adds to fired.log"). [] when none does."""
+        watches watched.txt", "the one I made yesterday that adds to fired.log"). [] when none does. ``now`` is the
+        moment "today" and "yesterday" are counted from (this computer's clock when left out)."""
         wanted = str(description or "").strip()
         if not wanted:
             return []
@@ -811,7 +811,7 @@ class TriggerEngine:
         ]
         if exact:
             return exact
-        rest, pool, end = _made_when(wanted, list(self._triggers.values()))
+        rest, pool, end = _made_when(wanted, list(self._triggers.values()), (now or datetime.now()).date())
         said = _words(rest)
         words = _facts(said - _DESCRIPTION_FILLER - _CHANGE_SAID.keys())
         changes = [_CHANGE_SAID[word] for word in said if word in _CHANGE_SAID]

@@ -273,17 +273,28 @@ def test_a_windows_timing_no_form_says_is_not_read_as_one(change):
     assert scheduler._form_from_windows(definition.replace(*change)) is None
 
 
-@pytest.mark.parametrize(("year", "runs"), [("same", True), ("1999", False)])
+@pytest.mark.parametrize(("year", "runs"), [("2026", True), ("2027", False), ("1999", False)])
 def test_the_script_of_a_single_run_starts_the_program_in_its_year_only(year, runs):
+    """The year comes from a ``date`` given to the shell, so the test means the same on every day."""
     import shutil
 
     shell = shutil.which("sh")
     if shell is None:
         pytest.skip("no sh on this computer")
-    year = str(datetime.now().year) if year == "same" else year
-    arguments = [shell, "-c", scheduler._ONCE_SCRIPT, "heliox-once", year, "printf", "%s", "a b; $HOME"]
+    script = 'date() { [ "$*" = "+%Y" ] && echo 2026; }\n' + scheduler._ONCE_SCRIPT
+    arguments = [shell, "-c", script, "heliox-once", year, "printf", "%s", "a b; $HOME"]
     said = subprocess.run(arguments, capture_output=True, text=True, timeout=30, check=False)
     assert said.stdout == ("a b; $HOME" if runs else "")
+
+
+def test_the_shells_own_date_gives_the_year_as_the_script_compares_it():
+    import shutil
+
+    shell = shutil.which("sh")
+    if shell is None:
+        pytest.skip("no sh on this computer")
+    said = subprocess.run([shell, "-c", "date +%Y"], capture_output=True, text=True, timeout=30, check=False)
+    assert re.fullmatch(r"\d{4}\n", said.stdout)
 
 
 # ── refusals: before anything changes, with what can be done ──

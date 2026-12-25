@@ -38,6 +38,12 @@ async def make_tracker(tmp_path, **kwargs) -> BudgetTracker:
     return tracker
 
 
+@pytest.fixture(autouse=True)
+def one_month(monkeypatch) -> None:
+    """The month spending counts in, the same throughout a test whenever it runs."""
+    monkeypatch.setattr("pilot.models.budget_tracker._current_month", lambda: "2026-06")
+
+
 # ---------------------------------------------------------------------------
 # Tests
 # ---------------------------------------------------------------------------

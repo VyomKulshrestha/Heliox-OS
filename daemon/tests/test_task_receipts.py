@@ -284,10 +284,13 @@ def test_nothing_ran_is_said_plainly(tmp_path):
 
 @pytest.mark.asyncio
 async def test_local_answers_try_the_timeline_then_receipts(tmp_path):
+    from datetime import datetime
+
     from pilot.server import PilotServer
 
     server = PilotServer(PilotConfig())
-    server._task_receipts = TaskReceipts(tmp_path / "r", vault=FakeVault())
+    noon = datetime(2026, 10, 23, 12).timestamp()  # the task and the question on one day, whenever this runs
+    server._task_receipts = TaskReceipts(tmp_path / "r", vault=FakeVault(), clock=lambda: noon)
     _record(server._task_receipts, "a")
     await server._task_receipts.finalize("a", request="tidy", status="success", summary="ok", source="voice")
 
@@ -296,11 +299,13 @@ async def test_local_answers_try_the_timeline_then_receipts(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_a_task_that_just_finished_counts_even_if_the_clock_lags(receipts):
+async def test_a_task_that_just_finished_counts_even_if_the_clock_lags(tmp_path):
     from datetime import datetime
 
+    noon = datetime(2026, 10, 23, 12).timestamp()
+    receipts = TaskReceipts(tmp_path / "receipts", vault=FakeVault(), clock=lambda: noon)
     _record(receipts, "a")
     await receipts.finalize("a", request="tidy my downloads", status="success", summary="ok", source="voice")
-    lagging_now = datetime.fromtimestamp(time.time() - 0.5)  # Windows can read now() a tick behind time()
+    lagging_now = datetime.fromtimestamp(noon - 0.5)  # Windows can read now() a tick behind time()
 
     assert receipts.answer("what did you do today", now=lagging_now).startswith("Today I ran 1 task.")

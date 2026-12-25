@@ -101,19 +101,33 @@ def test_the_full_path_and_names_in_any_script(engine, tmp_path: Path) -> None:
     assert engine.resolve(f"the trigger that watches {tmp_path / 'one' / 'रिपोर्ट.txt'}") == [a]
 
 
-def test_when_it_was_made(engine, four) -> None:
-    now = datetime.now().replace(hour=15, minute=0)
+@pytest.mark.parametrize(
+    "now",
+    [
+        datetime(2026, 11, 12, 15, 0),
+        datetime(2026, 12, 31, 23, 59, 58),
+        datetime(2027, 1, 1, 14, 0, 30),
+        datetime(2028, 2, 29, 15, 0),
+        datetime(2027, 3, 14, 15, 0),  # clocks go forward in the United States
+    ],
+    ids=str,
+)
+def test_when_it_was_made(engine, four, now) -> None:
     ages = {"watched": 0, "cpu": 1, "copy": 3, "gone": 10}
     for key, days in ages.items():
         four[key].created_at = (now - timedelta(days=days)).isoformat()
-    assert engine.resolve("the trigger I made today") == [four["watched"]]
-    assert engine.resolve("the trigger I created yesterday") == [four["cpu"]]
-    assert engine.resolve(f"the trigger I made on {(now - timedelta(days=3)):%A}") == [four["copy"]]
-    assert engine.resolve("my newest trigger") == [four["watched"]]
-    assert engine.resolve("the oldest trigger") == [four["gone"]]
-    assert engine.resolve("the newest trigger that watches notes.txt") == [four["copy"]]
-    assert engine.resolve("the trigger I made this morning") == []
-    assert engine.resolve("the trigger I made last week") == []
+
+    def resolve(words: str) -> list[triggers.Trigger]:
+        return engine.resolve(words, now=now)
+
+    assert resolve("the trigger I made today") == [four["watched"]]
+    assert resolve("the trigger I created yesterday") == [four["cpu"]]
+    assert resolve(f"the trigger I made on {(now - timedelta(days=3)):%A}") == [four["copy"]]
+    assert resolve("my newest trigger") == [four["watched"]]
+    assert resolve("the oldest trigger") == [four["gone"]]
+    assert resolve("the newest trigger that watches notes.txt") == [four["copy"]]
+    assert resolve("the trigger I made this morning") == []
+    assert resolve("the trigger I made last week") == []
 
 
 # ── the requests ──

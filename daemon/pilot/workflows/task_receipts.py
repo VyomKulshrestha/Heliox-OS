@@ -29,6 +29,7 @@ import re
 import sys
 import time
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -117,8 +118,17 @@ def verify_envelope(envelope: Any, *, expected_fingerprint: str | None = None) -
 class TaskReceipts:
     """Collects each task's actions and writes a signed, hash-chained receipt when it ends."""
 
-    def __init__(self, root: Path, *, config: Any = None, vault: Any = None, key_dir: Path | None = None) -> None:
+    def __init__(
+        self,
+        root: Path,
+        *,
+        config: Any = None,
+        vault: Any = None,
+        key_dir: Path | None = None,
+        clock: Callable[[], float] = time.time,
+    ) -> None:
         self._root = Path(root)
+        self._clock = clock  # when each action and task happened, and which day "today" is
         # A ReceiptsConfig, or a function returning the current one, read on every call.
         self._config = config
         self._vault = vault
@@ -214,7 +224,7 @@ class TaskReceipts:
             if len(self._pending) >= MAX_PENDING_TASKS:
                 oldest = min(self._pending, key=lambda key: self._pending[key]["started_at"])
                 self._pending.pop(oldest, None)
-            pending = {"started_at": time.time(), "plan_ids": [], "actions": []}
+            pending = {"started_at": self._clock(), "plan_ids": [], "actions": []}
             self._pending[task_key] = pending
         if plan_id and plan_id not in pending["plan_ids"]:
             pending["plan_ids"].append(plan_id)
@@ -246,7 +256,7 @@ class TaskReceipts:
                 # "already_absent": the target was not there, so nothing was done (the notice says what was found).
                 "skip_reason": str(getattr(result, "skip_reason", "") or ""),
                 "undo": undo_kind,
-                "at": _iso(time.time()),
+                "at": _iso(self._clock()),
             }
         )
 
@@ -320,7 +330,7 @@ class TaskReceipts:
         never changed, so the late outcome is added to the chain and names the receipt it ``follows``."""
         if not task_key or not checks or not self.enabled:
             return None
-        pending = {"started_at": time.time(), "plan_ids": [plan_id] if plan_id else [], "actions": []}
+        pending = {"started_at": self._clock(), "plan_ids": [plan_id] if plan_id else [], "actions": []}
         async with self._lock:
             key = await self._signing_key()
             return await asyncio.to_thread(
@@ -356,7 +366,7 @@ class TaskReceipts:
         files = self._files()
         previous = self._read(files[-1]) if files else None
         previous_hash = _sha256(canonical_json(previous)) if previous is not None else None
-        finished = time.time()
+        finished = self._clock()
         public_raw = (
             key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw) if key else None
         )
@@ -553,7 +563,7 @@ class TaskReceipts:
             return None
         from pilot.workflows.activity_timeline import parse_when
 
-        now = now or datetime.now()
+        now = now or datetime.fromtimestamp(self._clock())
         when = asked.group("when").strip() or "today"
         start, end, label = parse_when(when, now)
         if label == "in the last two hours" and "today" not in when:

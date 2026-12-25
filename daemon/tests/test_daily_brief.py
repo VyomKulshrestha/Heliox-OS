@@ -68,11 +68,11 @@ def test_day_window_today_ends_now_and_yesterday_is_a_whole_day():
 
 @pytest.mark.asyncio
 async def test_overview_combines_receipts_timeline_and_undo(tmp_path):
-    receipts = TaskReceipts(tmp_path / "r", vault=FakeVault())
+    now = datetime(2026, 10, 23, 15, 30)
+    receipts = TaskReceipts(tmp_path / "r", vault=FakeVault(), clock=now.timestamp)
     _record(receipts, "t1")
     await receipts.finalize("t1", request="tidy downloads", status="success", summary="ok", source="voice")
     timeline = ActivityTimeline(tmp_path / "t.db", config=TimelineConfig(enabled=True))
-    now = datetime.now()
     timeline.observe("Code", "server.py", now.timestamp() - 120)
     timeline.observe("Code", "server.py", now.timestamp() - 60)
     undo = SimpleNamespace(
@@ -81,8 +81,9 @@ async def test_overview_combines_receipts_timeline_and_undo(tmp_path):
         )
     )
 
-    overview = await today_overview(receipts=receipts, timeline=timeline, undo_journal=undo)
+    overview = await today_overview(receipts=receipts, timeline=timeline, undo_journal=undo, now=now)
 
+    assert overview["day"] == "2026-10-23"
     assert [task["request"] for task in overview["tasks"]] == ["tidy downloads"]
     assert (
         overview["usage"]["apps"][0]["app"] == "VS Code"
