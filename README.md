@@ -5,7 +5,7 @@
   <a href="https://github.com/VyomKulshrestha/Heliox-OS/releases"><img src="https://img.shields.io/github/downloads/VyomKulshrestha/Heliox-OS/total?color=7c6fe0&label=Downloads" alt="Total release downloads"></a>
   <a href="https://github.com/VyomKulshrestha/Heliox-OS/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/VyomKulshrestha/Heliox-OS/ci.yml?label=CI" alt="CI status"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/VyomKulshrestha/Heliox-OS?color=blue" alt="MIT license"></a>
-  <a href="https://olud.ai/tool/vyomkulshrestha-heliox-os.html"><img src="https://olud.ai/badge.php?tool=vyomkulshrestha-heliox-os" alt="Heliox OS stars and world-model rank on olud.ai"></a>
+  <a href="https://olud.ai/project/vyomkulshrestha-heliox-os.html"><img src="https://olud.ai/badge.php?tool=vyomkulshrestha-heliox-os" alt="Heliox OS stars and world-model rank on olud.ai"></a>
 </p>
 
 **Tell Heliox what you want done on your computer. It shows the plan, has it checked before it acts, and can put
