@@ -569,7 +569,7 @@
      "expect": {
       "taken": true,
       "has": [
-       "noted|friday"
+       "your flight is on friday the thirteenth"
       ],
       "model": false
      }

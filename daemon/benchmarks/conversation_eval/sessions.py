@@ -49,7 +49,7 @@ from pilot.conversation.layer import SPOKEN_WORD_CAP  # noqa: E402
 PACK = Path(__file__).with_name("sessions.json")
 PERSONAL_PACK = Path(__file__).with_name("personal_sessions.json")
 KINDS = ("claude", "openai", "local", "none")
-NOW = datetime(2026, 11, 12, 9, 0)  # a Thursday
+NOW = datetime(2026, 11, 12, 9, 0)  # a Thursday: the day every session runs on, whatever the day it is run
 WORDS_PER_SECOND = 2.5
 DEFAULT_GAP = 1.0
 REPLY_WORD_LIMIT = SPOKEN_WORD_CAP  # one rule, the layer's own (pilot.conversation.layer)
@@ -985,7 +985,20 @@ def _isolate(folder: Path) -> list[Any]:
     config_module.CONFIG_FILE = config_module.CONFIG_DIR / "config.toml"
     config_module.RESTRICTIONS_FILE = config_module.CONFIG_DIR / "restrictions.toml"
 
+    # Dates are put into words ("Friday the thirteenth", the month only when it is another one) by the session's day.
+    # The server passes its own clock; the layer's sentences, and anything else that asks for today, get it here.
+    import pilot.live.spoken as spoken_module
+
+    class SessionDate(date):
+        @classmethod
+        def today(cls) -> date:
+            return NOW.date()
+
+    spoken_date = spoken_module.date
+    spoken_module.date = SessionDate
+
     def undo() -> None:
+        spoken_module.date = spoken_date
         server_module.DATA_DIR = before
         for name, value in saved.items():
             setattr(config_module, name, value)
