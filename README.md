@@ -152,6 +152,11 @@ These pages describe the actual workflow, safety boundary, hardware requirements
 | [Plugin marketplace](https://www.helioxos.dev/plugin-marketplace.html)                           | Moderation, integrity verification, permissions, and constrained execution          |
 | [Heliox OS neural intent research](https://www.helioxos.dev/neural-research.html)                | BrainFlow synthetic and recorded EEG evidence; no validated live brain-control claim |
 | [Existing AI subscription models](https://www.helioxos.dev/subscription-models.html)            | Official CLI login, model selection, quota evidence, and credential boundaries       |
+| [Download and first run](https://www.helioxos.dev/download.html)                                 | Files per system, unsigned-installer warnings, checksums and download sizes         |
+| [Local AI assistant](https://www.helioxos.dev/local-ai-assistant.html)                           | What stays on the computer with a local model, and what does not                    |
+| [Approval and undo](https://www.helioxos.dev/ai-agent-approval-and-undo.html)                    | How to make an agent ask first, and what can be undone                              |
+| [Live companion](https://www.helioxos.dev/live-companion.html)                                   | What it notices, what it reads and what it skips                                    |
+| [Questions and answers](https://www.helioxos.dev/faq.html)                                       | Cost, safety, offline use, models, updating and troubleshooting                     |
 
 ## Honest comparisons
 
@@ -162,6 +167,9 @@ The comparison pages are dated, source-linked, and explain when another product 
 | [Heliox vs Copilot on Windows](https://www.helioxos.dev/heliox-vs-windows-copilot.html)              | Microsoft-integrated assistance versus inspectable cross-platform execution |
 | [Heliox vs Open Interpreter](https://www.helioxos.dev/heliox-vs-open-interpreter.html)               | Multimodal desktop companion versus coding-agent harness                    |
 | [Heliox vs scripts, macros, and RPA](https://www.helioxos.dev/heliox-vs-traditional-automation.html) | Adaptive interaction versus deterministic repeatability                     |
+| [Open-source computer use agents compared](https://www.helioxos.dev/open-source-computer-use-agents.html) | OpenClaw, Agent S, Cua, OpenAdapt, UI-TARS Desktop and Heliox OS by system, approvals and undo |
+| [Heliox vs OpenClaw](https://www.helioxos.dev/heliox-vs-openclaw.html)                               | A desktop app with step-by-step approval versus an assistant in your chat apps |
+| [Claude Cowork alternative](https://www.helioxos.dev/claude-cowork-alternative.html)                 | Systems, plans, models, approvals and undo                                  |
 
 No comparison declares a universal winner. See the [transparent cost page](https://www.helioxos.dev/cost.html) for software, provider, model-download, and hardware costs.
 
