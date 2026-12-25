@@ -19,6 +19,7 @@ restarts (``path``), and forgotten for an app as soon as Live does see a field t
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import sys
@@ -244,6 +245,14 @@ class BlindSpots:
             self._path.write_text(json.dumps(self.told, indent=1), encoding="utf-8")
         except OSError:
             logger.debug("Could not keep the apps Live cannot see", exc_info=True)
+
+    def clear(self) -> None:
+        """The person cleared what Live keeps (Your data): no app is remembered, and its file goes."""
+        self.told, self.current = {}, ""
+        self._unread.clear()
+        if self._path is not None:
+            with contextlib.suppress(OSError):
+                self._path.unlink(missing_ok=True)
 
     def note(self, app: str, readable: bool, *, platform: str = sys.platform, reader_state: str = "ready",
              reader_message: str = "") -> str:  # fmt: skip

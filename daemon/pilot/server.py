@@ -9144,15 +9144,16 @@ class PilotServer:
             if isinstance(items, int)
             else f"everything in it ({row['size']})"
         )
+        more = {
+            "noted_windows": " It removes the names of apps and windows Heliox noted, and what its suggestions learned "
+            "from them.",
+            "live": " It removes which kinds of correction you found useful, which you told Live not to raise for a while "
+            "(it may raise those again), and the names of apps it cannot see into.",
+        }
         return {
             "action_type": "delete_data",
             "target": f"Delete {row['label']}",
-            "description": f"{amount} will be deleted from this computer. This cannot be undone."
-            + (
-                " It removes the names of apps and windows Heliox noted, and what its suggestions learned from them."
-                if key == "noted_windows"
-                else ""
-            ),
+            "description": f"{amount} will be deleted from this computer. This cannot be undone." + more.get(key, ""),
             "irreversible": True,
             "undo": {"kind": "not_undoable", "reason": "Deleted data cannot be brought back by Heliox."},
         }

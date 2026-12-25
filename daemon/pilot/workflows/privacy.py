@@ -50,7 +50,8 @@ STORES: dict[str, tuple[str, str, str]] = {
     "live": (
         "Live companion",
         "live_relevance.json",
-        "Which kinds of correction you found useful, so Heliox speaks up less about the ones you wave away.",
+        'Which kinds of correction you found useful and which you said "not now" to, so Heliox speaks up less about '
+        "the ones you wave away; and the names of apps it cannot see into.",
     ),
     "conversation_history": (
         "Conversation history",
@@ -85,6 +86,9 @@ STORES: dict[str, tuple[str, str, str]] = {
     # Kept in memory only: nothing on disk, never in a backup, gone after a restart.
     "clipboard": ("Clipboard history", "", "Text you copied recently, in memory only."),
 }
+# What a store keeps in files beside its own: counted in its size and deleted with it.
+# Live: what was told "not now" (pilot.live.engine) and the apps it cannot see into (pilot.live.blind_spots).
+MORE_FILES: dict[str, tuple[str, ...]] = {"live": ("live_snoozed.json", "live_blind_spots.json")}
 # Files a backup may contain, by archive name; nothing else is ever restored.
 BACKUP_FILES = (
     "notes.json",
@@ -139,9 +143,9 @@ def inventory(
     store that is part of a file with other things in it."""
     rows = []
     for key, (label, relative, about) in STORES.items():
-        path = Path(data_dir) / relative
         part = (sizes or {}).get(key)
-        size = part if part is not None else _size(path) if relative and path.exists() else 0
+        files = (relative, *MORE_FILES.get(key, ())) if relative else ()
+        size = part if part is not None else sum(_size(Path(data_dir) / name) for name in files)
         rows.append(
             {
                 "key": key,
@@ -283,3 +287,5 @@ def clear_store(data_dir: Path, key: str) -> None:
         shutil.rmtree(path, ignore_errors=True)
     elif path.exists():
         path.unlink()
+    for name in MORE_FILES.get(key, ()):
+        (Path(data_dir) / name).unlink(missing_ok=True)

@@ -78,6 +78,55 @@ async def test_an_approved_clear_deletes(monkeypatch, tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_clearing_the_live_companion_removes_what_it_was_told_not_to_raise(monkeypatch, tmp_path):
+    """Everything Live learned goes: the counts, the "not now" of this half hour and the days it was said on."""
+    from datetime import datetime
+
+    from pilot.config import LiveConfig
+    from pilot.live.engine import LiveCompanion
+
+    person = Person(confirmed=False)
+    server = _server(person, monkeypatch, tmp_path)
+    data = tmp_path / "data"
+
+    def live() -> LiveCompanion:
+        return LiveCompanion(
+            settings=lambda: LiveConfig(enabled=True), observe=AsyncMock(), emit=AsyncMock(), speak=AsyncMock(),
+            relevance_path=data / "live_relevance.json", wallclock=lambda: datetime(2026, 11, 9, 11),
+        )  # fmt: skip
+
+    server._live = live()
+    server._live.relevance.update("arithmetic", "helpful")
+    server._live.snooze("arithmetic")
+    server._live.blind.after = 0.0
+    assert server._live.blind.note("slack.exe", False)
+    files = [data / name for name in ("live_relevance.json", "live_snoozed.json", "live_blind_spots.json")]
+    kept = sum(file.stat().st_size for file in files)
+
+    def row(reply: dict[str, Any]) -> dict[str, Any]:
+        return next(row for row in reply["stores"] if row["key"] == "live")
+
+    server._noted_windows = AsyncMock(return_value=(0, 0))
+    assert row(await server._handle_privacy_inventory({}, _ws()))["bytes"] == kept
+
+    assert (await server._handle_privacy_clear({"key": "live"}, _ws()))["status"] == "cancelled"
+    assert all(file.exists() for file in files)
+    line = person.asked[0]["shown"][0]
+    assert line["target"] == "Delete Live companion"
+    assert line["description"].endswith(
+        "It removes which kinds of correction you found useful, which you told Live not to raise for a while (it may "
+        "raise those again), and the names of apps it cannot see into."
+    )
+
+    person.confirmed = True
+    assert row(await server._handle_privacy_clear({"key": "live"}, _ws()))["bytes"] == 0
+    assert not any(file.exists() for file in files)
+    for companion in (server._live, live()):  # the running one, and one after a restart
+        assert companion.snoozed_kinds() == frozenset() and companion._not_now_days == {}
+        assert companion.relevance.counts == {} and companion.blind.told == {}
+
+
+@pytest.mark.asyncio
 async def test_clearing_undo_history_asks_and_a_no_keeps_it(monkeypatch, tmp_path):
     person = Person(confirmed=False)
     server = _server(person, monkeypatch, tmp_path)

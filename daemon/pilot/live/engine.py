@@ -1507,7 +1507,11 @@ class LiveCompanion:
         if what == "live":
             self.relevance.counts = {}
             self._snoozed = {}
-            self._save_snoozes()
+            self._not_now_days = {}
+            if self._snooze_path is not None:
+                with contextlib.suppress(OSError):
+                    self._snooze_path.unlink(missing_ok=True)  # one written since the clear
+            self.blind.clear()
         elif what == "live_timing":
             self.timing.forget()
 

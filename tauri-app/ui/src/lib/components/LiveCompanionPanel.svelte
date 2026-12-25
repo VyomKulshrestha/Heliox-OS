@@ -488,9 +488,12 @@
   {/if}
 
   <p class="privacy">
-    <span data-testid="live-text-goes">{whereTextGoes}</span> Two things are kept: which kinds of correction you found useful,
-    so it speaks up less about the ones you wave away, and how long your pauses last (numbers, never text). Clear either in
-    Your data.
+    <span data-testid="live-text-goes">{whereTextGoes}</span>
+    <span data-testid="live-keeps">
+      Besides the record of what you let it read, four things are kept: which kinds of correction you found useful,
+      which ones you said "not now" to, the names of apps it cannot see into, and how long your pauses last. None of
+      them holds text you typed. Clear them in Your data.
+    </span>
   </p>
 </section>
 

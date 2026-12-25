@@ -290,6 +290,16 @@ describe("LiveCompanionPanel: where the text it reads goes", () => {
     );
   });
 
+  it("names everything it keeps", () => {
+    mocks.call.mockResolvedValue({ status: "ok", kinds: [] });
+    render(LiveCompanionPanel);
+    expect((screen.getByTestId("live-keeps").textContent ?? "").replace(/\s+/g, " ").trim()).toBe(
+      "Besides the record of what you let it read, four things are kept: which kinds of correction you found useful, " +
+        'which ones you said "not now" to, the names of apps it cannot see into, and how long your pauses last. None of ' +
+        "them holds text you typed. Clear them in Your data.",
+    );
+  });
+
   it("says what holds for every setting until the settings are in", () => {
     expect(said(local)).toBe(
       `${STAYS}, except the end of the field you are typing in: it can go to your model with a question you ask, by ` +
