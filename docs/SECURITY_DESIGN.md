@@ -636,7 +636,7 @@ fallback and is suppressed when daemon speech already owns the utterance.
 
 It goes when the person says or types something to Heliox that the talk model answers, as part of that one request, and to the model set under `[model]`; none of the text leaves this computer while the person only types. The text is at most the last 400 characters, only while Live is on, only from an app the choice covers, and left out whole when the field holds anything that looks like a key or password. The same setting decides whether that model gets the words of a catch about something typed, or only its kind and the app, and whether what Heliox said from that text goes to the planner's model with a later request (a local planner model that does not answer hands its request to a cloud provider when one is also set). Setting it to `on` through Heliox with a model elsewhere asks in the approval dialog first and names where the text will go; an edit to config.toml by hand does not ask. "Ask Heliox" on a card, or saying "fix it", hands the card's suggested request to the planner's model as the person's own request, and that request can name what the card was about (a port, a command). [INTERACTION_MODEL.md](INTERACTION_MODEL.md#what-leaves-the-machine) has the rest of what a model is told.
 
-A notification carries only the short evidence span a card quotes, with keys redacted to their first and last four characters. Two things are kept, both listed and clearable in Your data: a per-kind count of helpful and unwelcome corrections (`live_relevance.json`), and the personal timing model (`live_timing.json`: the last 400 mid-sentence pause lengths in seconds, a scale factor and two counters, never any text).
+A notification carries only the short evidence span a card quotes, with keys redacted to their first and last four characters. Two things are kept, both listed and clearable in Your data: a per-kind count of helpful and unwelcome corrections (`live_relevance.json`), and the personal timing model (`live_timing.json`: the last 400 mid-sentence pause lengths in seconds, a scale factor and two counters, never any text). A third file, `live_snoozed.json`, holds the kinds of catch the person said "not now" to: for each kind, when its half hour of quiet ends, and the last two days it was said on. It holds no text from any app.
 
 **What it can do.** Show a card, speak through the shared priority coordinator (urgent catches on a `live_correction` channel just below approval and risk warnings), and raise an OS notification when Heliox is not the window in front. It cannot edit the person's text or run anything. "Copy fix" puts the corrected text or safer command on the clipboard when the person clicks it. "Fix it" or "Ask Heliox" hands the suggested request to the planner as if the person had typed it, with every approval, risk gate and confirmation in place.
 
@@ -893,8 +893,9 @@ cannot write anywhere else, and it never overwrites a receipt already on this co
 
 ## What a cloud model is told about you
 
-With a language model on this computer, nothing about you leaves it. With a model that is not on this computer
-(Claude, OpenAI, Gemini, OpenRouter, Meta, or a subscription), Heliox sends by default:
+With a language model on this computer, nothing about you leaves it, unless a cloud provider you also set answers in
+its place: when the local model does not answer, the planner's request goes to that provider. With a model that is not
+on this computer (Claude, OpenAI, Gemini, OpenRouter, Meta, or a subscription), Heliox sends by default:
 - your name and your answer style, with every request;
 - the parts of your profile that bear on what you ask (a preference, a person you named, a fact about you, your
   home when you ask about nearby things), and goals and habits that share words with it;
@@ -903,7 +904,7 @@ With a language model on this computer, nothing about you leaves it. With a mode
 Health, money, secrets and other people's private details are never sent, and never kept. Settings → Cloud API →
 "Your profile and the model" turns all of this off (`conversation.share_profile = "off"`). So does saying "don't send
 my profile to the cloud". Turning it back on with a cloud model asks in Heliox's own approval dialog, naming where it
-goes; with a model on this computer it is free, since nothing about you leaves it. The words of reminders, notes,
+goes; with a model on this computer it does not ask. The words of reminders, notes,
 to-dos and other answers Heliox gives on this computer never go to a cloud model, whatever this setting says.
 
 **What counts as on this computer.** Ollama (or the local backend, which asks Ollama first) is on this computer only
