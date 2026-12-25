@@ -5,6 +5,7 @@
   import { call } from "../api/daemon";
   import { settings } from "../stores/settings";
   import { NOT_CHANGED } from "../api/configSync";
+  import { typedTextGoes } from "../utils/typedTextGoes";
   import LiveShellCheck from "./LiveShellCheck.svelte";
   import AppAccess from "./AppAccess.svelte";
 
@@ -172,6 +173,11 @@
     const where = cloud ? `the cloud model you chose (${cloud})` : "the cloud model you chose";
     return `${heard} What you say to Heliox goes to ${where} with your request, as it always does; speech that was not for Heliox never does.`;
   }
+
+  // Where the text Live reads goes, for the model this person chose and their share_screen_text.
+  let whereTextGoes = $derived(
+    typedTextGoes($settings.model ?? {}, $settings.model_elsewhere ?? "", $settings.conversation?.share_screen_text),
+  );
 
   function timingSummary(t: Timing): string {
     if (!t.learned_from)
@@ -482,9 +488,9 @@
   {/if}
 
   <p class="privacy">
-    What it reads stays on this computer and in memory. Two things are kept: which kinds of correction you found useful,
-    so it speaks up less about the ones you wave away, and how long your pauses last (numbers, never text). Clear either
-    in Your data.
+    <span data-testid="live-text-goes">{whereTextGoes}</span> Two things are kept: which kinds of correction you found useful,
+    so it speaks up less about the ones you wave away, and how long your pauses last (numbers, never text). Clear either in
+    Your data.
   </p>
 </section>
 

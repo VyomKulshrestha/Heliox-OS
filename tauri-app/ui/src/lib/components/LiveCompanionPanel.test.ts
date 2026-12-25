@@ -3,7 +3,11 @@ import { writable } from "svelte/store";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import "../../i18n";
 
-const mocks = vi.hoisted(() => ({ call: vi.fn(), updateSectionDetailed: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  call: vi.fn(),
+  updateSectionDetailed: vi.fn(),
+  update: (_: (value: any) => any): void => {},
+}));
 
 vi.mock("../api/daemon", () => ({ call: mocks.call }));
 vi.mock("../stores/settings", () => {
@@ -18,6 +22,7 @@ vi.mock("../stores/settings", () => {
       muted_kinds: [],
     },
   });
+  mocks.update = (change) => store.update(change);
   return { settings: { subscribe: store.subscribe, updateSectionDetailed: mocks.updateSectionDetailed } };
 });
 
@@ -224,5 +229,71 @@ describe("LiveCompanionPanel, apps Live cannot see into", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(screen.queryByTestId("live-answers")).toBeNull();
     expect(screen.getByTestId("live-panel")).toBeTruthy();
+  });
+});
+
+describe("LiveCompanionPanel: where the text it reads goes", () => {
+  const CARD = 'Pressing "Ask Heliox" on a card, or saying "fix it", sends that card\'s request to your model.';
+  const STAYS = "The text it reads stays on this computer and in memory";
+  const HERE =
+    `${STAYS}. The end of the field you are typing in goes to your model, which runs on this computer, only with a ` +
+    "question you ask.";
+  const local = { provider: "ollama", cloud_provider: "" };
+  const claude = { provider: "cloud", cloud_provider: "claude" };
+
+  function said(model: object, sharing?: string, elsewhere = ""): string {
+    mocks.call.mockReset();
+    mocks.call.mockResolvedValue({ status: "ok", kinds: [] });
+    mocks.update((value) => ({
+      ...value,
+      model,
+      model_elsewhere: elsewhere,
+      conversation: sharing === undefined ? undefined : { share_screen_text: sharing },
+    }));
+    const { unmount } = render(LiveCompanionPanel);
+    const text = (screen.getByTestId("live-text-goes").textContent ?? "").trim();
+    unmount();
+    return text;
+  }
+
+  it.each(["auto", "on"])("with a model on this computer and %s: only there, with a question", (sharing) => {
+    expect(said(local, sharing)).toBe(`${HERE} ${CARD}`);
+  });
+
+  it("names the cloud provider that answers when the model on this computer does not", () => {
+    expect(said({ provider: "ollama", cloud_provider: "claude" }, "auto")).toBe(
+      `${HERE} If that model does not answer, your request goes to Anthropic instead, with the last things you and ` +
+        `Heliox said. ${CARD}`,
+    );
+  });
+
+  it("says the text stays when no model gets it", () => {
+    for (const [model, sharing, elsewhere] of [
+      [local, "off", ""],
+      [claude, "off", ""],
+      [claude, "auto", ""],
+      [{ provider: "subscription", subscription_provider: "claude" }, "auto", ""],
+      [local, "auto", "192.168.1.20"],
+    ] as const)
+      expect(said(model, sharing, elsewhere)).toBe(`${STAYS}. ${CARD}`);
+  });
+
+  it.each([
+    [claude, "", "Anthropic"],
+    [{ provider: "subscription", subscription_provider: "codex" }, "", "OpenAI"],
+    [{ provider: "cloud", cloud_provider: "" }, "", "the cloud model you chose"],
+    [local, "192.168.1.20", "your model on another computer (192.168.1.20)"],
+  ])("names another model that gets it once the person turned that on (%o %s)", (model, elsewhere, place) => {
+    expect(said(model, "on", elsewhere)).toBe(
+      `${STAYS}, except the end of the field you are typing in: it goes to ${place} with a question you ask, because ` +
+        `share_screen_text is on in config.toml. ${CARD}`,
+    );
+  });
+
+  it("says what holds for every setting until the settings are in", () => {
+    expect(said(local)).toBe(
+      `${STAYS}, except the end of the field you are typing in: it can go to your model with a question you ask, by ` +
+        `default only to a model on this computer, and to another one only if you turned that on. ${CARD}`,
+    );
   });
 });

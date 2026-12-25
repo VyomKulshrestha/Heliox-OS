@@ -159,6 +159,8 @@ export interface PilotSettings {
   /** The conversation layer; only what the window shows. share_profile: what a cloud model is told about you. */
   conversation?: {
     share_profile?: "auto" | "off";
+    /** Whether the end of the field being typed in may go with a question: "auto" only to a model on this computer. */
+    share_screen_text?: string;
     // A short "Mm." or "Hmm." while a spoken answer is on its way (Acknowledge.svelte); on unless turned off.
     acknowledge?: boolean;
     // When Heliox says it has a reason against a decision (Disagree.svelte); "when_it_matters" unless set.
