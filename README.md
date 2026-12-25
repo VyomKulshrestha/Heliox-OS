@@ -1,4 +1,4 @@
-# Heliox OS
+# Heliox OS: an open-source AI agent that controls your computer
 
 <p align="center">
   <a href="https://github.com/VyomKulshrestha/Heliox-OS/releases"><img src="https://img.shields.io/github/v/release/VyomKulshrestha/Heliox-OS?color=00f0ff&label=Release" alt="Latest release"></a>
@@ -11,8 +11,13 @@
 **Tell Heliox what you want done on your computer. It shows the plan, has it checked before it acts, and can put
 things back afterwards.**
 
-You can type to it or talk to it, and it answers out loud. With the live companion turned on, it speaks up the second
-before you send a mistake.
+Heliox OS is a free, MIT-licensed desktop app for Windows, macOS and Linux. You can type to it or talk to it, and it
+answers out loud. You choose which apps it may read by itself. With the live companion turned on, it speaks up the
+second before you send a mistake.
+
+<p align="center">
+  <img src="./docs/assets/heliox-approval-card-dark.png" alt="Heliox OS approval card in dark mode: three reviewers answer Flagged, Stopped and Clear above two steps, each saying what it will do and how much it touches, with Deny and Approve buttons" width="900">
+</p>
 
 ## What you can check in a minute
 
@@ -28,6 +33,9 @@ before you send a mistake.
 - **A signed receipt for every task that ran actions**, which anyone can check with one command from the daemon
   package (`pip install pilot-daemon`): `python -m pilot.workflows.task_receipts verify receipt.json`.
   ([Signed task receipts](docs/SECURITY_DESIGN.md))
+- **You choose which apps Heliox may read by itself**, and a new install reads none before you choose. Every change is
+  recorded and shown in Settings > Your data.
+  ([What it reads](docs/SECURITY_DESIGN.md#-heliox-live-always-on-companion-opt-in))
 - **Your own model, and speech on your computer.** Use your own key (OpenAI, Gemini, Claude, OpenRouter or Meta), an
   existing Codex or Claude subscription, or a local model through Ollama or the built-in llama.cpp runner. Speech
   recognition and Heliox's voices run on your computer. ([Model providers](docs/EXTENDING.md#model-provider))
@@ -54,12 +62,11 @@ a local model. What each step does, and which check proves it on which system, i
 [docs/FIRST_RUN.md](docs/FIRST_RUN.md). To check a download against the release's checksums, see
 [docs/RELEASE_SIGNING.md](docs/RELEASE_SIGNING.md).
 
+To send tasks from an MCP client, start Heliox and have the client run `uvx pilot-daemon mcp`. Every action still waits
+for your approval in the window ([docs/MCP.md](docs/MCP.md)).
+
 **Make Heliox yours:** [Extending Heliox](docs/EXTENDING.md) (catch packs, skills, plugins, MCP servers, faces) ·
 [Contributing](CONTRIBUTING.md) · [Roadmap](ROADMAP.md) · [Governance](GOVERNANCE.md)
-
-<p align="center">
-  <img src="./docs/assets/heliox-approval-card-dark.png" alt="Heliox OS approval card in dark mode: three reviewers answer Flagged, Stopped and Clear above two steps, each saying what it will do and how much it touches, with Deny and Approve buttons" width="900">
-</p>
 
 ## What Heliox is
 
@@ -70,8 +77,6 @@ a local model. What each step does, and which check proves it on which system, i
   <a href="https://www.helioxos.dev/#comparisons"><strong>Compare</strong></a> •
   <a href="docs/SPONSORING.md"><strong>Sponsor</strong></a>
 </p>
-
-Heliox controls your computer with natural language, voice, and opt-in gestures: it plans supported work, applies permission gates, executes it locally, and verifies the result.
 
 Heliox OS is an MIT-licensed, local-first desktop agent for Windows, macOS, and Linux. It translates typed or spoken requests into validated plans, routes actions to specialist providers, asks before risky or irreversible work, and reports completion only through the guarded execution path.
 
