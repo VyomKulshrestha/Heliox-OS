@@ -17,9 +17,32 @@ updates:
     open-pull-requests-limit: 5
     # PyTorch 2.16 has no torch.jit.script, which the voice still needs: the reason, and what lets the bound move, stand
     # at "torch<2.16" in daemon/pyproject.toml. This rule goes when that bound does.
+    # An ignore rule with "versions" also stops a security update to a version it names; one with only "update-types"
+    # does not (dependabot-core, common/lib/dependabot/config/ignore_condition.rb).
     ignore:
       - dependency-name: "torch"
         versions: [">=2.16"]
+      # The typed-decision extra pins these four together, and no CI job installs it: they move in one change checked
+      # with the real model. These four rules go when a CI job, or a written check, covers the extra.
+      - dependency-name: "transformers"
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+      - dependency-name: "peft"
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+      - dependency-name: "accelerate"
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+      - dependency-name: "bitsandbytes"
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+      # River 0.24 needs scipy 1.16, which daemon/pyproject.toml does not allow, and from 0.25 the learner's saved
+      # state names classes that daemon/pilot/intelligence/learner_snapshot.py refuses. This rule goes in the change
+      # that lets the learner load a state saved with the newer River. Until then it also stops a security fix in 0.24 or
+      # later: for one, lift it.
+      - dependency-name: "river"
+        versions: [">=0.24"]
+      # cuBLAS 12.9.3 has no Windows wheel (see "voice-gpu" in daemon/pyproject.toml). A later release still opens a
+      # pull request, a security fix included; only one in 12.9.3 itself is stopped. This rule goes when the Windows
+      # bound passes 12.9.3.
+      - dependency-name: "nvidia-cublas-cu12"
+        versions: [">=12.9.3,<12.9.4"]
     labels:
       - "dependencies"
       - "dependabot"
@@ -29,6 +52,11 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
+    # jest-dom 7 needs Node 22 and jest-dom 8 also needs vitest 5; CI runs Node 20 and the window's tests use vitest 4.
+    # This rule goes when both have moved. Until then it also stops a security fix in 7 or later: for one, lift it.
+    ignore:
+      - dependency-name: "@testing-library/jest-dom"
+        versions: [">=7"]
     labels:
       - "dependencies"
       - "dependabot"
