@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import time
-from datetime import datetime
+from datetime import datetime, timedelta, tzinfo
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -184,3 +184,39 @@ async def test_timeline_rpcs(tmp_path):
         {"section": "timeline", "values": {"excluded_apps": ["", *listed]}}, MagicMock()
     )
     assert bad["status"] == "error"
+
+
+class NewYork(tzinfo):
+    """The two clock changes the test below stands beside; Windows has no zone files of its own to read."""
+
+    def utcoffset(self, when):
+        wall = when.replace(tzinfo=None, fold=0)
+        back = datetime(2026, 11, 1, 1 if when.fold else 2)
+        summer = wall < back or wall >= datetime(2027, 3, 14, 2 if when.fold else 3)
+        return timedelta(hours=-4 if summer else -5)
+
+    def dst(self, when):
+        return self.utcoffset(when) + timedelta(hours=5)
+
+
+@pytest.mark.parametrize(
+    ("now", "fold"),
+    [
+        (datetime(2027, 3, 14, 3, 10), 0),  # ten minutes after the clocks went forward from 2:00 to 3:00
+        (datetime(2026, 11, 1, 1, 30), 1),  # the second 1:30 of the night they go back
+        (datetime(2026, 12, 31, 23, 59, 58), 0),
+        (datetime(2027, 1, 1, 0, 0, 30), 0),
+        (datetime(2028, 2, 29, 12, 0), 0),
+    ],
+)
+def test_hours_back_are_hours_that_passed_on_every_day_of_the_year(now, fold):
+    from pilot.workflows.privacy import forget_window
+
+    now = now.replace(tzinfo=NewYork(), fold=fold)
+    for words, seconds in (("the last hour", 3600), ("lately", 7200)):
+        start, end, _label = parse_when(words, now)
+        assert (end, end - start) == (now.timestamp(), seconds)
+    start, end, _label = parse_when("an hour ago", now)
+    assert (now.timestamp() - end, end - start) == (45 * 60, 30 * 60)
+    start, end, _label = forget_window("forget my activity from the last hour", now)
+    assert (end, end - start) == (now.timestamp(), 3600)

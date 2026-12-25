@@ -177,7 +177,7 @@ def forget_window(text: str, now: datetime) -> tuple[float, float, str] | None:
             amount = int(amount_text) if amount_text.isdigit() else words[amount_text]
             minutes = amount * (60 if recent.group("unit").startswith("hour") else 1)
         label = f"the last {minutes} minutes" if minutes < 60 or minutes % 60 else f"the last {minutes // 60} hour(s)"
-        return (now - timedelta(minutes=minutes)).timestamp(), now.timestamp(), label
+        return now.timestamp() - minutes * 60, now.timestamp(), label
     start, end, label = parse_when(when, now)
     return start, end, label
 

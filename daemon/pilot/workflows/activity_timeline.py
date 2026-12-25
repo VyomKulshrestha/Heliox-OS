@@ -68,7 +68,8 @@ def _fmt_clock(timestamp: float) -> str:
 
 
 def parse_when(text: str, now: datetime) -> tuple[float, float, str]:
-    """Turn "yesterday afternoon", "at 3 pm", "an hour ago" and similar into a time window."""
+    """Turn "yesterday afternoon", "at 3 pm", "an hour ago" and similar into a time window. Hours and minutes back are
+    counted in time that passed, so the hour after the clocks go forward still has a last hour."""
     text = " " + text.lower().strip(" ?.!") + " "
     day = now.replace(hour=0, minute=0, second=0, microsecond=0)
     label_day = "today"
@@ -85,11 +86,10 @@ def parse_when(text: str, now: datetime) -> tuple[float, float, str]:
     if ago:
         words = {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3}
         amount = int(ago.group(1)) if ago.group(1).isdigit() else words[ago.group(1)]
-        delta = timedelta(minutes=amount) if ago.group(2).startswith("minute") else timedelta(hours=amount)
-        center = now - delta
-        return (center - timedelta(minutes=15)).timestamp(), (center + timedelta(minutes=15)).timestamp(), ago.group(0)
+        center = now.timestamp() - amount * (60 if ago.group(2).startswith("minute") else 3600)
+        return center - 15 * 60, center + 15 * 60, ago.group(0)
     if re.search(r"\b(last|past) hour\b", text):
-        return (now - timedelta(hours=1)).timestamp(), now.timestamp(), "in the last hour"
+        return now.timestamp() - 3600, now.timestamp(), "in the last hour"
     at = re.search(r"\b(?:at|around) (\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)?\b", text)
     if at:
         hour = int(at.group(1)) % 24
@@ -120,7 +120,7 @@ def parse_when(text: str, now: datetime) -> tuple[float, float, str]:
         return window(0, 24, "yesterday")
     if " today " in text:
         return window(0, 24, "today")
-    return (now - timedelta(hours=2)).timestamp(), now.timestamp(), "in the last two hours"
+    return now.timestamp() - 7200, now.timestamp(), "in the last two hours"
 
 
 class ActivityTimeline:
