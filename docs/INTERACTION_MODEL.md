@@ -669,6 +669,10 @@ audio-level run is pending).
 | `on` | app name, the end of the focused text field | app name, the end of the focused text field |
 | `off` | app name | app name |
 
+* "Cloud model" here means any model that is not on this computer: a cloud provider, a subscription, or Ollama at an
+  address that is not this computer.
+* What the table lists goes with a request the talk model answers, when the person says or types something to Heliox, to
+  the model set under `[model]`. None of it leaves this computer while the person only types in another app.
 * The app name is the display name ("VS Code", "Windows Terminal"), never the window title. It is told only once the
   person has chosen which apps Heliox may read by itself, and only for an app that choice covers. The exception is a
   question that means the window in front ("what is this page?"): the name is looked up once, for that question (a hand-over to the planner carries that look, no second is taken), and no
@@ -721,7 +725,7 @@ Two more context sources, added with Heliox Live and the personal layer (`pilot/
 | What | Model on this machine (Ollama) | Cloud model, `share_screen_text` `auto` or `off` | Cloud model, `on` |
 |---|---|---|---|
 | A Live remark about what the person *said* to Heliox (a wrong weekday, a promise), as a Heliox turn | as said | as said (it quotes addressed speech the model already gets) | as said |
-| A Live remark or card about what the person *typed* (it quotes screen text), as a Heliox turn or the "Live raised this" line | as said, with the evidence | only the kind and the app ("pointed out a weekday that doesn't match its date in Notepad"); the words stay here | as said, with the evidence |
+| A Live remark or card about what the person *typed* (it quotes screen text), as a Heliox turn or the "Live raised this" line | as said, with the evidence (with `off`, only the kind and the app) | only the kind and the app ("pointed out a weekday that doesn't match its date in Notepad"); the words stay here | as said, with the evidence |
 | Up to five profile, goal and habit lines that share words with this utterance, plus the answer style and preferences (one line, at most 360 characters, picked by word overlap in code) | yes | yes, like the profile lines above | yes |
 | Offers ("You usually open Outlook about now"), as a Heliox turn | yes | yes (app names only, never window titles) | yes |
 | Answers to the getting-to-know questions (name, main use, how to talk) | never; parsed in code | never | never |
