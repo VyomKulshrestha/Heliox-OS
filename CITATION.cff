@@ -10,9 +10,10 @@ license: MIT
 repository-code: "https://github.com/VyomKulshrestha/Heliox-OS"
 url: "https://www.helioxos.dev/"
 abstract: >-
-  Heliox OS is a local-first desktop agent for natural-language, voice,
-  gesture, browser, and operating-system automation with permission gates
-  and post-execution verification.
+  Heliox OS is an open-source desktop agent for Windows, macOS and Linux.
+  It takes typed or spoken requests, shows a plan, asks before risky steps,
+  checks results where a check exists, and can undo recorded file, clipboard,
+  environment-variable, volume and brightness changes.
 keywords:
   - artificial intelligence
   - desktop automation
@@ -20,3 +21,6 @@ keywords:
   - voice control
   - gesture control
   - accessibility
+  - ai agent
+  - undo
+  - human approval
