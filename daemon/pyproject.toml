@@ -195,7 +195,7 @@ neural = [
 # inference stack is large and the scorer is disabled unless users opt in.
 typed-decision = [
     "torch>=2.8",
-    "transformers==5.10.2",
+    "transformers==5.27.1",
     "peft==0.19.1",
     "accelerate==1.13.0",
     "bitsandbytes==0.49.2",
