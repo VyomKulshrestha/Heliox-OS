@@ -25,8 +25,18 @@ import pathlib, subprocess, sys, time
 import psutil
 control = pathlib.Path(sys.argv[1])
 daemon = subprocess.Popen([sys.executable, "-m", "pilot.server"])
+
+
+def line(pid):
+    # The number and the start of a process, in seconds: the system gives a number out again once its process is gone.
+    try:
+        return f"{pid} {psutil.Process(pid).create_time()}\n"
+    except psutil.Error:  # it ended meanwhile
+        return f"{pid} {time.time()}\n"
+
+
 with open(control / "daemons.txt", "a", encoding="utf-8") as pids:
-    pids.write(f"{daemon.pid}\n")
+    pids.write(line(daemon.pid))
 order = control / "order"
 
 
@@ -42,11 +52,11 @@ def tree():
 
 seen = set()
 while daemon.poll() is None:
-    new = [process.pid for process in tree()[1:] if process.pid not in seen]
+    new = [text for text in (line(process.pid) for process in tree()[1:]) if text not in seen]
     if new:
         seen.update(new)
         with open(control / "children.txt", "a", encoding="utf-8") as pids:  # for the clean-up, whatever happens
-            pids.write("".join(f"{pid}\n" for pid in new))
+            pids.write("".join(new))
     if order.exists():
         what = order.read_text(encoding="utf-8").strip()
         order.unlink()
@@ -140,6 +150,7 @@ fn step(what: &str) {
     }
 }
 
+/// Write down a process the check has just started: its number and its start.
 fn note_pid(control: &Path, file: &str, pid: u32) {
     use std::io::Write;
     if let Ok(mut pids) = std::fs::OpenOptions::new()
@@ -147,7 +158,11 @@ fn note_pid(control: &Path, file: &str, pid: u32) {
         .append(true)
         .open(control.join(file))
     {
-        let _ = writeln!(pids, "{pid}");
+        let id = sysinfo::Pid::from_u32(pid);
+        let mut system = sysinfo::System::new().expect("the process list");
+        system.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[id]), true);
+        let started = system.process(id).map_or(0, |process| process.start_time());
+        let _ = writeln!(pids, "{pid} {started}");
     }
 }
 
@@ -223,20 +238,32 @@ fn last_daemon_exit(control: &Path) -> String {
         .to_string()
 }
 
+/// How far the start written down and the start the system gives may lie apart: whole seconds on one side, and on
+/// Linux a boot time in whole seconds.
+const START_TOLERANCE: f64 = 2.0;
+
+/// The process a noted line ("number start") is about, while it is in the process list. The system gives a number
+/// out again once its process is gone, on Windows soon, so a process that started at another time is another program.
+fn noted_process<'a>(system: &'a sysinfo::System, line: &str) -> Option<&'a sysinfo::Process> {
+    let (pid, started) = line.trim().split_once(' ')?;
+    let process = system.process(sysinfo::Pid::from_u32(pid.parse().ok()?))?;
+    let started: f64 = started.parse().ok()?;
+    ((process.start_time() as f64 - started).abs() <= START_TOLERANCE).then_some(process)
+}
+
 /// Every process the check started (wrappers, daemons and what they started) that is still running, as "pid name".
 fn still_running(control: &Path) -> Vec<String> {
     let pids = started_pids(control);
     let mut system = sysinfo::System::new().expect("the process list");
     system.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
     pids.lines()
-        .filter_map(|line| line.trim().parse::<u32>().ok())
-        .filter_map(|pid| {
-            let process = system.process(sysinfo::Pid::from_u32(pid))?;
+        .filter_map(|line| {
+            let process = noted_process(&system, line)?;
             let gone = matches!(
                 process.status(),
                 sysinfo::ProcessStatus::Zombie | sysinfo::ProcessStatus::Dead
             );
-            (!gone).then(|| format!("{pid} {}", process.name().to_string_lossy()))
+            (!gone).then(|| format!("{} {}", process.pid(), process.name().to_string_lossy()))
         })
         .collect()
 }
@@ -319,7 +346,7 @@ fn notice_of(status: &Option<serde_json::Value>) -> String {
         .to_string()
 }
 
-/// Every process id the check wrote down: the wrappers, the daemons they started and what those started.
+/// Every process the check wrote down, one "number start" to a line: the wrappers, the daemons they started and what those started.
 fn started_pids(control: &Path) -> String {
     ["wrappers.txt", "daemons.txt", "children.txt"]
         .iter()
@@ -331,11 +358,8 @@ fn started_pids(control: &Path) -> String {
 fn end_started(control: &Path) {
     let mut system = sysinfo::System::new().expect("the process list");
     system.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
-    for pid in started_pids(control)
-        .lines()
-        .filter_map(|line| line.trim().parse::<u32>().ok())
-    {
-        if let Some(process) = system.process(sysinfo::Pid::from_u32(pid)) {
+    for line in started_pids(control).lines() {
+        if let Some(process) = noted_process(&system, line) {
             process.kill();
         }
     }
@@ -365,6 +389,30 @@ fn start_time_limit(control: PathBuf) {
         end_started(&control);
         std::process::exit(1);
     });
+}
+
+#[test]
+fn a_number_given_to_another_program_is_not_counted_as_the_checks_own() {
+    let control = std::env::temp_dir().join(format!("heliox-noted-{}", std::process::id()));
+    std::fs::create_dir_all(&control).expect("a control folder");
+    let me = std::process::id();
+    let mut system = sysinfo::System::new().expect("the process list");
+    system.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+    let started = system
+        .process(sysinfo::Pid::from_u32(me))
+        .expect("this test's own process")
+        .start_time();
+
+    let note = |line: String| std::fs::write(control.join("daemons.txt"), line).expect("a note");
+    note(format!("{me} {started}.4\n"));
+    let own = still_running(&control);
+    note(format!("{me} {}.0\n", started - 60)); // noted a minute earlier: a process that is gone
+    let reused = still_running(&control);
+    let _ = std::fs::remove_dir_all(&control);
+
+    assert_eq!(own.len(), 1, "{own:?}");
+    assert!(own[0].starts_with(&format!("{me} ")), "{own:?}");
+    assert!(reused.is_empty(), "{reused:?}");
 }
 
 #[test]
