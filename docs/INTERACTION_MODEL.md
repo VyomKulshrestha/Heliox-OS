@@ -685,7 +685,8 @@ audio-level run is pending).
   a real provider has been captured and checked yet.
 * The person's words, the earlier turns of this conversation, the time and the task state go to whichever model
   is configured; the profile lines go as chosen for the words ("Personal sessions" below). With a local model none of
-  it leaves the machine.
+  it leaves the machine, unless a cloud provider you also set answers in its place: when the local model does not answer,
+  the planner's request goes to that provider.
 
 **What a cloud model is told about the person (`conversation.share_profile`).** One function decides it,
 `pilot.conversation.adapters.personal_in_prompt(server, model)`. Every personal line asks it: the prompt's profile
@@ -695,11 +696,11 @@ other people's private details) holds under both.
 
 | Kind of person | `auto` (the default; today's behaviour) | `off` |
 |---|---|---|
-| Model on this computer | everything, up to eight profile lines | the same: nothing leaves the computer |
+| Model on this computer | everything, up to eight profile lines; it leaves the computer only in a planner's request that goes to a cloud provider also set, when the local model does not answer | the same |
 | Claude or another cloud model | the name and answer style with every turn; preferences, people, facts and the home only when the words bear on them; goals and habits that share words; the people meant, for the planner | nothing about the person: no name, no style line, no profile, goals, habits or people; offers enter the history as a neutral line |
 | No model | nothing is sent anywhere | the same |
 
-"On this computer" means the request cannot leave it: Ollama or the local backend at a loopback address, `localhost`,
+"On this computer" means where the model is: Ollama or the local backend at a loopback address, `localhost`,
 a Unix socket or a host name that resolved to loopback only (`pilot.models.model_place`). Ollama at any other address
 (a home network, `host.docker.internal`, a container or WSL bridge, `0.0.0.0` or `::`, a name that resolves
 elsewhere or could not be looked up) is a cloud model for this table, for the to-dos and reminders line, for the text
@@ -713,7 +714,7 @@ needed after a start or a save of the model settings, never on the reply path.
   types when `share_screen_text` is `on`, then the profile unless it is turned off.
 - **By voice:** "Don't send my profile to the cloud" turns it off at once, and says what stays on this computer.
   Turning it back on ("you can send my profile again") with a cloud model is a widening, so the daemon asks in its
-  window, naming where it goes; with a model on this computer it is free, since nothing leaves it.
+  window, naming where it goes; with a model on this computer it does not ask.
 - **"What do you know about me"** ends by saying whether any of it is sent to the model in use.
 
 **Fakes only** (`tests/test_conversation_share_profile.py`: one test per line that can carry the person, for each
