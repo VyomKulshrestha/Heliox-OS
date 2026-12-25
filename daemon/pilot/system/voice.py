@@ -3533,6 +3533,8 @@ class _ContinuousRecorder:
         self.using_fallback_input = False
         self.input_device_notice = ""
         pulse_name = ""
+        from pilot.system.audio_health import opened_microphone_name
+
         os.environ.pop("PULSE_SOURCE", None)
         if preferred.startswith("pulse::"):
             # A PulseAudio/PipeWire source chosen by its stable name: PortAudio cannot name Pulse sources, but its
@@ -3561,15 +3563,18 @@ class _ContinuousRecorder:
                 allow_preferred_fallback=True,
             )
             device_info = sd.query_devices(self.input_device)
-            # PortAudio calls every PulseAudio source "default" or "pulse": a chosen one keeps its own name.
-            self.input_device_name = pulse_name or str(device_info.get("name", self.input_device))
+            # PortAudio calls every PulseAudio source "default" or "pulse": the one heard is said by its own name.
+            opened_name = str(device_info.get("name", self.input_device))
+            self.input_device_name = pulse_name or opened_microphone_name(
+                opened_name, linux=CURRENT_PLATFORM == Platform.LINUX and "PULSE_SOURCE" not in os.environ
+            )
             configured = preferred.strip()
             if configured and configured.casefold() != "auto":
                 try:
                     hostapi = str(sd.query_hostapis(int(device_info.get("hostapi", -1))).get("name", "Unknown"))
                 except Exception:
                     hostapi = "Unknown"
-                resolved_id = f"{hostapi}::{self.input_device_name}"
+                resolved_id = f"{hostapi}::{opened_name}"
                 self.using_fallback_input = resolved_id.casefold() != configured.casefold()
                 if self.using_fallback_input:
                     self.input_device_notice = (
@@ -5283,6 +5288,7 @@ class ContinuousVoiceListener:
             chosen_microphone_present,
             default_microphone_identity,
             default_speaker_name,
+            listening_on,
         )
 
         recorder = self._recorder
@@ -5344,7 +5350,7 @@ class ContinuousVoiceListener:
             if recovered and decision.action != "reopen":  # not of a microphone this same look is about to leave
                 self.capture_notice = ""
                 logger.info("Microphone working again (%s)", recorder.input_device_name)
-                await self._capture_status("microphone_recovered", "", f"Listening on {recorder.input_device_name}.")
+                await self._capture_status("microphone_recovered", "", listening_on(recorder.input_device_name))
             if decision.action == "notice":
                 self.capture_notice = decision.message
                 logger.warning("Microphone: %s", decision.message)

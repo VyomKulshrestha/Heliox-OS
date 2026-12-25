@@ -275,6 +275,26 @@ def pulse_sources() -> list[dict[str, str]]:
         return []
 
 
+# What PortAudio calls the sound server on Linux: whichever microphone is the system default is heard through it.
+SOUND_SERVER_NAMES = frozenset({"default", "pulse", "pipewire"})
+
+
+def opened_microphone_name(portaudio_name: str, *, linux: bool) -> str:
+    """The name of the microphone an input opened as ``portaudio_name`` is heard from. On Linux PortAudio shows
+    PulseAudio and PipeWire as one device ("default", "pulse"), so the system default's own name stands for it;
+    PortAudio's name stays where the sound server gives none, and on the other systems, which name the device."""
+    if linux and portaudio_name.strip().casefold() in SOUND_SERVER_NAMES:
+        return default_microphone_name().strip() or portaudio_name
+    return portaudio_name
+
+
+def listening_on(name: str) -> str:
+    """The sentence that says which microphone is in use."""
+    if not name.strip() or name.strip().casefold() in SOUND_SERVER_NAMES:
+        return "Listening on the system default microphone."
+    return f"Listening on {name}."
+
+
 def microphone_present(name: str) -> bool:
     if not name:
         return False

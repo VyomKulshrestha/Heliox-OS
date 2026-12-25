@@ -638,6 +638,7 @@ def test_a_chosen_pulse_source_is_still_asked_for_when_pulseaudio_does_not_answe
     recorder = voice._ContinuousRecorder(preferred_device=f"pulse::{USB}")
     assert recorder._open_capture(), recorder.last_error
     assert desk.opened_on == [USB] and not recorder.using_fallback_input
+    assert recorder.input_device_name == "pulse"  # never the name of another microphone, the system default
 
 
 @pytest.mark.asyncio
@@ -688,6 +689,83 @@ async def test_an_unplugged_pulse_microphone_is_left_and_taken_up_again(monkeypa
         ("microphone_problem", "device_returned"),
         ("microphone_recovered", "Listening on Blue Yeti."),
     ]
+
+
+@pytest.mark.parametrize("setting", ["auto", "ALSA::pulse"])
+def test_the_system_default_on_linux_is_named_as_the_person_knows_it(monkeypatch, setting):
+    from pilot.system import voice
+
+    desk = PulseDesk(monkeypatch)
+    recorder = voice._ContinuousRecorder(preferred_device=setting)
+    assert recorder._open_capture(), recorder.last_error
+    assert desk.opened_on == ["the default"]
+    assert recorder.input_device_name == "Built-in Audio"
+    assert not recorder.using_fallback_input and recorder.input_device_notice == ""
+
+    monkeypatch.setattr(audio_health, "default_microphone_name", lambda: "")  # the sound server gives no name
+    assert recorder.reopen()
+    assert recorder.input_device_name == "pulse"
+    assert audio_health.listening_on(recorder.input_device_name) == "Listening on the system default microphone."
+
+
+@pytest.mark.parametrize("opened", ["default", "pulse", "PipeWire"])
+def test_only_linux_looks_up_the_name_behind_the_sound_server(monkeypatch, opened):
+    monkeypatch.setattr(audio_health, "default_microphone_name", lambda: "Blue Yeti")
+    assert audio_health.opened_microphone_name(opened, linux=True) == "Blue Yeti"
+    assert audio_health.opened_microphone_name(opened, linux=False) == opened  # Windows and macOS name the device
+    assert audio_health.opened_microphone_name("HDA Intel PCH: ALC257", linux=True) == "HDA Intel PCH: ALC257"
+
+
+@pytest.mark.parametrize(
+    ("name", "said"),
+    [
+        ("Blue Yeti", "Listening on Blue Yeti."),
+        ("Microphone (USBAudio1.0)", "Listening on Microphone (USBAudio1.0)."),
+        ("default", "Listening on the system default microphone."),
+        ("pulse", "Listening on the system default microphone."),
+        ("", "Listening on the system default microphone."),
+    ],
+)
+def test_the_sentence_that_says_which_microphone_is_in_use(name, said):
+    assert audio_health.listening_on(name) == said
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("server_name", "said"),
+    [("Built-in Audio", "Listening on Built-in Audio."), ("", "Listening on the system default microphone.")],
+)
+async def test_with_the_automatic_microphone_the_voice_bar_names_what_it_listens_on(monkeypatch, server_name, said):
+    from pilot.system import voice
+
+    PulseDesk(monkeypatch)
+    monkeypatch.setattr(audio_health, "default_microphone_name", lambda: server_name)
+    statuses: list[tuple[str, str]] = []
+
+    async def on_status(name, data):
+        statuses.append((name, data.get("message", "")))
+
+    listener = voice.ContinuousVoiceListener(wake_words=["hey heliox"], on_status=on_status, config=PilotConfig())
+    recorder = listener._recorder
+    assert recorder._open_capture(), recorder.last_error
+    real_sleep = asyncio.sleep
+    ticks = 0
+
+    async def tick(_seconds):
+        nonlocal ticks
+        ticks += 1
+        recorder.frames_received += 10
+        if ticks == 2:
+            listener._capture_watchdog.report_problem("silent")
+        elif ticks == 5:
+            listener._running = False
+        await real_sleep(0)
+
+    monkeypatch.setattr(voice.asyncio, "sleep", tick)
+    listener._running = True
+    await listener._watch_capture()
+    recorder._close_capture()
+    assert statuses == [("microphone_recovered", said)]
 
 
 def test_a_returned_microphone_that_will_not_open_is_tried_less_and_less_often():
